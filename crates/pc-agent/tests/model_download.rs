@@ -47,6 +47,7 @@ fn installed(s: &Setup) {
         check: Duration::from_secs(5),
         install: Duration::from_secs(5),
         retry: Duration::from_millis(10),
+        list_saved_every: Duration::from_secs(5),
     });
 }
 
@@ -235,7 +236,7 @@ async fn no_progress_fails_the_job_with_its_reason() {
     files_script(&s, &[&a]);
     let done = add_model(&s).await;
     assert_eq!(done["state"], "failed", "{done}");
-    assert_eq!(done["error"], "a.gguf: no progress for 1 seconds", "{done}");
+    assert_eq!(done["error"], "a.gguf: no progress for 1 second", "{done}");
     assert_eq!(setups(&s), 0);
 }
 
@@ -285,6 +286,42 @@ async fn a_changed_etag_starts_the_download_over() {
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(on_disk(&s, a.name), Some(a.bytes));
     assert_eq!(host.piece_requests(a.name).len(), 2, "both pieces again");
+}
+
+#[tokio::test]
+async fn a_file_changed_during_the_download_starts_over() {
+    let s = setup("dl-changed").await;
+    installed(&s);
+    let mut managed = s.agent.managed();
+    managed.download_connections = Some(1);
+    s.agent.set_managed(managed).unwrap();
+    let (host, base) = FakeFileHost::start().await;
+    host.pace_ms.store(20, Ordering::SeqCst);
+    let a = hosted(&host, &base, "a.gguf", 4);
+    files_script(&s, &[&a]);
+    let (code, answer) = post(
+        &s,
+        "/strata/jobs",
+        json!({"kind": "add_model", "family": "swift", "size": "IQ2_XS", "context": 65536}),
+    )
+    .await;
+    assert_eq!(code, 202, "{answer}");
+    job_until(&s, "a started download", |j| {
+        j["done_bytes"].as_u64().is_some_and(|d| d > 0)
+    })
+    .await;
+    host.file(a.name, a.bytes.clone(), "\"v2\"");
+    let done = finished(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(on_disk(&s, a.name), Some(a.bytes));
+    let lines = job_lines(&done);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("a.gguf changed on 127.0.0.1")
+                && l.ends_with("during the download, downloading it over")),
+        "{lines:?}"
+    );
 }
 
 #[tokio::test]
@@ -342,7 +379,9 @@ async fn the_job_shows_file_figures_and_speed_while_downloading() {
     managed.download_connections = Some(2);
     s.agent.set_managed(managed).unwrap();
     let (host, base) = FakeFileHost::start().await;
-    host.pace_ms.store(10, Ordering::SeqCst);
+    // Two connections at 20 ms a chunk: the first file takes about 2.6 s,
+    // over 2 s more than the speed needs to show.
+    host.pace_ms.store(20, Ordering::SeqCst);
     let a = hosted(&host, &base, "a.gguf", 16);
     let b = hosted(&host, &base, "b.gguf", 1);
     files_script(&s, &[&a, &b]);
@@ -571,6 +610,11 @@ async fn a_strata_that_cannot_name_its_files_leaves_the_download_to_setup() {
 async fn cancel_keeps_what_is_downloaded() {
     let s = setup("dl-cancel").await;
     installed(&s);
+    // One connection at 30 ms a chunk: about 8 s for the file, far longer
+    // than the cancel takes.
+    let mut managed = s.agent.managed();
+    managed.download_connections = Some(1);
+    s.agent.set_managed(managed).unwrap();
     let (host, base) = FakeFileHost::start().await;
     host.pace_ms.store(30, Ordering::SeqCst);
     let a = hosted(&host, &base, "a.gguf", 16);
@@ -655,7 +699,10 @@ async fn status_reports_the_download_connections() {
 async fn the_space_check_counts_a_half_finished_download() {
     let s = setup("dl-space").await;
     installed(&s);
-    // 68 GB to download, 40 GB of it down already, 45 GB free.
+    // 68 GB to download, 40 GB of it down already, 45 GB free: without
+    // counting the half-finished file the job is refused for space. The
+    // own download gives the file its whole length at its start, which is
+    // what the disk has reserved for it.
     std::fs::create_dir_all(folder(&s)).unwrap();
     let part = std::fs::File::create(folder(&s).join("a.gguf.download")).unwrap();
     part.set_len(40_000_000_000).unwrap();

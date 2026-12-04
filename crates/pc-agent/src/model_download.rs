@@ -8,7 +8,7 @@
 //! service keeps no table of its own. A file on `huggingface.co` comes
 //! through `huggingface_hub` with `hf_xet` ([`HF_SCRIPT`]), which reads the
 //! file's chunks from Hugging Face's Xet storage directly; any other host,
-//! and a file whose Xet download fails, through [`fetch`]'s ranged
+//! and a file whose Xet download fails, through [`own_download`]'s ranged
 //! download over the download connections. Half-finished files keep a
 //! name of their own (`<name>.download`, the staging folder), never
 //! setup's `.part`: setup would take their gaps for bytes.
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -147,6 +147,8 @@ pub struct Limits {
     pub install: Duration,
     /// Wait before a dropped piece is asked for again.
     pub retry: Duration,
+    /// How often a ranged download saves its piece list.
+    pub list_saved_every: Duration,
 }
 
 impl Default for Limits {
@@ -160,6 +162,7 @@ impl Default for Limits {
             check: Duration::from_secs(60),
             install: Duration::from_secs(300),
             retry: Duration::from_secs(1),
+            list_saved_every: Duration::from_secs(5),
         }
     }
 }
@@ -305,9 +308,10 @@ pub(crate) async fn download(
         .filter(|f| !complete(&folder.join(&f.name), f.bytes))
         .collect();
     let count = wanted.len();
+    let packages = Packages::default();
     for (i, file) in wanted.iter().enumerate() {
         let step = format!("Downloading the model (file {} of {count})", i + 1);
-        get_file(job, install, &folder, file, &step).await?;
+        get_file(job, install, &packages, &folder, file, &step).await?;
     }
     Ok(())
 }
@@ -326,6 +330,7 @@ fn complete(path: &Path, bytes: Option<u64>) -> bool {
 async fn get_file(
     job: &JobContext,
     install: &Installation,
+    packages: &Packages,
     folder: &Path,
     file: &ModelFile,
     step: &str,
@@ -337,7 +342,7 @@ async fn get_file(
     for attempt in 0..2 {
         job.step(step);
         job.line(&format!("Downloading {}", file.name));
-        let got = fetch_once(job, install, folder, file, step).await?;
+        let got = download_once(job, install, packages, folder, file, step).await?;
         if let Some(sha) = &file.sha256 {
             job.step(&format!("Checking {}", file.name));
             if !matches(job, &got, sha).await? {
@@ -368,16 +373,17 @@ async fn get_file(
 
 /// One download of `file`: through Xet for a Hugging Face file, else (or
 /// when Xet fails) over the download connections. Gives where it is.
-async fn fetch_once(
+async fn download_once(
     job: &JobContext,
     install: &Installation,
+    packages: &Packages,
     folder: &Path,
     file: &ModelFile,
     step: &str,
 ) -> Result<PathBuf, Step> {
     let xet_host = job.agent().model_download_limits.xet_host();
     if let Some(hf) = HfFile::of(&file.url, &xet_host) {
-        match xet(job, install, folder, file, &hf).await {
+        match xet(job, install, packages, folder, file, &hf).await {
             Ok(path) => return Ok(path),
             Err(XetFailed::Step(step)) => return Err(step),
             Err(XetFailed::Why(why)) => {
@@ -390,7 +396,7 @@ async fn fetch_once(
             }
         }
     }
-    fetch(job, folder, file).await
+    own_download(job, folder, file).await
 }
 
 async fn remove(path: &Path) {
@@ -488,13 +494,14 @@ enum XetFailed {
 async fn xet(
     job: &JobContext,
     install: &Installation,
+    packages: &Packages,
     folder: &Path,
     file: &ModelFile,
     hf: &HfFile,
 ) -> Result<PathBuf, XetFailed> {
     let agent = job.agent();
     let limits = agent.model_download_limits.get();
-    ensure_packages(job, install, &limits).await?;
+    packages.ensure(job, install, &limits).await?;
     let staging = folder.join(STAGING);
     let files = staging.join("files");
     let connections = agent.managed().download_connections();
@@ -533,15 +540,14 @@ async fn xet(
         tokio::select! {
             line = run.next_line() => {
                 let Some(line) = line else { break };
-                match serde_json::from_str::<HfAnswer>(line.trim()) {
-                    Ok(HfAnswer { done: Some(done), total, .. }) => {
+                match HfLine::read(&line) {
+                    HfLine::Progress { done, total } => {
                         meter.saw(done);
-                        let total = file.bytes.or(total.filter(|t| *t > 0));
-                        job.download_figures(done, total, meter.speed());
+                        job.download_figures(done, file.bytes.or(total), meter.speed());
                     }
-                    Ok(a) => answer = Some(a),
-                    Err(_) if !line.trim().is_empty() => last_line = Some(line.trim().to_string()),
-                    Err(_) => {}
+                    HfLine::Answer(a) => answer = Some(a),
+                    HfLine::Other(text) => last_line = Some(text),
+                    HfLine::Blank => {}
                 }
             }
             _ = tick.tick() => {
@@ -575,7 +581,41 @@ async fn xet(
     }
 }
 
-#[derive(Debug, Deserialize)]
+/// A line of [`HF_SCRIPT`]'s output.
+#[derive(Debug, PartialEq)]
+enum HfLine {
+    /// Bytes down so far, of `total` when the script knows it.
+    Progress {
+        done: u64,
+        total: Option<u64>,
+    },
+    /// The end: the file or the error.
+    Answer(HfAnswer),
+    /// Anything else Python printed, such as a traceback's last line.
+    Other(String),
+    Blank,
+}
+
+impl HfLine {
+    fn read(line: &str) -> Self {
+        let line = line.trim();
+        match serde_json::from_str::<HfAnswer>(line) {
+            Ok(HfAnswer {
+                done: Some(done),
+                total,
+                ..
+            }) => HfLine::Progress {
+                done,
+                total: total.filter(|t| *t > 0),
+            },
+            Ok(a) => HfLine::Answer(a),
+            Err(_) if line.is_empty() => HfLine::Blank,
+            Err(_) => HfLine::Other(line.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
 struct HfAnswer {
     #[serde(default)]
     done: Option<u64>,
@@ -585,6 +625,35 @@ struct HfAnswer {
     file: Option<String>,
     #[serde(default)]
     error: Option<String>,
+}
+
+/// Whether Strata's Python has the Xet packages: checked (and installed)
+/// before the first Xet download of a job, then known for its other files.
+#[derive(Default)]
+struct Packages(Mutex<Option<Result<(), String>>>);
+
+impl Packages {
+    async fn ensure(
+        &self,
+        job: &JobContext,
+        install: &Installation,
+        limits: &Limits,
+    ) -> Result<(), XetFailed> {
+        if let Some(known) = self.0.lock().unwrap().clone() {
+            return known.map_err(XetFailed::Why);
+        }
+        match ensure_packages(job, install, limits).await {
+            Err(XetFailed::Why(why)) => {
+                *self.0.lock().unwrap() = Some(Err(why.clone()));
+                Err(XetFailed::Why(why))
+            }
+            Ok(()) => {
+                *self.0.lock().unwrap() = Some(Ok(()));
+                Ok(())
+            }
+            other => other,
+        }
+    }
 }
 
 /// Checks that Strata's Python has the Xet packages, and installs them
@@ -667,10 +736,11 @@ async fn output_of(
 
 fn no_progress(name: &str, limit: Duration) -> Step {
     let minutes = limit.as_secs() / 60;
-    let span = if minutes >= 1 {
-        format!("{minutes} minutes")
-    } else {
-        format!("{} seconds", limit.as_secs().max(1))
+    let span = match (minutes, limit.as_secs().max(1)) {
+        (1, _) => "1 minute".to_string(),
+        (0, 1) => "1 second".to_string(),
+        (0, secs) => format!("{secs} seconds"),
+        (minutes, _) => format!("{minutes} minutes"),
     };
     Step::Failed(format!("{name}: no progress for {span}"))
 }
@@ -740,18 +810,51 @@ struct Probe {
 
 /// Downloads `file` over the download connections into `<name>.download`,
 /// continuing from its piece list; gives that file once it is complete.
-async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<PathBuf, Step> {
-    let agent = job.agent();
-    let limits = agent.model_download_limits.get();
-    let part = folder.join(format!("{}{PART}", file.name));
-    let list_path = folder.join(format!("{}{PIECES}", file.name));
+/// A file that changes on its host during the download starts over once.
+async fn own_download(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<PathBuf, Step> {
+    let limits = job.agent().model_download_limits.get();
     let http = reqwest::Client::builder()
         .connect_timeout(limits.stall)
         .read_timeout(limits.stall)
         .user_agent("strata-pc-agent")
         .build()
         .map_err(|e| e.to_string())?;
-    let probe = probe(&http, &file.url, limits.stall)
+    let part = folder.join(format!("{}{PART}", file.name));
+    let list_path = folder.join(format!("{}{PIECES}", file.name));
+    for attempt in 0..2 {
+        match ranged(job, &http, file, &part, &list_path, &limits).await? {
+            Some(done) => return Ok(done),
+            None if attempt == 0 => {
+                remove(&part).await;
+                remove(&list_path).await;
+                job.line(&format!(
+                    "{} changed on {} during the download, downloading it over",
+                    file.name,
+                    host(&file.url)
+                ));
+            }
+            None => {}
+        }
+    }
+    Err(format!(
+        "{} changed on {} twice during the download",
+        file.name,
+        host(&file.url)
+    )
+    .into())
+}
+
+/// One ranged download of `file`; `None` when the file changed on its host
+/// (another ETag) while it ran.
+async fn ranged(
+    job: &JobContext,
+    http: &reqwest::Client,
+    file: &ModelFile,
+    part: &Path,
+    list_path: &Path,
+    limits: &Limits,
+) -> Result<Option<PathBuf>, Step> {
+    let probe = probe(http, &file.url, limits.stall)
         .await
         .map_err(|e| format!("{}: {e}", file.name))?;
     let total = match (probe.total, file.bytes) {
@@ -767,8 +870,8 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
         (total, _) => total,
     };
     if !probe.ranges || total == 0 {
-        remove(&list_path).await;
-        return single(job, &http, file, &part, total, &limits).await;
+        remove(list_path).await;
+        return single(job, http, file, part, total, limits).await.map(Some);
     }
     let piece = limits.piece.max(1);
     let wanted = PieceList {
@@ -778,7 +881,7 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
         piece,
         done: Vec::new(),
     };
-    let mut list = match read_list(&list_path).await {
+    let mut list = match read_list(list_path).await {
         Some(list)
             if list.url == wanted.url
                 && list.etag == wanted.etag
@@ -789,7 +892,7 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
             list
         }
         _ => {
-            remove(&part).await;
+            remove(part).await;
             wanted
         }
     };
@@ -798,9 +901,12 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
             .create(true)
             .truncate(false)
             .write(true)
-            .open(&part)
+            .open(part)
             .await
             .map_err(|e| format!("{}: {e}", part.display()))?;
+        // Takes the file's whole room on the disk now: the space check
+        // (`downloaded_bytes`) counts a half-finished download by its
+        // length, which is then what the disk has given to it.
         f.set_len(total)
             .await
             .map_err(|e| format!("{}: {e}", part.display()))?;
@@ -820,21 +926,22 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
         done: Mutex::new(list.done.clone()),
         bytes: AtomicU64::new(have),
         busy: AtomicU64::new(0),
+        changed: AtomicBool::new(false),
         failure: Mutex::new(None),
     });
-    let connections = agent.managed().download_connections().max(1) as usize;
+    let range = Arc::new(RangedFile {
+        http: http.clone(),
+        url: file.url.clone(),
+        etag: probe.etag.clone(),
+        part: part.to_path_buf(),
+        total,
+        piece,
+        limits: *limits,
+    });
+    let connections = job.agent().managed().download_connections().max(1) as usize;
     let mut workers = tokio::task::JoinSet::new();
     for _ in 0..connections {
-        workers.spawn(worker(
-            http.clone(),
-            file.url.clone(),
-            probe.etag.clone(),
-            part.clone(),
-            total,
-            piece,
-            limits,
-            Arc::clone(&shared),
-        ));
+        workers.spawn(worker(Arc::clone(&range), Arc::clone(&shared)));
     }
     let mut meter = Meter::new();
     meter.saw(have);
@@ -851,23 +958,26 @@ async fn fetch(job: &JobContext, folder: &Path, file: &ModelFile) -> Result<Path
         if let Some(why) = shared.failure.lock().unwrap().clone() {
             break Err(Step::Failed(format!("{}: {why}", file.name)));
         }
+        if shared.changed.load(Ordering::SeqCst) {
+            break Ok(None);
+        }
         if shared.done.lock().unwrap().len() as u64 == pieces {
-            break Ok(());
+            break Ok(Some(part.to_path_buf()));
         }
         if meter.idle() >= limits.no_progress {
             break Err(no_progress(&file.name, limits.no_progress));
         }
-        if saved.elapsed() >= Duration::from_secs(5) {
+        if saved.elapsed() >= limits.list_saved_every {
             list.done = shared.done.lock().unwrap().clone();
-            write_list(&list_path, &list).await;
+            write_list(list_path, &list).await;
             saved = Instant::now();
         }
     };
     workers.abort_all();
     while workers.join_next().await.is_some() {}
     list.done = shared.done.lock().unwrap().clone();
-    write_list(&list_path, &list).await;
-    result.map(|()| part)
+    write_list(list_path, &list).await;
+    result
 }
 
 fn host(url: &str) -> &str {
@@ -926,36 +1036,45 @@ async fn probe(http: &reqwest::Client, url: &str, limit: Duration) -> Result<Pro
     Err(format!("{} answered HTTP {}", host(url), resp.status()))
 }
 
-/// What the workers of one ranged download share.
-struct Shared {
-    /// Pieces still to fetch, with the byte to start at.
-    todo: Mutex<VecDeque<(u64, u64)>>,
-    done: Mutex<Vec<u64>>,
-    /// Bytes on the disk.
-    bytes: AtomicU64,
-    /// Workers in a request right now.
-    busy: AtomicU64,
-    /// A failure that retrying will not fix (the disk).
-    failure: Mutex<Option<String>>,
-}
-
-/// One connection: takes the next piece, fetches it, and puts the rest of
-/// a piece back when its connection stalls or trickles.
-#[allow(clippy::too_many_arguments)]
-async fn worker(
+/// The file a ranged download writes and where it comes from: the same
+/// for each of its connections.
+struct RangedFile {
     http: reqwest::Client,
     url: String,
+    /// The ETag the probe saw; another one means the file changed.
     etag: Option<String>,
     part: PathBuf,
     total: u64,
     piece: u64,
     limits: Limits,
-    shared: Arc<Shared>,
-) {
-    let mut file = match tokio::fs::OpenOptions::new().write(true).open(&part).await {
+}
+
+/// What the connections of one ranged download share.
+struct Shared {
+    /// Pieces still to download, with the byte to start at.
+    todo: Mutex<VecDeque<(u64, u64)>>,
+    done: Mutex<Vec<u64>>,
+    /// Bytes on the disk.
+    bytes: AtomicU64,
+    /// Connections in a request right now.
+    busy: AtomicU64,
+    /// The host answered with another ETag: the file changed.
+    changed: AtomicBool,
+    /// A failure that retrying will not fix (the disk).
+    failure: Mutex<Option<String>>,
+}
+
+/// One connection: takes the next piece, downloads it, and puts the rest
+/// of a piece back when its connection stalls or trickles.
+async fn worker(range: Arc<RangedFile>, shared: Arc<Shared>) {
+    let mut file = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&range.part)
+        .await
+    {
         Ok(f) => f,
         Err(e) => {
-            *shared.failure.lock().unwrap() = Some(format!("{}: {e}", part.display()));
+            *shared.failure.lock().unwrap() = Some(format!("{}: {e}", range.part.display()));
             return;
         }
     };
@@ -963,25 +1082,19 @@ async fn worker(
         let Some((i, from)) = shared.todo.lock().unwrap().pop_front() else {
             return;
         };
-        let end = piece_end(i, piece, total);
+        let end = piece_end(i, range.piece, range.total);
         shared.busy.fetch_add(1, Ordering::SeqCst);
-        let got = fetch_range(
-            &http,
-            &url,
-            etag.as_deref(),
-            &mut file,
-            from,
-            end,
-            &limits,
-            &shared,
-        )
-        .await;
+        let got = download_range(&range, &mut file, from, end, &shared).await;
         shared.busy.fetch_sub(1, Ordering::SeqCst);
         match got {
             Ok(()) => shared.done.lock().unwrap().push(i),
             Err(Dropped::Rest(at)) => {
                 shared.todo.lock().unwrap().push_back((i, at));
-                tokio::time::sleep(limits.retry).await;
+                tokio::time::sleep(range.limits.retry).await;
+            }
+            Err(Dropped::Changed) => {
+                shared.changed.store(true, Ordering::SeqCst);
+                return;
             }
             Err(Dropped::Disk(why)) => {
                 *shared.failure.lock().unwrap() = Some(why);
@@ -994,25 +1107,26 @@ async fn worker(
 enum Dropped {
     /// The connection was dropped; the piece goes on from this byte.
     Rest(u64),
+    /// The host answered with another ETag.
+    Changed,
     Disk(String),
 }
 
-/// Fetches bytes `from..end` and writes them at their offset.
-#[allow(clippy::too_many_arguments)]
-async fn fetch_range(
-    http: &reqwest::Client,
-    url: &str,
-    etag: Option<&str>,
+/// Downloads bytes `from..end` and writes them at their offset.
+async fn download_range(
+    range: &RangedFile,
     file: &mut tokio::fs::File,
     from: u64,
     end: u64,
-    limits: &Limits,
     shared: &Shared,
 ) -> Result<(), Dropped> {
+    let limits = &range.limits;
     let mut at = from;
     let sent = tokio::time::timeout(
         limits.stall,
-        http.get(url)
+        range
+            .http
+            .get(&range.url)
             .header("Range", format!("bytes={from}-{}", end - 1))
             .send(),
     )
@@ -1020,20 +1134,20 @@ async fn fetch_range(
     let Ok(Ok(resp)) = sent else {
         return Err(Dropped::Rest(at));
     };
+    if let (Some(want), Some(got)) = (
+        range.etag.as_deref(),
+        resp.headers().get("etag").and_then(|v| v.to_str().ok()),
+    ) && want != got
+    {
+        return Err(Dropped::Changed);
+    }
     let right_range = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
         && resp
             .headers()
             .get("content-range")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.trim().starts_with(&format!("bytes {from}-{}/", end - 1)));
-    let same = match (
-        etag,
-        resp.headers().get("etag").and_then(|v| v.to_str().ok()),
-    ) {
-        (Some(want), Some(got)) => want == got,
-        _ => true,
-    };
-    if !right_range || !same {
+    if !right_range {
         return Err(Dropped::Rest(at));
     }
     file.seek(SeekFrom::Start(from))
@@ -1170,6 +1284,53 @@ mod tests {
                 path: "IQ3_XXS/a-00001-of-00002.gguf".into(),
             }
         );
+    }
+
+    #[test]
+    fn an_hf_progress_line_reads_done_and_total() {
+        assert_eq!(
+            HfLine::read(r#"{"done": 5, "total": 10}"#),
+            HfLine::Progress {
+                done: 5,
+                total: Some(10)
+            }
+        );
+    }
+
+    #[test]
+    fn an_hf_progress_line_without_a_total_reads_done() {
+        assert_eq!(
+            HfLine::read(r#"{"done": 5, "total": 0}"#),
+            HfLine::Progress {
+                done: 5,
+                total: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_hf_file_line_reads_the_path() {
+        let HfLine::Answer(answer) = HfLine::read(r#"{"file": "C:\\m\\a.gguf"}"#) else {
+            panic!("no answer");
+        };
+        assert_eq!(answer.file.as_deref(), Some("C:\\m\\a.gguf"));
+    }
+
+    #[test]
+    fn the_hf_error_line_reads_why() {
+        let HfLine::Answer(answer) = HfLine::read(r#"{"error": "404 Not Found"}"#) else {
+            panic!("no answer");
+        };
+        assert_eq!(answer.error.as_deref(), Some("404 Not Found"));
+    }
+
+    #[test]
+    fn other_hf_output_is_kept_as_text() {
+        assert_eq!(
+            HfLine::read("  OSError: disk full \r"),
+            HfLine::Other("OSError: disk full".into())
+        );
+        assert_eq!(HfLine::read("  "), HfLine::Blank);
     }
 
     #[test]

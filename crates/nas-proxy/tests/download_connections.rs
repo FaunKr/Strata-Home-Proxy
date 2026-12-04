@@ -53,10 +53,7 @@ async fn an_older_pc_service_gets_no_downloads_request() {
     let page: Value = b.call("strata", &[]).await.json().await.unwrap();
     assert_eq!(page["downloads_unreported"], true, "{page}");
     let html = b.page("/admin/strata/connection").await;
-    assert!(
-        html.contains(TOO_OLD_FOR_DOWNLOADS),
-        "the warning is missing"
-    );
+    assert!(html.contains(TOO_OLD_FOR_DOWNLOADS), "{html}");
 }
 
 #[tokio::test]
@@ -66,12 +63,10 @@ async fn the_setting_refuses_a_number_outside_1_to_32() {
     for n in ["0", "33"] {
         let resp = save_settings(&mut b, &[("DOWNLOAD_CONNECTIONS", n)]).await;
         assert_eq!(resp.status(), 400, "{n}");
+        let text = resp.text().await.unwrap();
         assert!(
-            resp.text()
-                .await
-                .unwrap()
-                .contains("DOWNLOAD_CONNECTIONS: expects a whole number from 1 to 32"),
-            "{n}"
+            text.contains("DOWNLOAD_CONNECTIONS: expects a whole number from 1 to 32"),
+            "{n}: {text}"
         );
     }
     assert_eq!(s.state.cfg().download_connections, 16);

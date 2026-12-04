@@ -59,8 +59,8 @@ pub fn label(key: &str) -> Label {
             "Apps see the public model name instead of the model Strata runs, so switching models never breaks them. Each API key under Access can follow this or override it.",
         ),
         "DOWNLOAD_CONNECTIONS" => (
-            "Parallel connections",
-            "Parallel connections per file when the PC service downloads a model, 1 to 32. Takes effect from the next download.",
+            "Download connections",
+            "Parallel connections per file when the PC service downloads a model. Takes effect from the next download.",
         ),
         "PUBLIC_MODEL_NAME" => (
             "Public model name",

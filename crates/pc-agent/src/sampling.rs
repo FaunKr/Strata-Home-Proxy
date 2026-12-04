@@ -62,6 +62,41 @@ const MODEL_CARD: &[(&str, Set, Set)] = &[
             ("presence_penalty", 1.5),
         ],
     ),
+    // Qwen4-35B-A3B (`serve/qwen4_dialect.py`), Strata 067c61cd.
+    (
+        "qwen4exp_q4_lite",
+        &[("temperature", 1.0), ("top_p", 0.95), ("top_k", 20.0)],
+        &[
+            ("temperature", 0.7),
+            ("top_p", 0.8),
+            ("top_k", 20.0),
+            ("presence_penalty", 1.5),
+        ],
+    ),
+    // Hy4-Flash.
+    (
+        "hy4flash",
+        &[("temperature", 0.9), ("top_p", 1.0)],
+        &[("temperature", 0.9), ("top_p", 1.0)],
+    ),
+    // Ling-3.2-Air.
+    (
+        "ling32",
+        &[("temperature", 0.6), ("top_p", 0.95), ("top_k", 20.0)],
+        &[("temperature", 0.6), ("top_p", 0.95), ("top_k", 20.0)],
+    ),
+    // Inkling-2-Mini, in its three arches: the temperature alone.
+    ("inkling2", &[("temperature", 1.0)], &[("temperature", 1.0)]),
+    (
+        "inkling2_loop",
+        &[("temperature", 1.0)],
+        &[("temperature", 1.0)],
+    ),
+    (
+        "inkling2_loop_text",
+        &[("temperature", 1.0)],
+        &[("temperature", 1.0)],
+    ),
 ];
 
 /// Strata's family when a config names no `arch`.
@@ -175,5 +210,69 @@ pub fn effective(
         support,
         thinking: fields(true),
         instruct: fields(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Sampling fields as `(name, value)` pairs.
+    type Pairs = Vec<(String, f64)>;
+
+    /// What a request without sampling fields gets for a run config with
+    /// this `arch`, with and without thinking.
+    fn card(arch: &str) -> (Pairs, Pairs) {
+        let cfg = json!({"arch": arch});
+        let sampling = effective(SamplingSupport::ModelCard, cfg.as_object().unwrap(), None);
+        let pairs = |fields: Vec<SamplingField>| {
+            fields
+                .into_iter()
+                .inspect(|f| assert_eq!(f.source, SamplingSource::ModelCard))
+                .map(|f| (f.name, f.value))
+                .collect()
+        };
+        (pairs(sampling.thinking), pairs(sampling.instruct))
+    }
+
+    fn set(pairs: &[(&str, f64)]) -> Pairs {
+        pairs.iter().map(|&(n, v)| (n.to_string(), v)).collect()
+    }
+
+    #[test]
+    fn qwen4_strata_builds_get_their_model_card_sampling() {
+        assert_eq!(
+            card("qwen4exp_q4_lite"),
+            (
+                set(&[("temperature", 1.0), ("top_p", 0.95), ("top_k", 20.0)]),
+                set(&[
+                    ("temperature", 0.7),
+                    ("top_p", 0.8),
+                    ("top_k", 20.0),
+                    ("presence_penalty", 1.5)
+                ]),
+            )
+        );
+    }
+
+    #[test]
+    fn hy4_flash_gets_its_model_card_sampling() {
+        let both = set(&[("temperature", 0.9), ("top_p", 1.0)]);
+        assert_eq!(card("hy4flash"), (both.clone(), both));
+    }
+
+    #[test]
+    fn ling_3_2_air_gets_its_model_card_sampling() {
+        let both = set(&[("temperature", 0.6), ("top_p", 0.95), ("top_k", 20.0)]);
+        assert_eq!(card("ling32"), (both.clone(), both));
+    }
+
+    #[test]
+    fn inkling_2_gets_its_model_card_sampling() {
+        let both = set(&[("temperature", 1.0)]);
+        for arch in ["inkling2", "inkling2_loop", "inkling2_loop_text"] {
+            assert_eq!(card(arch), (both.clone(), both.clone()), "{arch}");
+        }
     }
 }

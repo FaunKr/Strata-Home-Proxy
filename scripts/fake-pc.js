@@ -40,7 +40,7 @@ const sampling = (temperature) => ({
   instruct: [field('temperature', 0.7), field('top_p', 0.8), field('top_k', 20), field('presence_penalty', 1.5)],
 });
 const model = (id, family, size, active, context, projection, pictures, temperature = field('temperature', 1)) => ({
-  ...strataSample.models[0], id, family, size, disk_bytes: 60e9, active, speed_projection: projection, context, pictures,
+  ...strataSample.models[0], id, family, size, disk_bytes: 60e9, removable_bytes: 60e9, active, speed_projection: projection, context, pictures,
   loop_recovery: 'recover', sampling: sampling(temperature), tunable: true, tune_unavailable: undefined,
 });
 const firstUpstream = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -80,8 +80,10 @@ const strata = {
       // Expert profiles: one learned and done, Standard active.
       expert_profiles: { active: null, learning: false, held: false, by_hand: false,
         profiles: [{ name: 'chat', bytes: 1048576, saved: at - 3600 }] } },
-    // Its run config names an expert profile set by hand.
+    // Its run config names an expert profile set by hand; another model uses some of its files.
     { ...model('swift-IQ2_XS', 'swift', 'IQ2_XS', false, 32768, false, 'off'), presets: { latest: null, other_context: true },
+      // A list of contexts of its own, as a Qwen4 build has, past 256K.
+      removable_bytes: 20e9, contexts: [32768, 131072, 524288],
       expert_profiles: { active: null, learning: false, held: false, by_hand: true, profiles: [] } },
   ],
   families: [

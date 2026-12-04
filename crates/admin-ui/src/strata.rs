@@ -1474,6 +1474,14 @@ fn ModelRow(
             .as_ref()
             .and_then(|e| crate::energy::model_energy_line(e, unit.get()))
     };
+    // A Qwen4 build has a list of its own, past the switched limit too.
+    let contexts = match model.contexts.clone() {
+        Some(own) => own,
+        None => contexts
+            .into_iter()
+            .filter(|&c| c <= MAX_SWITCHED_CONTEXT)
+            .collect(),
+    };
     // Only with word from the PC service on the context: an older one does not say.
     // Without Strata's catalog there are no contexts to offer.
     let switch = model
@@ -1529,7 +1537,9 @@ fn ModelRow(
     let delete = (!model.active).then(|| {
         let delete = model.id.clone();
         let title = format!("Delete {}?", model.id);
-        let text = format!("This frees {size} on the PC. You can load it again later.");
+        // What other models use too stays; an older PC service does not say.
+        let frees = bytes_gb(model.removable_bytes.unwrap_or(model.disk_bytes));
+        let text = format!("This frees {frees} on the PC. You can load it again later.");
         let confirm = expect_context::<Confirm>();
         view! {
             <button
@@ -2734,22 +2744,19 @@ fn ContextSwitch(
     /// Strata restarts with it: that is asked first.
     active: bool,
     current: u32,
+    /// The contexts it offers.
     contexts: Vec<u32>,
     default_context: u32,
     actions: Actions,
     blocked: Signal<bool>,
 ) -> impl IntoView {
-    let offered: Vec<u32> = contexts
-        .into_iter()
-        .filter(|&c| c <= MAX_SWITCHED_CONTEXT)
-        .collect();
-    let first = if offered.contains(&current) {
+    let first = if contexts.contains(&current) {
         current
     } else {
         default_context
     };
     let choice = RwSignal::new(first);
-    let options = offered
+    let options = contexts
         .iter()
         .map(|&c| {
             let mut text = format!("{}K tokens", c / 1024);

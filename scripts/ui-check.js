@@ -359,6 +359,20 @@ async function forced(page, errors) {
     await row.getByRole('button', { name: 'Switch picture reading on' }).waitFor(wait);
     await fakePc('gaming');
   });
+  await step('the delete question names what Delete frees', 'delete-frees', async () => {
+    await fakePc('awake');
+    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    const row = page.locator('li.model', { hasText: 'swift-IQ2_XS' }).first();
+    await row.getByRole('button', { name: 'Delete' }).click(wait);
+    await dialog.getByText('This frees 20.0 GB on the PC').waitFor(wait);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await fakePc('gaming');
+  });
+  await step("a model's own contexts are offered past 256K", 'own-contexts', async () => {
+    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    const picker = page.locator('#swift-IQ2_XS-new-context');
+    await picker.locator('option', { hasText: '512K tokens' }).waitFor({ state: 'attached', ...wait });
+  });
   await step('Restart at next sleep: planned, then cancelled', 'planned-restart', async () => {
     await fakePc('awake');
     await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });

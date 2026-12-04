@@ -92,6 +92,11 @@ pub struct Size {
     pub fits: bool,
     pub experimental: bool,
     pub pictures: bool,
+    /// The contexts Strata offers for this size alone, where it has a list
+    /// of its own: a Qwen4-35B-A3B build's (`qwen4.contexts`, Strata's
+    /// `qwen4_fit.contexts_for`). `None` for a size that takes the list of
+    /// the whole catalog.
+    pub contexts: Option<Vec<u32>>,
 }
 
 impl Catalog {
@@ -199,6 +204,11 @@ fn size(family: &str, s: &Value) -> Option<Size> {
         verdict,
         experimental: s["experimental"].as_bool().unwrap_or(false),
         pictures: s["images"].as_bool().unwrap_or(false),
+        contexts: s["qwen4"]["contexts"].as_array().map(|list| {
+            list.iter()
+                .filter_map(|c| c.as_u64().and_then(|c| u32::try_from(c).ok()))
+                .collect()
+        }),
     })
 }
 
@@ -278,6 +288,26 @@ mod tests {
         assert_eq!(
             catalog.contexts,
             [8192, 32768, 65536, 131072, 204800, 262144, 393216, 524288]
+        );
+    }
+
+    #[test]
+    fn a_qwen4_row_brings_its_own_contexts() {
+        let mut answer: Value = serde_json::from_str(RTX_4090).unwrap();
+        // A `model_table` row of Strata 067c61cd: `qwen4_fit_row`'s
+        // `contexts` is `qwen4_fit.contexts_for(build)`, for a `.strata`
+        // build `CONTEXTS_STRATA`.
+        answer["catalog"].as_array_mut().unwrap().push(serde_json::json!({
+            "family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "about": "", "images": true,
+            "sizes": [{"model": "Compact", "id": "qwen4-35b-a3b-compact", "about": "", "download_gb": 11.49,
+                "ram_needed_gb": 16, "images": true, "on_this_pc": "fits",
+                "qwen4": {"mode": "resident", "context": 65536,
+                    "contexts": [8192, 32768, 65536, 131072, 262144, 524288]}}]}));
+        let catalog = read(&lines(&answer.to_string())).unwrap();
+        let compact = catalog.by_id("qwen4-35b-a3b-Compact").unwrap();
+        assert_eq!(
+            compact.contexts.as_deref(),
+            Some(&[8192, 32768, 65536, 131072, 262144, 524288][..])
         );
     }
 

@@ -122,6 +122,12 @@ impl Terminal {
         }
     }
 
+    /// The folder with the Terminal's own versions (`terminal`): Strata's
+    /// program files, never a model's.
+    pub fn versions(&self) -> PathBuf {
+        self.home.join(CURRENT[0])
+    }
+
     /// Strata's component folder, with its Control and engine folders.
     pub fn components(&self) -> &Path {
         &self.components

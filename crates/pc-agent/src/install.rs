@@ -9,6 +9,8 @@
 //! beside it ([`crate::terminal`]); an older Strata folder from source (a
 //! Git clone) holds both. The run configs have the same format in both.
 
+mod files;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +25,10 @@ use crate::{
 
 /// The engine flag setup writes the context with.
 const CONTEXT_FLAG: &str = "--max-context";
+/// The same flag as the `strata-q4-lite` engine of Qwen4-35B-A3B's
+/// `.strata` builds takes it (`qwen4_family.STRATA_BUILD_FLAGS`); that
+/// engine exits on a flag it does not know.
+const SHORT_CONTEXT_FLAG: &str = "--max-ctx";
 /// The flags setup adds past the trained context, each with one value.
 const ROPE_FLAGS: [&str; 2] = ["--rope-scaling", "--rope-scale"];
 /// The engine flag setup loads the speed projection's control vector with.
@@ -93,6 +99,18 @@ pub struct Installation {
     /// The Strata Terminal's component folder with its Control and engine
     /// folders; none for a Strata folder from source.
     components: Option<PathBuf>,
+    /// Strata's own program files, which no model's size counts.
+    programs: Vec<PathBuf>,
+}
+
+/// What a model's files take on disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskUse {
+    /// All files it uses, those other models use too included.
+    pub bytes: u64,
+    /// What deleting it frees: its files in the data folder that no other
+    /// model uses.
+    pub removable_bytes: u64,
 }
 
 /// Which layout Strata has.
@@ -129,6 +147,7 @@ impl Installation {
         let dir = strata_dir.into();
         Self {
             code: dir.clone(),
+            programs: vec![dir.clone()],
             dir,
             data: data_dir.into(),
             kind: Kind::Source,
@@ -144,6 +163,7 @@ impl Installation {
             data: data_dir.into(),
             kind: Kind::Terminal,
             components: Some(terminal.components().to_path_buf()),
+            programs: vec![terminal.versions(), terminal.components().to_path_buf()],
         }
     }
 
@@ -435,22 +455,21 @@ impl Installation {
     }
 
     /// Deletes what setup left for a model (`id` as the catalog spells it):
-    /// its folders in the data folder, then its log, start script and config.
-    /// Files other models share (`mtp`) stay.
+    /// the files it uses in the data folder that no other model uses, the
+    /// folders of its download and pack once empty, then its log, start
+    /// script and config. Files other models use stay, as do files outside
+    /// the data folder.
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        self.model_paths(id).iter().try_for_each(|path| {
-            let removed = if path.is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                std::fs::remove_file(path)
-            };
-            match removed {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    Err(format!("{} not deleted: {e}", path.display()))
-                }
-                _ => Ok(()),
-            }
-        })
+        let mut all = self.all_files();
+        let own = all.remove(&lower(id)).unwrap_or_else(|| self.files_of(id));
+        let others: Vec<&files::Files> = all.values().collect();
+        files::removable(&own, &others, &self.data).try_for_each(|(path, _)| remove_file(path))?;
+        files::remove_empty(&self.download_dir_of(id));
+        files::remove_empty(&self.pack_dir(id));
+        // The config last: until it is gone, the model is listed and can be deleted again.
+        [self.log_path(id), self.run_script(id), self.config_path(id)]
+            .iter()
+            .try_for_each(|path| remove_file(path))
     }
 
     /// Deletes a model's run config with its Chat settings, start script
@@ -502,6 +521,7 @@ impl Installation {
         remove_except(&self.dir, &keep).map(drop)
     }
 
+    #[cfg(test)]
     fn model_paths(&self, id: &str) -> Vec<PathBuf> {
         vec![
             self.download_dir(id),
@@ -513,9 +533,61 @@ impl Installation {
         ]
     }
 
-    /// Bytes of a model's files in the data folder (`id` as the catalog spells it).
+    /// Bytes of the files a model uses (`id` in any letter case).
     pub fn disk_bytes(&self, id: &str) -> u64 {
-        dir_size(&self.download_dir(id)) + dir_size(&self.pack_dir(id))
+        self.files_of(id).values().map(|(_, bytes)| bytes).sum()
+    }
+
+    /// What each installed model's files take, by the id of its run
+    /// config's file name (lower case), as [`Self::models`] gives them.
+    pub fn disk_use(&self) -> BTreeMap<String, DiskUse> {
+        let all = self.all_files();
+        all.iter()
+            .map(|(id, own)| {
+                let others: Vec<&files::Files> = all
+                    .iter()
+                    .filter(|(other, _)| *other != id)
+                    .map(|(_, files)| files)
+                    .collect();
+                let usage = DiskUse {
+                    bytes: own.values().map(|(_, bytes)| bytes).sum(),
+                    removable_bytes: files::removable(own, &others, &self.data)
+                        .map(|(_, bytes)| bytes)
+                        .sum(),
+                };
+                (lower(id), usage)
+            })
+            .collect()
+    }
+
+    /// The files of every installed model, by [`Self::models`]' id in lower case.
+    fn all_files(&self) -> BTreeMap<String, files::Files> {
+        self.models()
+            .into_iter()
+            .map(|id| {
+                let files = self.files_of(&id);
+                (lower(&id), files)
+            })
+            .collect()
+    }
+
+    /// The files a model uses: its download and pack folders and every
+    /// file its run config names, Strata's program files left out.
+    fn files_of(&self, id: &str) -> files::Files {
+        let fields = read_config(&self.config_path(id))
+            .ok()
+            .flatten()
+            .map(|(_, fields)| fields)
+            .unwrap_or_default();
+        let mut paths = vec![self.download_dir_of(id), self.pack_dir(id)];
+        paths.extend(files::named(&fields));
+        files::collect(paths, &files::Programs::new(&self.programs, &self.data))
+    }
+
+    /// A model's download folder in the letter case it has on disk, or as
+    /// `id` spells it without one.
+    fn download_dir_of(&self, id: &str) -> PathBuf {
+        self.download_dir(&self.download_name(id).unwrap_or_else(|| id.to_string()))
     }
 
     /// Bytes of a model's download so far (`id` as the catalog spells it).
@@ -791,10 +863,12 @@ impl Model {
         }
     }
 
-    /// The context it starts with (`--max-context`), if the config says.
+    /// The context it starts with (`--max-context` or `--max-ctx`), if the config says.
     pub fn context(&self) -> Option<u32> {
         let args = self.started_args();
-        let at = args.iter().position(|v| v == CONTEXT_FLAG)?;
+        let at = args
+            .iter()
+            .position(|v| v == CONTEXT_FLAG || v == SHORT_CONTEXT_FLAG)?;
         args.get(at + 1)?.as_str()?.parse().ok()
     }
 
@@ -982,11 +1056,18 @@ impl Model {
         sampling::effective(support, &self.fields, self.chat.as_ref())
     }
 
-    /// This `--max-context`, in its place, without the rope scaling setup
-    /// adds past the trained length: every context the switch takes is
-    /// within it. Everything setup derived from the old context stays.
+    /// This context, in the place and spelling of the context flag setup
+    /// wrote (`--max-context` or `--max-ctx`; `--max-context` without one),
+    /// without the rope scaling setup adds past the trained length: every
+    /// context the switch takes is within it. Everything setup derived
+    /// from the old context stays.
     pub fn set_context(&mut self, context: u32) {
-        let owned = [CONTEXT_FLAG, ROPE_FLAGS[0], ROPE_FLAGS[1]];
+        let owned = [
+            CONTEXT_FLAG,
+            SHORT_CONTEXT_FLAG,
+            ROPE_FLAGS[0],
+            ROPE_FLAGS[1],
+        ];
         self.change_args(&owned, |args| with_context(args, context));
     }
 
@@ -1020,7 +1101,8 @@ impl Model {
     }
 }
 
-/// `args` with this `--max-context` in its place, without rope scaling.
+/// `args` with this context in the place and spelling of its flag, without
+/// rope scaling.
 fn with_context(args: &mut Vec<Value>, context: u32) {
     let mut kept = Vec::with_capacity(args.len());
     let mut set = false;
@@ -1031,7 +1113,7 @@ fn with_context(args: &mut Vec<Value>, context: u32) {
         }
         if arg.as_str().is_some_and(|a| ROPE_FLAGS.contains(&a)) {
             drop_value = true;
-        } else if arg == CONTEXT_FLAG {
+        } else if arg == CONTEXT_FLAG || arg == SHORT_CONTEXT_FLAG {
             drop_value = true;
             if !set {
                 kept.extend([arg, context.to_string().into()]);
@@ -1293,6 +1375,16 @@ fn projection_flag_values(flag: &str) -> Option<usize> {
         .iter()
         .find(|(f, _)| *f == flag)
         .map(|(_, values)| values.len())
+}
+
+/// Deletes a file; one that is gone already is no error.
+fn remove_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{} not deleted: {e}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A path spelled the one way two spellings of it compare equal: resolved

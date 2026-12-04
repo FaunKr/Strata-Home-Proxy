@@ -1,5 +1,6 @@
 //! Values the service sets itself once it manages the Strata installation:
-//! start script, Strata's programs and relay mode. They live in
+//! start script, Strata's programs, relay mode and the download
+//! connections. They live in
 //! `strata-managed.json` next to the configuration and come before the values
 //! in the TOML, which stays as the owner wrote it.
 
@@ -24,6 +25,9 @@ pub struct Managed {
     /// Relay mode as the web UI set it; before `relay` in the TOML.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<bool>,
+    /// The download connections as the web UI set them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_connections: Option<u8>,
     // An older service kept `strata_api_key` here too; the Strata key now
     // comes with every start (see `strata_key`), so it is not read.
 }
@@ -66,6 +70,13 @@ impl Managed {
     /// Relay mode wanted: the web UI's choice, else the TOML's.
     pub fn relay(&self, cfg: &Config) -> bool {
         self.relay.unwrap_or(cfg.relay)
+    }
+
+    /// The download connections a model download uses: the web UI's, else
+    /// the default.
+    pub fn download_connections(&self) -> u8 {
+        self.download_connections
+            .unwrap_or(strata_pc_protocol::DEFAULT_DOWNLOAD_CONNECTIONS)
     }
 
     pub fn processes<'a>(&'a self, cfg: &'a Config) -> &'a [String] {

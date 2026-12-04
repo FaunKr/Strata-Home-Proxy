@@ -171,6 +171,33 @@ from source, its start script and the folder `strata_dir`. These values take pre
 itself stays unchanged. Without this file the TOML applies as before. Anyone who
 wants to set up by hand again deletes the file and restarts the service.
 
+## Model downloads
+
+Before setup runs for a model (adding one, *Pictures*, a repair after an
+update), the service downloads the model's files itself; setup then finds
+them complete, checks each against the SHA-256 it pins and does not
+download it again. The service asks the installed `setup.py` which files a
+model has (`FILES_SCRIPT` in `model_download.rs`), so it keeps no table of
+its own; families setup lists differently (NVFP4, Ling, Qwen4, Hy4,
+Inkling) keep setup's own download, and a Strata too old to answer leaves
+the download to setup with one line in the job's output.
+
+- A file on `huggingface.co` comes through `huggingface_hub` with `hf_xet`
+  (Hugging Face's Xet storage), which the service installs into Strata's
+  Python when it is missing (`HF_REQUIREMENTS`); its staging folder is
+  `.model-download` in the model's folder.
+- Any other host, and a file whose Xet download fails (with one line saying
+  why), comes over the download connections in pieces of 32 MiB, into
+  `<file>.download` with its piece list `<file>.download.pieces`, never
+  setup's `.part`. A connection without a byte for 20 s, or under 1 MB/s
+  over 20 s, is dropped and the rest of its piece goes to a new one.
+- No new byte for 5 minutes fails the job; Retry continues from the piece
+  list. A file with the wrong SHA-256 is downloaded once more, then the
+  job fails.
+- The download connections (default 16) come from the web UI (*Strata →
+  Connection*, section *Downloads*) with `POST /downloads` and stay in
+  `strata-managed.json`.
+
 ## Updating Strata
 
 On the Strata Terminal, **Update Strata** (tab *Version & benchmark*) stops

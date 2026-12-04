@@ -176,6 +176,14 @@ _Avoid_: tunnel, agent relay
 *Force restart Strata* in the web UI: the PC service cancels a running Strata job, kills Strata hard (a hand-started one too) and starts its own Strata again when it has a start script and auto-start is on. Refused in gaming mode and during a PC service update.
 _Avoid_: Strata kill, hard restart
 
+**Model download**:
+The PC service's download of a model's files into Strata's data folder before it runs setup, from Hugging Face through `hf_xet` or from any other host over parallel connections, checked against the SHA-256 Strata pins. Setup then finds the files complete and does not download them again.
+_Avoid_: fetch, pull, setup download (that is Strata's own)
+
+**Download connections**:
+The number of parallel connections a model download uses, 1 to 32, default 16, set under *Strata → Connection* in the section *Downloads*.
+_Avoid_: streams, threads
+
 **Event**:
 An entry in the proxy's history about the PC, waking, sleeping or the web UI.
 _Avoid_: log entry, Ereignis

@@ -33,5 +33,6 @@
     "held": false,
     "secs": 7800
   },
-  "restart": true
+  "restart": true,
+  "download_connections": 16
 }

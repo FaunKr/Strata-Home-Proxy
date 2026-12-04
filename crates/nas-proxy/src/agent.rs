@@ -5,8 +5,8 @@ use std::time::Duration;
 use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
 use strata_pc_protocol::{
-    ForcedRestart, ForcedSleep, GamingRequest, Incoming, PcStatus, Refused, StrataInfo, StrataJob,
-    StrataJobRequest, StrataKey, StrataReport,
+    DownloadsRequest, ForcedRestart, ForcedSleep, GamingRequest, Incoming, PcStatus, Refused,
+    StrataInfo, StrataJob, StrataJobRequest, StrataKey, StrataReport,
 };
 
 use crate::config::Config;
@@ -131,6 +131,18 @@ impl AgentClient {
             .request(reqwest::Method::POST, "/gaming")
             .ok_or_else(|| anyhow::anyhow!("PC_AGENT_URL is not set"))?;
         let resp = req.json(&GamingRequest { enabled }).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("The PC service refused (HTTP {}).", resp.status());
+        }
+        Ok(())
+    }
+
+    /// Sets the download connections of the next model download.
+    pub async fn set_download_connections(&self, connections: u8) -> anyhow::Result<()> {
+        let req = self
+            .request(reqwest::Method::POST, "/downloads")
+            .ok_or_else(|| anyhow::anyhow!("PC_AGENT_URL is not set"))?;
+        let resp = req.json(&DownloadsRequest { connections }).send().await?;
         if !resp.status().is_success() {
             anyhow::bail!("The PC service refused (HTTP {}).", resp.status());
         }

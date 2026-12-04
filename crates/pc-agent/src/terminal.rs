@@ -386,6 +386,32 @@ impl Terminal {
         }
     }
 
+    /// Runs `script` with the Python and in the folder of setup, with
+    /// setup's environment plus `env`, so that it sees what setup sees.
+    pub fn script(
+        &self,
+        script: &str,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+    ) -> CommandSpec {
+        let root = self.root();
+        let mut all = vec!["-c".to_string(), script.to_string()];
+        all.extend(args);
+        let mut vars = vec![
+            ("STRATA_CONTROL_INSTALL".into(), "1".into()),
+            self.install_env(),
+            ("PYTHONNOUSERSITE".into(), "1".into()),
+        ];
+        vars.extend(env);
+        CommandSpec {
+            program: root.join("python").join("python.exe"),
+            args: all,
+            dir: Some(root),
+            env: vars,
+            ..Default::default()
+        }
+    }
+
     /// Prints Strata's options, with the help of the engine that run config
     /// `config` starts; read the output with [`read_options`].
     pub fn options(&self, config: Option<&Path>) -> CommandSpec {

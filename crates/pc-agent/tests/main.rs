@@ -11,6 +11,7 @@ mod jsonschema;
 mod load_lines;
 mod managed_values;
 mod model_configs;
+mod model_download;
 mod presets;
 mod relay;
 mod run_config_repair;

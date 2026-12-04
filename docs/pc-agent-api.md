@@ -319,6 +319,23 @@ The proxy sends this only while the PC is awake and never wakes it for it. A
 service without this endpoint answers 404; the *PC* area then says to set it
 up again once with the command from there.
 
+## `POST /downloads` (for the web UI)
+
+Request: `DownloadsRequest` `{"connections": n}`, the download connections
+a model download uses from the next file on (1 to 32). `204`; `400` with a
+`Refused` outside 1 to 32. Allowed while a job runs. Kept in
+`strata-managed.json`. `GET /status` reports the number as
+`download_connections` (default 16) from the same version (1.6.0); the
+proxy sends the setting whenever a status reports another number, and
+nothing to a service without the field.
+
+Before each setup run for a model the jobs that run setup download the
+model's files themselves (see *Model downloads* in
+[pc-service.md](pc-service.md)): the job's step reads `Downloading the model
+(file 1 of 2)` with `done_bytes`, `total_bytes`, `percent`,
+`bytes_per_sec` and `eta_secs` for the current file, then `Checking
+<file>`; `lines` gets a line per file.
+
 ## `POST /gaming` (for the web UI)
 
 Request: `GamingRequest`, response: `PcStatus`. On: stop Strata, block

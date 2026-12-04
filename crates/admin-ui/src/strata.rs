@@ -26,7 +26,10 @@ use crate::{
     confirm::{Confirm, Question},
     copy::CopyText,
     energy::TokenUnit,
-    labels::{STRATA_CONNECTION, STRATA_TIMEOUTS, TOO_OLD_FOR_KEY, strata_badge, strata_job_label},
+    labels::{
+        STRATA_CONNECTION, STRATA_DOWNLOADS, STRATA_TIMEOUTS, TOO_OLD_FOR_DOWNLOADS,
+        TOO_OLD_FOR_KEY, strata_badge, strata_job_label,
+    },
     overview::{Live, strata_sentence},
     settings::SettingsSections,
 };
@@ -794,12 +797,16 @@ pub fn ConnectionTab() -> impl IntoView {
                 .info
                 .filter(|i| i.installed)
                 .map(|_| view! { <StrataKey unreported /> });
+            let downloads = page.downloads_unreported.then(|| {
+                view! { <p class="warning" role="status">{TOO_OLD_FOR_DOWNLOADS}</p> }
+            });
             view! {
                 <Relay view=page.relay action=area.actions.relay />
                 {key}
+                {downloads}
             }
         })}
-        <SettingsSections sections=&[&STRATA_CONNECTION, &STRATA_TIMEOUTS] />
+        <SettingsSections sections=&[&STRATA_CONNECTION, &STRATA_TIMEOUTS, &STRATA_DOWNLOADS] />
     }
 }
 

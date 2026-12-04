@@ -112,6 +112,12 @@ impl Jobs {
         self.inner.lock().unwrap().running().map(|j| j.kind)
     }
 
+    /// The running job was cancelled; for work off the job's task, such
+    /// as a file check on the blocking pool.
+    pub(crate) fn cancel_requested(&self) -> bool {
+        self.inner.lock().unwrap().cancelled
+    }
+
     /// Ends the running job; downloaded parts stay for the next start.
     pub fn cancel(&self) -> bool {
         let cancel = {
@@ -211,6 +217,35 @@ impl JobContext {
             job.step = Some(step.to_string());
             job.percent = percent;
             job.eta_secs = eta_secs;
+            Some(changed)
+        });
+        if changed == Some(true) {
+            self.save();
+        }
+    }
+
+    /// Shows a download's figures under the current step: `done` of
+    /// `total` bytes at `bytes_per_sec`; saved when the percentage changes.
+    pub(crate) fn download_figures(
+        &self,
+        done: u64,
+        total: Option<u64>,
+        bytes_per_sec: Option<u64>,
+    ) {
+        let changed = self.with(|inner| {
+            let job = inner.current.as_mut()?;
+            let percent = total
+                .filter(|t| *t > 0)
+                .map(|t| (done.min(t) * 100 / t) as u8);
+            let changed = job.percent != percent;
+            job.done_bytes = Some(done);
+            job.total_bytes = total;
+            job.percent = percent;
+            job.bytes_per_sec = bytes_per_sec;
+            job.eta_secs = match (total, bytes_per_sec) {
+                (Some(t), Some(bps)) if bps > 0 => Some(t.saturating_sub(done) / bps),
+                _ => None,
+            };
             Some(changed)
         });
         if changed == Some(true) {

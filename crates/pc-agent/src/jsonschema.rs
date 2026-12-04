@@ -141,7 +141,7 @@ async fn ensure(
 
 /// The exit code of `spec` and its last line of output; it is ended after
 /// `limit` or once `cancelled` holds.
-async fn exit_within(
+pub(crate) async fn exit_within(
     agent: &Agent,
     spec: &CommandSpec,
     limit: Duration,

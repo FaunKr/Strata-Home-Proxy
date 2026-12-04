@@ -4,6 +4,12 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.7.1
+
+- Model downloads from Hugging Face and other HTTPS hosts work: the PC service could not open HTTPS connections, so every download fell back to Strata's setup.
+- When Strata's Python has no pip, the PC service adds it before installing the Hugging Face packages.
+- A model download gives the file list up to 3 minutes instead of 1, and writes why it leaves a download to Strata's setup to the PC service's log too, where it stays after the job's output moves on.
+
 ## 1.7.0
 
 - Downloads Qwen4-35B-A3B's files itself too (every build, its PLE table and the files that go with it), at the speed of other models' downloads.

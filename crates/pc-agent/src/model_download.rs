@@ -239,7 +239,8 @@ impl Default for Limits {
             trickle_bytes_per_sec: 1_000_000,
             no_progress: Duration::from_secs(300),
             piece: 32 << 20,
-            check: Duration::from_secs(60),
+            // Strata detects the hardware for a Qwen4 list, slow on some cards.
+            check: Duration::from_secs(180),
             install: Duration::from_secs(300),
             retry: Duration::from_secs(1),
             list_saved_every: Duration::from_secs(5),
@@ -425,6 +426,13 @@ pub(crate) async fn download(
         }
         Err(why) => vec![why],
     };
+    if let Some(last) = lines.iter().rev().find(|l| !l.trim().is_empty()) {
+        tracing::info!(
+            "Model download: the file list for {} {} answered {last}",
+            size.family,
+            size.size
+        );
+    }
     let (folder, files, setup_takes_over) = match read_files(&lines) {
         Files::Download {
             folder,
@@ -433,18 +441,30 @@ pub(crate) async fn download(
             setup_takes_over,
         } => {
             for file in left {
-                job.line(&format!(
-                    "Model download: setup downloads {} ({})",
-                    file.name, file.why
-                ));
+                note(
+                    job,
+                    &format!(
+                        "Model download: setup downloads {} ({})",
+                        file.name, file.why
+                    ),
+                );
             }
             (folder, files, setup_takes_over)
         }
-        Files::LeftToSetup => return Ok(()),
+        Files::LeftToSetup => {
+            tracing::info!(
+                "Model download: setup downloads {} its own way",
+                size.family
+            );
+            return Ok(());
+        }
         Files::Unnamed(why) => {
-            job.line(&format!(
-                "Model download: the Strata here does not name its files ({why}), so setup downloads them"
-            ));
+            note(
+                job,
+                &format!(
+                    "Model download: the Strata here does not name its files ({why}), so setup downloads them"
+                ),
+            );
             return Ok(());
         }
     };
@@ -477,11 +497,14 @@ pub(crate) async fn download(
                 Err(Step::Failed(why)) => {
                     if n + 1 < sources.len() {
                         cleanup(&folder, &file.name).await;
-                        job.line(&format!(
-                            "Model download: {} from {} failed ({why}), trying the next source",
-                            file.name,
-                            host(url)
-                        ));
+                        note(
+                            job,
+                            &format!(
+                                "Model download: {} from {} failed ({why}), trying the next source",
+                                file.name,
+                                host(url)
+                            ),
+                        );
                     }
                     last_failure = Some(why);
                 }
@@ -492,10 +515,13 @@ pub(crate) async fn download(
             None => {}
             Some(why) if setup_takes_over => {
                 cleanup(&folder, &file.name).await;
-                job.line(&format!(
-                    "Model download: no source delivered {} ({why}), so setup downloads it",
-                    file.name
-                ));
+                note(
+                    job,
+                    &format!(
+                        "Model download: no source delivered {} ({why}), so setup downloads it",
+                        file.name
+                    ),
+                );
             }
             // The pieces stay for Retry.
             Some(why) => return Err(Step::Failed(why)),
@@ -517,6 +543,13 @@ async fn remove_setups_part(folder: &Path, name: &str) {
     for path in setups_part(folder, name) {
         remove(&path).await;
     }
+}
+
+/// A line of the job that also goes to the service's log, where it stays
+/// once setup's output has pushed it out of the job's last lines.
+fn note(job: &JobContext, line: &str) {
+    tracing::info!("{line}");
+    job.line(line);
 }
 
 /// A file at its final name with its full size and no half-finished
@@ -559,10 +592,13 @@ async fn get_file(
             if !matches(job, &got, sha).await? {
                 remove(&got).await;
                 if attempt == 0 {
-                    job.line(&format!(
-                        "{} does not match its SHA-256, downloading it once more",
-                        file.name
-                    ));
+                    note(
+                        job,
+                        &format!(
+                            "{} does not match its SHA-256, downloading it once more",
+                            file.name
+                        ),
+                    );
                     continue;
                 }
                 return Err(format!(
@@ -598,10 +634,13 @@ async fn download_once(
             Ok(path) => return Ok(path),
             Err(XetFailed::Step(step)) => return Err(step),
             Err(XetFailed::Why(why)) => {
-                job.line(&format!(
-                    "Model download: {} through Hugging Face failed ({why}), downloading it directly",
-                    file.name
-                ));
+                note(
+                    job,
+                    &format!(
+                        "Model download: {} through Hugging Face failed ({why}), downloading it directly",
+                        file.name
+                    ),
+                );
                 let _ = tokio::fs::remove_dir_all(folder.join(STAGING)).await;
                 job.step(step);
             }
@@ -882,6 +921,18 @@ async fn ensure_packages(
         _ if job.cancelled() => return Err(XetFailed::Step(Step::Cancelled)),
         _ => {}
     }
+    // The Terminal's Python can come without pip: Python's own ensurepip
+    // brings it; its answer does not count, pip's below does.
+    let ensurepip = CommandSpec {
+        args: ["-m", "ensurepip", "--default-pip"]
+            .map(String::from)
+            .to_vec(),
+        ..check.clone()
+    };
+    let _ = exit_within(agent, &ensurepip, limits.install, &cancelled).await;
+    if job.cancelled() {
+        return Err(XetFailed::Step(Step::Cancelled));
+    }
     let mut args = vec![
         "-m",
         "pip",
@@ -896,7 +947,10 @@ async fn ensure_packages(
         args: args.iter().map(|a| a.to_string()).collect(),
         ..check
     };
-    job.line("Model download: installing huggingface_hub and hf_xet into Strata's Python");
+    note(
+        job,
+        "Model download: installing huggingface_hub and hf_xet into Strata's Python",
+    );
     match exit_within(agent, &pip, limits.install, &cancelled).await {
         Ok((0, _)) => Ok(()),
         _ if job.cancelled() => Err(XetFailed::Step(Step::Cancelled)),
@@ -1038,11 +1092,14 @@ async fn own_download(job: &JobContext, folder: &Path, file: &ModelFile) -> Resu
             None if attempt == 0 => {
                 remove(&part).await;
                 remove(&list_path).await;
-                job.line(&format!(
-                    "{} changed on {} during the download, downloading it over",
-                    file.name,
-                    host(&file.url)
-                ));
+                note(
+                    job,
+                    &format!(
+                        "{} changed on {} during the download, downloading it over",
+                        file.name,
+                        host(&file.url)
+                    ),
+                );
             }
             None => {}
         }

@@ -1,6 +1,6 @@
 [package]
 name = "strata-pc-agent"
-version = "1.7.0"
+version = "1.7.1"
 edition = "2024"
 license.workspace = true
 # One test binary for all files in tests/ (tests/main.rs lists them): each
@@ -32,4 +32,8 @@ sha2 = "0.10.9"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
 
 [target."cfg(windows)".dependencies]
+# HTTPS for the model download (Hugging Face and other hosts): Windows' own
+# TLS (SChannel) and the certificates Windows trusts. Only on Windows, so
+# the proxy built in the same workspace keeps its plain-HTTP reqwest.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
 windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Performance", "Wdk_Graphics_Direct3D", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_System_Registry", "Win32_System_Ioctl", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Console", "Win32_System_Shutdown", "Win32_Security"] }

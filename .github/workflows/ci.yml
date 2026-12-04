@@ -160,7 +160,8 @@ jobs:
     # page that fails to hydrate show up. Pull requests only, like the checks.
     needs: changes
     if: github.event_name != 'push' && needs.changes.outputs.ui == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 installs no browser on ubuntu-latest's 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

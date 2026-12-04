@@ -4,6 +4,11 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.5.1
+
+- Qwen4-35B-A3B's Compact, Balanced and Ultra builds show their size, their context and the sampling Strata gives them on the Strata page, and their context can be changed there. Deleting one frees its files; files another model still uses stay.
+- Hy4-Flash, Ling-3.2-Air and Inkling-2 show the sampling Strata gives them instead of "greedy".
+
 ## 1.5.0
 
 - In relay mode, tells the proxy how many bytes of each request reached Strata, so the web UI's Transport check shows where a broken request lost them.

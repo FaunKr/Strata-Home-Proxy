@@ -424,8 +424,23 @@ them out). A PC service from before `set_engine_settings` leaves it out;
 the web UI offers *Engine settings* only with it.
 
 `context` is the value of `--max-context` in its configuration (tokens),
-`null` if the flag is missing or its value is not a number. An older
-PC service leaves the field out.
+or of `--max-ctx` for the `strata-q4-lite` engine of Qwen4-35B-A3B's
+`.strata` builds, `null` if neither flag is there or its value is not a
+number. An older PC service leaves the field out.
+
+`contexts` is the list of contexts Strata offers for the model's size
+alone (a Qwen4-35B-A3B build's `qwen4.contexts` in the catalog); left out
+for a model that takes the catalog's list, and by an older PC service.
+
+`disk_bytes` counts the files the model uses: its download and pack
+folders and every file its run config names (absolute paths in `args`
+and `user_args`, `vision.mmproj`, `tokenizer`, `qwen4_mtp`, `qwen4_loop`,
+`ling32_mtp`), each file once, Strata's own program files (the Terminal's
+versions and components, an old Strata folder's code) left out. Files
+other models use count in each of their sizes. `removable_bytes` is what
+`delete` frees: those of its files inside the Strata data folder that no
+other installed model uses. An older PC service leaves `removable_bytes`
+out and counted only the two folders.
 
 `loop_recovery` is `reasoning_loop_recovery` from its configuration, as
 Strata reads it: `recover` (also `true`), `stop` or `off` (if the value is
@@ -616,7 +631,7 @@ before setup runs. Such a job has no `model`.
 | `install` | `api_key`, optional `family`, `size` and `context` (together), `experimental_speed_projection` and `pictures` (only with a model) | the Strata Terminal with Strata's `install.ps1` (if it is not there yet), the engine for this PC with `strata update`, then Strata's catalog; with a model, setup without questions in its install mode, then serves the model with `strata serve`; a Strata folder from source keeps its own setup (`START-HERE.bat`) |
 | `add_model` | `family`, `size`, `context`, optional `api_key`, `experimental_speed_projection` and `pictures` | setup with `--setup` (for the Strata Terminal in its install mode) and the key Strata runs with, the active model stays active; the first model of a Strata without models becomes the active one and Strata starts with it |
 | `activate` | `model` | waits until Strata is not handling a request, restarts with the other run config (`strata serve --profile`) or start script |
-| `delete` | `model` | deletes this model's model folder, pack, configuration, start script and log |
+| `delete` | `model` | deletes the files that make up its `removable_bytes` (the folders of its download and pack once empty), then its log, start script and configuration (last, so a delete that stopped can run again); files other models use and files outside the Strata data folder stay |
 | `update` | – | Terminal: `strata update --output jsonl` (engine and Terminal files, each after a test start) with Strata stopped, its phases as steps and its downloads as figures, restarts; a part that is not in place fails the job with Strata's reason. Folder from source: `git pull --ff-only`, then `START-HERE.bat --update` with Strata stopped, restarts. Before the restart, as `repair_run_configs`: a model whose run config points into a deleted Strata folder is set up again; one that stays unrepaired is named in `result` and does not fail the job |
 | `repair_run_configs` | – | the PC service starts it by itself at its start when a run config has a path into a Control or engine folder of Strata's component folder that an update deleted. For each such model, one step: setup again with its family, size, context, speed projection, picture reading and the key Strata runs with (as `set_pictures`); when the model is not in Strata's catalog, setup fails or a stale path is left, the stale paths move to the Strata files that run and to the engine folder `strata components engine` names, each only when the same file is there. `result` names models still not repaired. The active model restarts once Strata is not handling a request. A Strata the service's update stopped starts after it. In gaming mode or while a job runs the paths move without a job. Before each start of Strata, the run config it serves gets its stale paths moved without setup, engine paths to the engine folder Strata named last. The proxy refuses to request it |
 | `benchmark` | – | Terminal: `strata bench run --url <strata_url> --out <new folder> --output json` with the Strata key in `STRATA_API_KEY`. Folder from source: `BENCH.bat --config <active model>`. Keeps tokens/s with model, date and tool |
@@ -686,14 +701,17 @@ than Qwen and Coder (also Gyro, and a model the catalog does not know) are a
 time stays, because without its own start script Strata starts the
 most recently modified one.
 
-`set_context` only sets the value of `--max-context` in `args` (if the flag
-is missing, it appends it) and removes `--rope-scaling` and `--rope-scale` with
+`set_context` only sets the value of `--max-context` in `args`, or of
+`--max-ctx` where setup wrote that one, in its spelling (if neither flag
+is there, it appends `--max-context`) and removes `--rope-scaling` and `--rope-scale` with
 their values; `args_written` and `user_args` as with `set_speed_projection`,
-with `--max-context`, `--rope-scaling` and `--rope-scale`. It only takes
+with `--max-context`, `--max-ctx`, `--rope-scaling` and `--rope-scale`. It only takes
 contexts from the catalog (any context while there is no catalog) up to 262144, the
 trained length
 (`MAX_SWITCHED_CONTEXT`): above that the model needs rope scaling, which only
-setup sets up (`400`). What setup derived from the old context
+setup sets up (`400`). A model whose size has a list of its own
+(`contexts`) takes exactly that list, above 262144 too: setup writes those
+contexts without rope scaling (`400` for any other). What setup derived from the old context
 (KV streaming with `--kv-resident`, `--kv`, parallel slots, calibration)
 stays. A model that is not installed is a
 `409`. The modification time stays as with `set_speed_projection`.

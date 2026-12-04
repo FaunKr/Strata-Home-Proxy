@@ -113,16 +113,27 @@ pub struct StrataModel {
     pub family: Option<String>,
     #[serde(default)]
     pub size: Option<String>,
+    /// Bytes of all files it uses, those other models use too included.
     pub disk_bytes: u64,
+    /// What deleting it frees: its files in the Strata data folder that no
+    /// other model uses; `None` from older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removable_bytes: Option<u64>,
     pub active: bool,
     /// Its config loads a control vector, Strata's or another one; `None`
     /// from older services.
     #[serde(default)]
     pub speed_projection: Option<bool>,
-    /// The context it starts with (`--max-context`); `None` if its config
-    /// does not say, or from older services.
+    /// The context it starts with (`--max-context` or `--max-ctx`); `None`
+    /// if its config does not say, or from older services.
     #[serde(default)]
     pub context: Option<u32>,
+    /// The contexts Strata offers for its size alone (a Qwen4-35B-A3B
+    /// build's own list), which `set_context` takes, beyond
+    /// [`MAX_SWITCHED_CONTEXT`] too; `None` for a model that takes the
+    /// catalog's list, or from older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexts: Option<Vec<u32>>,
     /// Strata's recovery from repeated reasoning passages: `off`, `stop` or
     /// `recover`; `None` from older services.
     #[serde(default)]

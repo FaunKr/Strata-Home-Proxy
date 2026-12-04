@@ -1467,6 +1467,11 @@ fn ModelRow(
             .as_ref()
             .and_then(|e| crate::energy::model_energy_line(e, unit.get()))
     };
+    // A Qwen4 build has a list of its own, past the switched limit too.
+    let (contexts, limit) = match model.contexts.clone() {
+        Some(own) => (own, u32::MAX),
+        None => (contexts, MAX_SWITCHED_CONTEXT),
+    };
     // Only with word from the PC service on the context: an older one does not say.
     // Without Strata's catalog there are no contexts to offer.
     let switch = model
@@ -1479,6 +1484,7 @@ fn ModelRow(
                     active=model.active
                     current
                     contexts
+                    limit
                     default_context
                     actions
                     blocked
@@ -1522,7 +1528,9 @@ fn ModelRow(
     let delete = (!model.active).then(|| {
         let delete = model.id.clone();
         let title = format!("Delete {}?", model.id);
-        let text = format!("This frees {size} on the PC. You can load it again later.");
+        // What other models use too stays; an older PC service does not say.
+        let frees = bytes_gb(model.removable_bytes.unwrap_or(model.disk_bytes));
+        let text = format!("This frees {frees} on the PC. You can load it again later.");
         let confirm = expect_context::<Confirm>();
         view! {
             <button
@@ -2728,14 +2736,13 @@ fn ContextSwitch(
     active: bool,
     current: u32,
     contexts: Vec<u32>,
+    /// The longest context it offers.
+    limit: u32,
     default_context: u32,
     actions: Actions,
     blocked: Signal<bool>,
 ) -> impl IntoView {
-    let offered: Vec<u32> = contexts
-        .into_iter()
-        .filter(|&c| c <= MAX_SWITCHED_CONTEXT)
-        .collect();
+    let offered: Vec<u32> = contexts.into_iter().filter(|&c| c <= limit).collect();
     let first = if offered.contains(&current) {
         current
     } else {

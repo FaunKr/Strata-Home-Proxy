@@ -471,6 +471,21 @@ fn check(agent: &Agent, request: StrataJobRequest) -> Result<Plan, Refusal> {
         StrataJobRequest::SetContext { model, context: c } => {
             // An installed model goes by its run config: without a catalog
             // any length up to the switched limit is written there.
+            // A size with a list of its own takes exactly that list: setup
+            // writes those contexts without rope scaling.
+            if let Some(own) = catalog()
+                .ok()
+                .and_then(|catalog| catalog.by_id(&model))
+                .and_then(|size| size.contexts.as_ref())
+            {
+                if !own.contains(&c) {
+                    return Err(Refusal::BadRequest(format!(
+                        "There is no context length {c} for {model}"
+                    )));
+                }
+                let id = installed_model(agent, &install, &model)?;
+                return Ok(Plan::SetContext { id, context: c });
+            }
             let context = match catalog() {
                 Ok(catalog) => context_of(catalog, c)?,
                 Err(_) if c > 0 => c,
@@ -3310,6 +3325,7 @@ pub fn view(agent: &Agent) -> StrataReport {
     let build = (install.kind() == Kind::Terminal)
         .then(|| Terminal::of(cfg).build())
         .flatten();
+    let disk_use = install.disk_use();
     let mut models: Vec<StrataModel> = install
         .models()
         .into_iter()
@@ -3322,8 +3338,14 @@ pub fn view(agent: &Agent) -> StrataReport {
                 .iter()
                 .find(|(model, _)| model.eq_ignore_ascii_case(&id))
                 .map(|(_, tune)| tune.clone());
+            let disk = disk_use
+                .get(&id.to_lowercase())
+                .copied()
+                .unwrap_or_default();
             StrataModel {
-                disk_bytes: install.disk_bytes(&id),
+                disk_bytes: disk.bytes,
+                removable_bytes: Some(disk.removable_bytes),
+                contexts: size.and_then(|s| s.contexts.clone()),
                 active: active.as_deref() == Some(id.as_str()),
                 speed_projection: Some(model.speed_projection()),
                 context: model.context(),

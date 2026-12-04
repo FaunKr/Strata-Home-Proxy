@@ -964,6 +964,7 @@ fn managed_start(agent: &Agent, install: &Installation, id: &str) -> Managed {
                 // The mode stays across a new model and the switch to the
                 // Terminal.
                 relay: agent.managed().relay,
+                download_connections: agent.managed().download_connections,
             }
         }
         Kind::Source => Managed {
@@ -971,6 +972,7 @@ fn managed_start(agent: &Agent, install: &Installation, id: &str) -> Managed {
             strata_args: Vec::new(),
             strata_processes: Some(vec![crate::platform::folder_entry(&agent.cfg.strata_dir)]),
             relay: agent.managed().relay,
+            download_connections: agent.managed().download_connections,
         },
     }
 }
@@ -2735,6 +2737,34 @@ fn catalog_command(agent: &Agent) -> CommandSpec {
     }
 }
 
+/// `script` run as setup runs in `install`: with its Python, in its folder
+/// and with its environment, plus `env`.
+pub(crate) fn script_command(
+    agent: &Agent,
+    install: &Installation,
+    script: &str,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+) -> CommandSpec {
+    match install.kind() {
+        Kind::Terminal => Terminal::of(&agent.cfg).script(script, args, env),
+        Kind::Source => {
+            let dir = &agent.cfg.strata_dir;
+            let mut all = vec!["-c".to_string(), script.to_string()];
+            all.extend(args);
+            let mut vars = vec![("PYTHONNOUSERSITE".to_string(), "1".to_string())];
+            vars.extend(env);
+            CommandSpec {
+                program: source_python(dir),
+                args: all,
+                dir: Some(dir.clone()),
+                env: vars,
+                ..Default::default()
+            }
+        }
+    }
+}
+
 /// The Python of a Strata folder from source, as `START-HERE.bat` takes
 /// it: Strata's own Python when the folder has one, else the one setup made.
 fn source_python(dir: &Path) -> PathBuf {
@@ -3129,6 +3159,7 @@ async fn setup(
 ) -> Result<(), Step> {
     let agent = job.agent();
     let size = &model.size;
+    crate::model_download::download(job, install, size).await?;
     let mut args: Vec<String> = vec!["--yes".into(), "--no-start".into(), "--no-browser".into()];
     if !install.models().is_empty() {
         args.push("--setup".into());

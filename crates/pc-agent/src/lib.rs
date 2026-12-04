@@ -16,6 +16,7 @@ pub mod job;
 pub mod jsonschema;
 pub mod machine;
 pub mod managed;
+pub mod model_download;
 pub mod output;
 pub mod platform;
 mod relay_body;

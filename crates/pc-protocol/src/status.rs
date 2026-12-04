@@ -1,5 +1,5 @@
 //! `GET /status`, `POST /gaming`, `POST /sleep`, `POST /restart`, `POST /sleep/force`,
-//! `POST /strata/kill`, `POST /update`, `GET /strata/key`, the relay and the
+//! `POST /strata/kill`, `POST /update`, `POST /downloads`, `GET /strata/key`, the relay and the
 //! body of every refusal.
 
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,23 @@ pub struct PcStatus {
     /// services before it.
     #[serde(default)]
     pub restart: bool,
+    /// The download connections a model download uses (1 to 32); the
+    /// service takes `POST /downloads`. Missing from services before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_connections: Option<u8>,
 }
+
+/// `POST /downloads`: the download connections from the next file on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DownloadsRequest {
+    pub connections: u8,
+}
+
+/// The fewest and most download connections `POST /downloads` takes.
+pub const DOWNLOAD_CONNECTIONS: std::ops::RangeInclusive<u8> = 1..=32;
+/// The download connections of a service nobody set them on.
+pub const DEFAULT_DOWNLOAD_CONNECTIONS: u8 = 16;
 
 /// Relay mode: Strata listens only on the PC itself, and the PC service
 /// passes the proxy's requests on to it under [`RELAY_PATH`].

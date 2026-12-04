@@ -7,6 +7,7 @@ pub mod auth;
 pub mod clock;
 pub mod code_bench;
 pub mod config;
+pub mod downloads;
 pub mod events;
 pub mod expert_learning;
 pub mod expert_tiers;

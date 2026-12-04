@@ -7,6 +7,7 @@ mod admin;
 mod api_keys;
 mod code_bench;
 mod data_files;
+mod download_connections;
 mod events;
 mod expert_profiles;
 mod favicon;

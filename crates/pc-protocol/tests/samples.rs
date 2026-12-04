@@ -31,6 +31,7 @@ fn status() {
     assert_eq!(gpu.power_watts, Some(64.0));
     assert_eq!(status.strata_key_generation, Some(7));
     assert!(status.restart);
+    assert_eq!(status.download_connections, Some(16));
     assert_eq!(
         status.relay,
         Some(Relay {
@@ -38,6 +39,12 @@ fn status() {
             wanted: Some(true)
         })
     );
+}
+
+#[test]
+fn downloads_request() {
+    let request: DownloadsRequest = same("downloads-request.json");
+    assert_eq!(request.connections, 8);
 }
 
 #[test]
@@ -240,6 +247,7 @@ fn an_older_status_still_parses() {
     assert_eq!(status.mac, None);
     assert_eq!(status.relay, None);
     assert!(!status.restart);
+    assert_eq!(status.download_connections, None);
 }
 
 #[test]

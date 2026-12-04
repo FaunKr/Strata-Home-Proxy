@@ -124,6 +124,11 @@ pub struct FakePc {
     pub force_sleeps: AtomicUsize,
     /// Calls of `POST /restart` (a Planned restart), answered or not.
     pub restart_requests: AtomicUsize,
+    /// The download connections `/status` reports; none, like a service
+    /// before them, if unset. `POST /downloads` sets them.
+    pub download_connections: Mutex<Option<u8>>,
+    /// The bodies of `POST /downloads`.
+    pub downloads_posts: Mutex<Vec<u8>>,
     /// The PC service reports in `/status` that it takes `POST /restart`;
     /// unset, like a service before the Planned restart.
     pub takes_restart: AtomicBool,
@@ -426,6 +431,7 @@ impl FakePc {
             strata_key_generation: self.reported_generation(),
             expert_learning: self.expert_learning.lock().unwrap().clone(),
             restart: self.takes_restart.load(Ordering::SeqCst),
+            download_connections: *self.download_connections.lock().unwrap(),
             relay: Some(Relay {
                 on: self.relay.load(Ordering::SeqCst),
                 wanted: (!self.no_switch.load(Ordering::SeqCst)).then(|| {
@@ -832,6 +838,16 @@ pub async fn agent_sleep(State(pc): State<Pc>) -> Response {
     }
     pc.awake.store(false, Ordering::SeqCst);
     Json(Answer::accepted()).into_response()
+}
+
+/// `POST /downloads`: keeps the number, as the PC service does.
+pub async fn agent_downloads(
+    State(pc): State<Pc>,
+    Json(req): Json<strata_pc_protocol::DownloadsRequest>,
+) -> StatusCode {
+    pc.downloads_posts.lock().unwrap().push(req.connections);
+    *pc.download_connections.lock().unwrap() = Some(req.connections);
+    StatusCode::NO_CONTENT
 }
 
 /// `POST /restart`: refused for the same reasons as `/sleep` (here
@@ -1442,6 +1458,7 @@ pub async fn setup(awake: bool, tweak: impl FnOnce(&mut Config)) -> Setup {
             .route("/restart", post(agent_restart))
             .route("/strata/kill", post(agent_strata_kill))
             .route("/gaming", post(agent_gaming))
+            .route("/downloads", post(agent_downloads))
             .route("/strata", get(agent_strata))
             .route("/strata/jobs", post(agent_start_job))
             .route("/strata/job", get(agent_job))
@@ -1473,6 +1490,7 @@ pub async fn setup(awake: bool, tweak: impl FnOnce(&mut Config)) -> Setup {
         hide_model: false,
         save_broken_bodies: false,
         public_model_name: "strata".into(),
+        download_connections: 16,
         update_summary_timeout: None,
         code_bench_task_timeout: None,
         idle_timeout: Duration::from_secs(3600),

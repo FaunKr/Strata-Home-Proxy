@@ -99,6 +99,8 @@ pub struct AppState {
     pub strata: crate::strata::StrataState,
     /// The key Strata takes, from the PC service.
     pub strata_key: crate::strata_key::StrataKey,
+    /// The download connections the PC service reports.
+    pub downloads: crate::downloads::Downloads,
     /// Setting up the PC service from the NAS.
     pub pc_setup: crate::pc_setup::PcSetup,
     /// How far each learned expert profile has learned.
@@ -211,6 +213,7 @@ impl AppState {
             overview: Monitor::default(),
             strata: crate::strata::StrataState::new(cfg.data_dir.clone()),
             strata_key: Default::default(),
+            downloads: Default::default(),
             pc_setup: crate::pc_setup::PcSetup::new(cfg.data_dir.clone()),
             expert_learning: crate::expert_learning::ExpertLearning::new(cfg.data_dir.clone()),
             expert_tiers: Default::default(),
@@ -298,6 +301,7 @@ impl AppState {
             self.events.record(EventKind::PcServiceUpdated, version);
         }
         crate::strata_key::note_status(self, agent, status).await;
+        crate::downloads::note_status(self, agent, status).await;
         crate::strata::note_status(self, agent, status).await;
         crate::expert_learning::note_status(self, agent, status, asked).await;
     }

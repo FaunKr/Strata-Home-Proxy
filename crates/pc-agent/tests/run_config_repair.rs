@@ -490,3 +490,31 @@ async fn a_strata_update_names_a_model_it_could_not_repair() {
     );
     assert_moved(&pc, "mine-q4", false);
 }
+
+#[tokio::test]
+async fn a_repair_downloads_missing_model_files_before_setup() {
+    let s = setup("repair-downloads").await;
+    let pc = updated_twice(&s, &["iq3_xxs"]);
+    setup_writes(&s, &pc, "iq3_xxs", None);
+    let (host, base) = FakeFileHost::start().await;
+    let bytes = content(100_000);
+    host.file("a.gguf", bytes.clone(), "\"v1\"");
+    let folder = s.agent.cfg.strata_data_dir.join("models").join("IQ3_XXS");
+    s.fake.command(
+        "python model files",
+        FakeCommand {
+            lines: vec![
+                json!({"folder": folder, "files": [{"url": format!("{base}/a.gguf"),
+                    "name": "a.gguf", "bytes": bytes.len(), "sha256": sha256(&bytes)}]})
+                .to_string(),
+            ],
+            ..FakeCommand::default()
+        },
+    );
+    strata::manage_configs_at_start(&s.agent).await.await;
+    let job = get(&s, "/strata/job").await;
+    assert_eq!(job["kind"], "repair_run_configs", "{job}");
+    assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(std::fs::read(folder.join("a.gguf")).unwrap(), bytes);
+    assert_eq!(setups(&s).len(), 1);
+}

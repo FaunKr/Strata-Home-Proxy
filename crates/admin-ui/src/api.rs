@@ -959,6 +959,10 @@ pub struct StrataPage {
     /// start of Strata.
     #[serde(default)]
     pub key_unreported: bool,
+    /// The PC service reports no download connections: it is older than
+    /// the setting.
+    #[serde(default)]
+    pub downloads_unreported: bool,
     /// Relay mode and its switch.
     #[serde(default)]
     pub relay: RelayView,

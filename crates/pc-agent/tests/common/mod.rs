@@ -32,6 +32,9 @@ pub use strata_pc_agent::{
 };
 use tokio::{net::TcpListener, sync::mpsc, sync::oneshot};
 
+mod file_host;
+pub use file_host::*;
+
 /// How a fake command behaves.
 #[derive(Clone, Default)]
 pub struct FakeCommand {

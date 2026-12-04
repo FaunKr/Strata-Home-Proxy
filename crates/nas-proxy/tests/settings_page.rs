@@ -126,6 +126,7 @@ async fn each_area_shows_its_own_settings() {
                 "PUBLIC_MODEL_NAME",
                 "UPDATE_SUMMARY_TIMEOUT_SECS",
                 "CODE_BENCH_TASK_TIMEOUT_SECS",
+                "DOWNLOAD_CONNECTIONS",
             ][..],
         ),
         ("/admin/strata/transport", &["SAVE_BROKEN_BODIES"][..]),

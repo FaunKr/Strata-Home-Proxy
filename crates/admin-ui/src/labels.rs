@@ -14,6 +14,8 @@ pub const NO_ANSWER: &str = "The PC service does not answer.";
 pub const NEEDS_RESTART_SERVICE: &str = "Needs PC service 1.4.0";
 pub const TOO_OLD_TO_FORCE: &str =
     "The PC service is too old for this, update it in the PC section.";
+pub const TOO_OLD_FOR_DOWNLOADS: &str =
+    "The PC service on the PC is too old for this setting; update it on the PC service card.";
 pub const TOO_OLD_FOR_KEY: &str =
     "The PC service is too old for the Strata key, update it in the PC section.";
 
@@ -55,6 +57,10 @@ pub fn label(key: &str) -> Label {
         "HIDE_MODEL" => (
             "Hide model name",
             "Apps see the public model name instead of the model Strata runs, so switching models never breaks them. Each API key under Access can follow this or override it.",
+        ),
+        "DOWNLOAD_CONNECTIONS" => (
+            "Download connections",
+            "Parallel connections per file when the PC service downloads a model. Takes effect from the next download.",
         ),
         "PUBLIC_MODEL_NAME" => (
             "Public model name",
@@ -198,6 +204,14 @@ pub const STRATA_TIMEOUTS: SectionDef = SectionDef {
         "UPDATE_SUMMARY_TIMEOUT_SECS",
         "CODE_BENCH_TASK_TIMEOUT_SECS",
     ],
+    advanced: &[],
+};
+
+pub const STRATA_DOWNLOADS: SectionDef = SectionDef {
+    id: "strata-downloads",
+    title: "Downloads",
+    help: "How the PC service downloads a model's files before Strata's setup installs it.",
+    keys: &["DOWNLOAD_CONNECTIONS"],
     advanced: &[],
 };
 

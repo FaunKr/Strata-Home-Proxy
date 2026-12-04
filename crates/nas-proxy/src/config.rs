@@ -37,6 +37,9 @@ pub struct Config {
     pub save_broken_bodies: bool,
     /// The one model name apps of a hiding API key see (`PUBLIC_MODEL_NAME`).
     pub public_model_name: String,
+    /// Parallel connections per file when the PC service downloads a model
+    /// (`DOWNLOAD_CONNECTIONS`, 1 to 32).
+    pub download_connections: u8,
     /// How long Strata may take for the update summary
     /// (`UPDATE_SUMMARY_TIMEOUT_SECS`); without it the suggestion from
     /// `timeouts` applies.
@@ -142,6 +145,7 @@ pub const FIELDS: &[Field] = &[
         ..field("HIDE_MODEL")
     },
     field("PUBLIC_MODEL_NAME"),
+    field("DOWNLOAD_CONNECTIONS"),
     optional("UPDATE_SUMMARY_TIMEOUT_SECS"),
     optional("CODE_BENCH_TASK_TIMEOUT_SECS"),
     field("PLUG_SAMPLE_SECS"),
@@ -187,6 +191,7 @@ impl Default for Config {
             hide_model: false,
             save_broken_bodies: false,
             public_model_name: "strata".to_string(),
+            download_connections: strata_pc_protocol::DEFAULT_DOWNLOAD_CONNECTIONS,
             update_summary_timeout: None,
             code_bench_task_timeout: None,
             plug_sample: Duration::from_secs(60),
@@ -259,6 +264,7 @@ impl Config {
             "CODE_BENCH_URL" => self.code_bench_url = text.map(|u| url(&u)).transpose()?,
             "HIDE_MODEL" => self.hide_model = switch(raw)?,
             "PUBLIC_MODEL_NAME" => self.public_model_name = public_model_name(raw)?,
+            "DOWNLOAD_CONNECTIONS" => self.download_connections = download_connections(raw)?,
             "UPDATE_SUMMARY_TIMEOUT_SECS" => {
                 self.update_summary_timeout = text.map(|t| limit(&t)).transpose()?
             }
@@ -301,6 +307,7 @@ impl Config {
             "CODE_BENCH_URL" => self.code_bench_url.clone(),
             "HIDE_MODEL" => Some(self.hide_model.to_string()),
             "PUBLIC_MODEL_NAME" => Some(self.public_model_name.clone()),
+            "DOWNLOAD_CONNECTIONS" => Some(self.download_connections.to_string()),
             "UPDATE_SUMMARY_TIMEOUT_SECS" => self.update_summary_timeout.and_then(secs),
             "CODE_BENCH_TASK_TIMEOUT_SECS" => self.code_bench_task_timeout.and_then(secs),
             "PLUG_SAMPLE_SECS" => secs(self.plug_sample),
@@ -353,6 +360,19 @@ fn limit(raw: &str) -> Result<Duration> {
         bail!("must be at least 10 seconds");
     }
     Ok(d)
+}
+
+/// A number of download connections the PC service takes.
+fn download_connections(raw: &str) -> Result<u8> {
+    let range = strata_pc_protocol::DOWNLOAD_CONNECTIONS;
+    match raw.parse::<u8>() {
+        Ok(n) if range.contains(&n) => Ok(n),
+        _ => bail!(
+            "expects a whole number from {} to {}",
+            range.start(),
+            range.end()
+        ),
+    }
 }
 
 fn positive(d: Duration) -> Result<Duration> {

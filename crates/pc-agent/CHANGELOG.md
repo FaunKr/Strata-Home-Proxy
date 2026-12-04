@@ -4,6 +4,10 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.6.0
+
+- Downloads a model's files itself before Strata's setup: from Hugging Face the way the `hf` tool does, from other hosts over parallel connections, resumed on Retry; the number of connections is set in *Strata → Connection*, section *Downloads*.
+
 ## 1.5.0
 
 - In relay mode, tells the proxy how many bytes of each request reached Strata, so the web UI's Transport check shows where a broken request lost them.

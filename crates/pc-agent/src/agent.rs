@@ -27,8 +27,9 @@ use axum::{
 };
 use serde::Deserialize;
 use strata_pc_protocol::{
-    Answer, ForcedRestart, ForcedSleep, GamingRequest, PcStatus, RELAY_BODY_SHA256,
-    RELAY_NO_STRATA, RELAY_PATH, Refused, Relay, StrataJobKind, StrataKey as KeyAnswer,
+    Answer, DOWNLOAD_CONNECTIONS, DownloadsRequest, ForcedRestart, ForcedSleep, GamingRequest,
+    PcStatus, RELAY_BODY_SHA256, RELAY_NO_STRATA, RELAY_PATH, Refused, Relay, StrataJobKind,
+    StrataKey as KeyAnswer,
 };
 use tokio::sync::broadcast;
 
@@ -111,6 +112,8 @@ pub struct Agent {
     restarting: AtomicBool,
     pub(crate) output: Arc<StrataOutput>,
     pub jsonschema_limits: crate::jsonschema::LimitsSetting,
+    /// The limits of a model download, which tests can shorten.
+    pub model_download_limits: crate::model_download::LimitsSetting,
     /// A new one comes with every start of Strata.
     pub(crate) strata_key: StrataKey,
     /// The last Strata this service started listens on this PC only;
@@ -188,6 +191,7 @@ impl Agent {
             restarting: AtomicBool::new(false),
             output,
             jsonschema_limits: Default::default(),
+            model_download_limits: Default::default(),
             strata_key: StrataKey::new(),
             strata_local: Mutex::new(None),
             machine: Mutex::new(None),
@@ -301,6 +305,7 @@ impl Agent {
                 .expert
                 .status(crate::strata::active_model(self).as_deref()),
             restart: true,
+            download_connections: Some(self.managed().download_connections()),
         }
     }
 
@@ -724,6 +729,32 @@ async fn gaming(State(agent): State<Arc<Agent>>, Json(req): Json<GamingRequest>)
     Json(agent.status().await)
 }
 
+/// Keeps the download connections for the next file of a model download.
+async fn set_downloads(
+    State(agent): State<Arc<Agent>>,
+    Json(req): Json<DownloadsRequest>,
+) -> Result<StatusCode, (StatusCode, Json<Refused>)> {
+    if !DOWNLOAD_CONNECTIONS.contains(&req.connections) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(Refused::new(format!(
+                "Download connections must be {} to {}",
+                DOWNLOAD_CONNECTIONS.start(),
+                DOWNLOAD_CONNECTIONS.end()
+            ))),
+        ));
+    }
+    let mut managed = agent.managed();
+    managed.download_connections = Some(req.connections);
+    agent.set_managed(managed).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(Refused::new(e.to_string())),
+        )
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn strata_view(State(agent): State<Arc<Agent>>) -> Json<strata::StrataReport> {
     strata::check_for_update(&agent);
     strata::check_options(&agent);
@@ -950,6 +981,7 @@ pub fn router(agent: Arc<Agent>) -> Router {
         .route("/restart", post(restart))
         .route("/strata/kill", post(force_restart))
         .route("/gaming", post(gaming))
+        .route("/downloads", post(set_downloads))
         .route("/strata", get(strata_view))
         .route("/strata/jobs", post(start_job))
         .route("/strata/job", get(strata_job))

@@ -169,6 +169,7 @@ pub async fn page(state: &Arc<AppState>) -> StrataPage {
             as_of: None,
             update: None,
             key_unreported: false,
+            downloads_unreported: false,
             relay: RelayView {
                 blocked: Some(NO_AGENT.into()),
                 ..RelayView::default()
@@ -190,6 +191,7 @@ pub async fn page(state: &Arc<AppState>) -> StrataPage {
             info,
             update: state.strata.update.stale(),
             key_unreported: false,
+            downloads_unreported: false,
             relay: RelayView {
                 on: state.relay(),
                 switching: false,
@@ -209,6 +211,7 @@ pub async fn page(state: &Arc<AppState>) -> StrataPage {
             as_of: None,
             update: None,
             key_unreported: false,
+            downloads_unreported: false,
             relay: relay_view(&status, None),
             benchmarks: Vec::new(),
             energy: energy(state, None).await,
@@ -245,6 +248,7 @@ pub async fn page(state: &Arc<AppState>) -> StrataPage {
         as_of: None,
         update,
         key_unreported: state.strata_key.unreported(),
+        downloads_unreported: state.downloads.unreported(),
         benchmarks,
         energy,
         expert_counts: state.expert_learning.counts(),

@@ -1,6 +1,7 @@
 //! The model download (#450): the PC service downloads a model's files
 //! before setup runs, through Xet for Hugging Face files and over its own
-//! ranged connections for any other host.
+//! ranged connections for any other host. Qwen4-35B-A3B's files too
+//! (#454): sources in setup's order, the fallback to setup.
 
 use crate::common;
 
@@ -722,4 +723,275 @@ async fn the_space_check_counts_a_half_finished_download() {
     .await;
     assert_eq!(code, 202, "{answer}");
     finished(&s).await;
+}
+
+// ------------------------------------------------- Qwen4-35B-A3B (#454)
+
+/// The folder setup keeps Qwen4-35B-A3B's files in.
+fn qwen4_folder(s: &Setup) -> PathBuf {
+    s.agent
+        .cfg
+        .strata_data_dir
+        .join("models")
+        .join("qwen4-35b-a3b")
+}
+
+/// A file of the list with its bytes and its sources in order.
+struct SourcedFile {
+    name: &'static str,
+    bytes: Vec<u8>,
+    urls: Vec<String>,
+}
+
+/// The files script answers as for a Qwen4-35B-A3B build, in its folder:
+/// `files` with their sources, `left`, and the fallback to setup unless
+/// `fallback` is off (as for a shard family).
+fn script_with_sources(s: &Setup, files: &[&SourcedFile], left: &[(&str, &str)], fallback: bool) {
+    let files: Vec<Value> = files
+        .iter()
+        .map(|f| {
+            json!({"urls": f.urls, "name": f.name, "bytes": f.bytes.len(),
+                "sha256": sha256(&f.bytes)})
+        })
+        .collect();
+    let left: Vec<Value> = left
+        .iter()
+        .map(|(name, why)| json!({"name": name, "why": why}))
+        .collect();
+    let mut answer = json!({"folder": qwen4_folder(s), "files": files, "left": left});
+    if fallback {
+        answer["fallback"] = json!("setup");
+    }
+    s.fake.command(
+        "python model files",
+        FakeCommand {
+            lines: vec![answer.to_string()],
+            ..FakeCommand::default()
+        },
+    );
+}
+
+/// A file on `host`, with that one source.
+fn sourced(host: &FakeFileHost, base: &str, name: &'static str, pieces: u64) -> SourcedFile {
+    let listed = hosted(host, base, name, pieces);
+    SourcedFile {
+        name,
+        bytes: listed.bytes,
+        urls: vec![listed.url],
+    }
+}
+
+fn on_qwen4_disk(s: &Setup, name: &str) -> Option<Vec<u8>> {
+    std::fs::read(qwen4_folder(s).join(name)).ok()
+}
+
+#[tokio::test]
+async fn a_qwen4_build_downloads_its_files_before_setup() {
+    let s = setup("dl-qwen4").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 3);
+    let ple = sourced(&host, &base, "Qwen4-35B-A3B-PLE-Q4.gguf", 2);
+    script_with_sources(&s, &[&model, &ple], &[], true);
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+    assert_eq!(on_qwen4_disk(&s, ple.name), Some(ple.bytes));
+    assert_eq!(setups(&s), 1, "{done}");
+}
+
+#[tokio::test]
+async fn setups_leftover_part_is_deleted_when_the_service_downloads_the_file() {
+    let s = setup("dl-qwen4-part").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    script_with_sources(&s, &[&model], &[], true);
+    std::fs::create_dir_all(qwen4_folder(&s)).unwrap();
+    let part = qwen4_folder(&s).join(format!("{}.part", model.name));
+    let chunks = qwen4_folder(&s).join(format!("{}.part.chunks", model.name));
+    std::fs::write(&part, b"setup's slow bytes").unwrap();
+    std::fs::write(&chunks, b"[]").unwrap();
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(!part.exists(), "{} is still there: {done}", part.display());
+    assert!(
+        !chunks.exists(),
+        "{} is still there: {done}",
+        chunks.display()
+    );
+    assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+}
+
+#[tokio::test]
+async fn a_whole_file_with_setups_part_beside_it_is_downloaded_again() {
+    let s = setup("dl-qwen4-whole-part").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    script_with_sources(&s, &[&model], &[], true);
+    std::fs::create_dir_all(qwen4_folder(&s)).unwrap();
+    // The right size, but setup would not take it with its .part beside it.
+    std::fs::write(
+        qwen4_folder(&s).join(model.name),
+        vec![0u8; model.bytes.len()],
+    )
+    .unwrap();
+    std::fs::write(
+        qwen4_folder(&s).join(format!("{}.part", model.name)),
+        b"setup's slow bytes",
+    )
+    .unwrap();
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+    assert_eq!(host.piece_requests(model.name).len(), 2, "{done}");
+}
+
+#[tokio::test]
+async fn the_next_source_is_tried_when_one_fails() {
+    let s = setup("dl-qwen4-next").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let mut model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    // The first source has no such file.
+    model.urls.insert(0, format!("{base}/missing.strata"));
+    script_with_sources(&s, &[&model], &[], true);
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+    let lines = job_lines(&done);
+    assert!(
+        lines.iter().any(|l| l
+            .starts_with(&format!("Model download: {} from 127.0.0.1", model.name))
+            && l.ends_with("trying the next source")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_qwen4_file_no_source_delivers_is_left_to_setup() {
+    let s = setup("dl-qwen4-setup").await;
+    installed(&s);
+    let (_host, base) = FakeFileHost::start().await;
+    let model = SourcedFile {
+        name: "Qwen4-35B-A3B-Balanced.strata",
+        bytes: content(PIECE as usize),
+        urls: vec![format!("{base}/missing.strata")],
+    };
+    script_with_sources(&s, &[&model], &[], true);
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    let lines = job_lines(&done);
+    assert!(
+        lines.iter().any(|l| l
+            .starts_with("Model download: no source delivered Qwen4-35B-A3B-Balanced.strata (")
+            && l.ends_with("), so setup downloads it")),
+        "{lines:?}"
+    );
+    assert_eq!(setups(&s), 1, "{done}");
+}
+
+#[tokio::test]
+async fn a_shard_file_no_source_delivers_still_fails_the_job() {
+    let s = setup("dl-shard-fails").await;
+    installed(&s);
+    let (_host, base) = FakeFileHost::start().await;
+    let model = SourcedFile {
+        name: "a.gguf",
+        bytes: content(PIECE as usize),
+        urls: vec![format!("{base}/missing.gguf")],
+    };
+    script_with_sources(&s, &[&model], &[], false);
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(setups(&s), 0, "{done}");
+}
+
+#[tokio::test]
+async fn a_file_the_script_cannot_work_out_is_left_to_setup_with_a_line() {
+    let s = setup("dl-qwen4-left").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 1);
+    script_with_sources(
+        &s,
+        &[&model],
+        &[(
+            "the PLE table",
+            "ValueError: the RAM of this PC is not known",
+        )],
+        true,
+    );
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    let lines = job_lines(&done);
+    assert!(
+        lines.contains(
+            &"Model download: setup downloads the PLE table (ValueError: the RAM of this PC is not known)"
+                .to_string()
+        ),
+        "{lines:?}"
+    );
+    assert_eq!(setups(&s), 1, "{done}");
+}
+
+#[tokio::test]
+async fn the_script_gets_the_context_and_pictures_of_the_job() {
+    let s = setup("dl-script-args").await;
+    installed(&s);
+    s.fake.command(
+        "python model files",
+        FakeCommand {
+            lines: vec![json!({"files": null}).to_string()],
+            ..FakeCommand::default()
+        },
+    );
+    let (code, answer) = post(
+        &s,
+        "/strata/jobs",
+        json!({"kind": "add_model", "family": "swift", "size": "IQ2_XS", "context": 65536,
+            "pictures": true}),
+    )
+    .await;
+    assert_eq!(code, 202, "{answer}");
+    let done = finished(&s).await;
+    let runs = s.fake.runs_of("python model files");
+    assert_eq!(runs.len(), 1, "{done}");
+    let args = &runs[0].args;
+    let models = s.agent.cfg.strata_data_dir.join("models");
+    let run_configs = strata_pc_agent::install::Installation::of(&s.agent.cfg)
+        .dir()
+        .display()
+        .to_string();
+    assert_eq!(
+        args[args.len() - 6..],
+        [
+            "swift".to_string(),
+            "IQ2_XS".into(),
+            models.display().to_string(),
+            "65536".into(),
+            "yes".into(),
+            run_configs,
+        ],
+        "{args:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_script_gets_no_when_pictures_are_off() {
+    let s = setup("dl-script-no-pictures").await;
+    installed(&s);
+    s.fake.command(
+        "python model files",
+        FakeCommand {
+            lines: vec![json!({"files": null}).to_string()],
+            ..FakeCommand::default()
+        },
+    );
+    let done = add_model(&s).await;
+    let runs = s.fake.runs_of("python model files");
+    assert_eq!(runs.len(), 1, "{done}");
+    let args = &runs[0].args;
+    assert_eq!(args[args.len() - 2], "no", "{args:?}");
 }

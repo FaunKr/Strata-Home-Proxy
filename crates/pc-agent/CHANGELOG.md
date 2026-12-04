@@ -4,6 +4,10 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.7.0
+
+- Downloads Qwen4-35B-A3B's files itself too (every build, its PLE table and the files that go with it), at the speed of other models' downloads.
+
 ## 1.6.1
 
 - Qwen4-35B-A3B's Compact, Balanced and Ultra builds show their size, their context and the sampling Strata gives them on the Strata page, and their context can be changed there. Deleting one frees its files; files another model still uses stay.

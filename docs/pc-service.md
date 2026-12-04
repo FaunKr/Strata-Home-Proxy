@@ -178,9 +178,27 @@ update), the service downloads the model's files itself; setup then finds
 them complete, checks each against the SHA-256 it pins and does not
 download it again. The service asks the installed `setup.py` which files a
 model has (`FILES_SCRIPT` in `model_download.rs`), so it keeps no table of
-its own; families setup lists differently (NVFP4, Ling, Qwen4, Hy4,
-Inkling) keep setup's own download, and a Strata too old to answer leaves
-the download to setup with one line in the job's output.
+its own; families setup lists differently (NVFP4, Ling, Hy4, Inkling) keep
+setup's own download, and a Strata too old to answer leaves the download to
+setup with one line in the job's output. The script gets the family, the
+size as setup spells it, the models folder, the job's context, `yes` or
+`no` for pictures and the run-config folder.
+
+Qwen4-35B-A3B's files come the same way, worked out with Strata's own rules
+(`qwen4_family`, and the PLE table and MTP from `qwen4_fit_row` of
+`tools/strata_mcp.py`, the row Strata's model panel shows): a `.strata`
+build's model file, its PLE table and the picture reader, MTP and Loop
+files setup would download; a GGUF build's shard 1, shard 2 and picture
+reader. Each file lists its sources in setup's order (`STRATA_QWEN4_SOURCE`,
+then Strata's shipped list; the first address of each, as setup tries
+them); one that fails gives a line and the next is tried. A file no source delivers, and one the script
+cannot work out (named with why), is left to setup with one line instead
+of failing the job.
+
+- Before the service downloads a file, it deletes setup's own leftover of
+  it (`<file>.part` and `<file>.part.chunks`): setup takes a whole file
+  only when no `.part` lies beside it. A file with such a leftover beside
+  it is not complete.
 
 - A file on `huggingface.co` comes through `huggingface_hub` with `hf_xet`
   (Hugging Face's Xet storage), which the service installs into Strata's

@@ -736,17 +736,17 @@ fn qwen4_folder(s: &Setup) -> PathBuf {
         .join("qwen4-35b-a3b")
 }
 
-/// A Qwen4 file of the list: its bytes and its sources in order.
-struct Qwen4File {
+/// A file of the list with its bytes and its sources in order.
+struct SourcedFile {
     name: &'static str,
     bytes: Vec<u8>,
     urls: Vec<String>,
 }
 
-/// The files script answers as for a Qwen4-35B-A3B build: `files` with
-/// their sources, `left`, and the fallback to setup unless `fallback` is
-/// off.
-fn qwen4_script(s: &Setup, files: &[&Qwen4File], left: &[(&str, &str)], fallback: bool) {
+/// The files script answers as for a Qwen4-35B-A3B build, in its folder:
+/// `files` with their sources, `left`, and the fallback to setup unless
+/// `fallback` is off (as for a shard family).
+fn script_with_sources(s: &Setup, files: &[&SourcedFile], left: &[(&str, &str)], fallback: bool) {
     let files: Vec<Value> = files
         .iter()
         .map(|f| {
@@ -771,10 +771,10 @@ fn qwen4_script(s: &Setup, files: &[&Qwen4File], left: &[(&str, &str)], fallback
     );
 }
 
-/// A Qwen4 file on `host`, with that one source.
-fn qwen4_hosted(host: &FakeFileHost, base: &str, name: &'static str, pieces: u64) -> Qwen4File {
+/// A file on `host`, with that one source.
+fn sourced(host: &FakeFileHost, base: &str, name: &'static str, pieces: u64) -> SourcedFile {
     let listed = hosted(host, base, name, pieces);
-    Qwen4File {
+    SourcedFile {
         name,
         bytes: listed.bytes,
         urls: vec![listed.url],
@@ -790,9 +790,9 @@ async fn a_qwen4_build_downloads_its_files_before_setup() {
     let s = setup("dl-qwen4").await;
     installed(&s);
     let (host, base) = FakeFileHost::start().await;
-    let model = qwen4_hosted(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 3);
-    let ple = qwen4_hosted(&host, &base, "Qwen4-35B-A3B-PLE-Q4.gguf", 2);
-    qwen4_script(&s, &[&model, &ple], &[], true);
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 3);
+    let ple = sourced(&host, &base, "Qwen4-35B-A3B-PLE-Q4.gguf", 2);
+    script_with_sources(&s, &[&model, &ple], &[], true);
     let done = add_model(&s).await;
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
@@ -805,8 +805,8 @@ async fn setups_leftover_part_is_deleted_when_the_service_downloads_the_file() {
     let s = setup("dl-qwen4-part").await;
     installed(&s);
     let (host, base) = FakeFileHost::start().await;
-    let model = qwen4_hosted(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
-    qwen4_script(&s, &[&model], &[], true);
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    script_with_sources(&s, &[&model], &[], true);
     std::fs::create_dir_all(qwen4_folder(&s)).unwrap();
     let part = qwen4_folder(&s).join(format!("{}.part", model.name));
     let chunks = qwen4_folder(&s).join(format!("{}.part.chunks", model.name));
@@ -814,9 +814,38 @@ async fn setups_leftover_part_is_deleted_when_the_service_downloads_the_file() {
     std::fs::write(&chunks, b"[]").unwrap();
     let done = add_model(&s).await;
     assert_eq!(done["state"], "done", "{done}");
-    assert!(!part.exists());
-    assert!(!chunks.exists());
+    assert!(!part.exists(), "{} is still there: {done}", part.display());
+    assert!(
+        !chunks.exists(),
+        "{} is still there: {done}",
+        chunks.display()
+    );
     assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+}
+
+#[tokio::test]
+async fn a_whole_file_with_setups_part_beside_it_is_downloaded_again() {
+    let s = setup("dl-qwen4-whole-part").await;
+    installed(&s);
+    let (host, base) = FakeFileHost::start().await;
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    script_with_sources(&s, &[&model], &[], true);
+    std::fs::create_dir_all(qwen4_folder(&s)).unwrap();
+    // The right size, but setup would not take it with its .part beside it.
+    std::fs::write(
+        qwen4_folder(&s).join(model.name),
+        vec![0u8; model.bytes.len()],
+    )
+    .unwrap();
+    std::fs::write(
+        qwen4_folder(&s).join(format!("{}.part", model.name)),
+        b"setup's slow bytes",
+    )
+    .unwrap();
+    let done = add_model(&s).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
+    assert_eq!(host.piece_requests(model.name).len(), 2, "{done}");
 }
 
 #[tokio::test]
@@ -824,10 +853,10 @@ async fn the_next_source_is_tried_when_one_fails() {
     let s = setup("dl-qwen4-next").await;
     installed(&s);
     let (host, base) = FakeFileHost::start().await;
-    let mut model = qwen4_hosted(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
+    let mut model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 2);
     // The first source has no such file.
     model.urls.insert(0, format!("{base}/missing.strata"));
-    qwen4_script(&s, &[&model], &[], true);
+    script_with_sources(&s, &[&model], &[], true);
     let done = add_model(&s).await;
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(on_qwen4_disk(&s, model.name), Some(model.bytes));
@@ -845,12 +874,12 @@ async fn a_qwen4_file_no_source_delivers_is_left_to_setup() {
     let s = setup("dl-qwen4-setup").await;
     installed(&s);
     let (_host, base) = FakeFileHost::start().await;
-    let model = Qwen4File {
+    let model = SourcedFile {
         name: "Qwen4-35B-A3B-Balanced.strata",
         bytes: content(PIECE as usize),
         urls: vec![format!("{base}/missing.strata")],
     };
-    qwen4_script(&s, &[&model], &[], true);
+    script_with_sources(&s, &[&model], &[], true);
     let done = add_model(&s).await;
     assert_eq!(done["state"], "done", "{done}");
     let lines = job_lines(&done);
@@ -868,12 +897,12 @@ async fn a_shard_file_no_source_delivers_still_fails_the_job() {
     let s = setup("dl-shard-fails").await;
     installed(&s);
     let (_host, base) = FakeFileHost::start().await;
-    let model = Qwen4File {
+    let model = SourcedFile {
         name: "a.gguf",
         bytes: content(PIECE as usize),
         urls: vec![format!("{base}/missing.gguf")],
     };
-    qwen4_script(&s, &[&model], &[], false);
+    script_with_sources(&s, &[&model], &[], false);
     let done = add_model(&s).await;
     assert_eq!(done["state"], "failed", "{done}");
     assert_eq!(setups(&s), 0, "{done}");
@@ -884,8 +913,8 @@ async fn a_file_the_script_cannot_work_out_is_left_to_setup_with_a_line() {
     let s = setup("dl-qwen4-left").await;
     installed(&s);
     let (host, base) = FakeFileHost::start().await;
-    let model = qwen4_hosted(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 1);
-    qwen4_script(
+    let model = sourced(&host, &base, "Qwen4-35B-A3B-Balanced.strata", 1);
+    script_with_sources(
         &s,
         &[&model],
         &[(
@@ -947,4 +976,22 @@ async fn the_script_gets_the_context_and_pictures_of_the_job() {
         ],
         "{args:?}"
     );
+}
+
+#[tokio::test]
+async fn the_script_gets_no_when_pictures_are_off() {
+    let s = setup("dl-script-no-pictures").await;
+    installed(&s);
+    s.fake.command(
+        "python model files",
+        FakeCommand {
+            lines: vec![json!({"files": null}).to_string()],
+            ..FakeCommand::default()
+        },
+    );
+    let done = add_model(&s).await;
+    let runs = s.fake.runs_of("python model files");
+    assert_eq!(runs.len(), 1, "{done}");
+    let args = &runs[0].args;
+    assert_eq!(args[args.len() - 2], "no", "{args:?}");
 }

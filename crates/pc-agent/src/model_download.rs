@@ -70,13 +70,22 @@ def qwen4(S, model, models, ctx, pictures, root):
         else:
             left.append({"name": name, "why": "no download source lists it"})
 
+    def why(e):
+        return f"{type(e).__name__}: {e}"
+
     if q4.is_gguf_build(model):
-        table = q4.gguf_files(model)
         for role in ["shard1", "shard2"] + (["mmproj"] if pictures else []):
-            name, size, sha = table[role]
-            add(name.rsplit("/", 1)[-1], S.qwen4_gguf_urls(role, model), size, sha)
+            try:
+                name, size, sha = q4.gguf_files(model)[role]
+                add(name.rsplit("/", 1)[-1], S.qwen4_gguf_urls(role, model), size, sha)
+            except Exception as e:
+                left.append({"name": f"the {role} file of {model}", "why": why(e)})
         return folder, files, left
-    names = [q4.build_file(model)]
+    names = []
+    try:
+        names.append(q4.build_file(model))
+    except Exception as e:
+        left.append({"name": f"the model file of {model}", "why": why(e)})
     try:
         mcp = load("strata_mcp_files", Path.cwd() / "tools" / "strata_mcp.py")
         s = mcp.Strata(root, Path.cwd())
@@ -85,12 +94,12 @@ def qwen4(S, model, models, ctx, pictures, root):
         if row is None:
             raise ValueError("the RAM of this PC is not known")
     except Exception as e:
-        why = f"{type(e).__name__}: {e}"
-        left.append({"name": "the PLE table", "why": why})
-        if pictures:
-            left.append({"name": q4.VISION_FILE, "why": why})
-        if q4.DEFAULT_MTP:
-            left.append({"name": q4.MTP_FILE, "why": why})
+        # Which PLE table, and whether the picture reader and MTP count, depend on the PC.
+        left.append({"name": "the PLE table", "why": why(e)})
+        if pictures and any(q4.vision_ready(model, b) for b in ("cuda", "hip")):
+            left.append({"name": q4.VISION_FILE, "why": why(e)})
+        if q4.DEFAULT_MTP and any(q4.mtp_ready(model, b) for b in ("cuda", "hip")):
+            left.append({"name": q4.MTP_FILE, "why": why(e)})
         row = None
     if row is not None:
         backend = row.get("backend")
@@ -103,9 +112,13 @@ def qwen4(S, model, models, ctx, pictures, root):
         if q4.DEFAULT_LOOP and q4.loop_ready(model, backend):
             names.append(q4.LOOP_FILE)
     for name in names:
-        urls = [u for src in q4.sources() for u in q4.urls_for(name, src)]
-        size, sha = q4.FILES.get(name, (None, None))
-        add(name, urls, size, sha)
+        try:
+            # Setup tries the first address of each source.
+            urls = [found[0] for found in (q4.urls_for(name, src) for src in q4.sources()) if found]
+            size, sha = q4.FILES.get(name, (None, None))
+            add(name, urls, size, sha)
+        except Exception as e:
+            left.append({"name": name, "why": why(e)})
     return folder, files, left
 
 
@@ -192,6 +205,9 @@ const STAGING: &str = ".model-download";
 /// Suffix of a file the own download writes, and of its piece list.
 const PART: &str = ".download";
 const PIECES: &str = ".download.pieces";
+/// Setup's own half-finished download beside a file, and its chunk list.
+const SETUP_PART: &str = ".part";
+const SETUP_CHUNKS: &str = ".part.chunks";
 
 /// The limits of a model download, which tests can shorten.
 #[derive(Clone, Copy, Debug)]
@@ -319,8 +335,8 @@ impl ModelFile {
         }
     }
 
-    /// The file as one of its sources serves it.
-    fn at(&self, url: &str) -> Self {
+    /// The file with `url` as its one source.
+    fn with_one_source(&self, url: &str) -> Self {
         Self {
             url: url.into(),
             urls: Vec::new(),
@@ -442,11 +458,20 @@ pub(crate) async fn download(
         let step = format!("Downloading the model (file {} of {count})", i + 1);
         remove_setups_part(&folder, &file.name).await;
         let sources = file.sources();
-        let mut last = None;
+        let mut last_failure = None;
         for (n, url) in sources.iter().enumerate() {
-            match get_file(job, install, &packages, &folder, &file.at(url), &step).await {
+            match get_file(
+                job,
+                install,
+                &packages,
+                &folder,
+                &file.with_one_source(url),
+                &step,
+            )
+            .await
+            {
                 Ok(()) => {
-                    last = None;
+                    last_failure = None;
                     break;
                 }
                 Err(Step::Failed(why)) => {
@@ -458,12 +483,12 @@ pub(crate) async fn download(
                             host(url)
                         ));
                     }
-                    last = Some(why);
+                    last_failure = Some(why);
                 }
                 Err(other) => return Err(other),
             }
         }
-        match last {
+        match last_failure {
             None => {}
             Some(why) if setup_takes_over => {
                 cleanup(&folder, &file.name).await;
@@ -483,8 +508,8 @@ pub(crate) async fn download(
 /// only when none lies beside it.
 fn setups_part(folder: &Path, name: &str) -> [PathBuf; 2] {
     [
-        folder.join(format!("{name}.part")),
-        folder.join(format!("{name}.part.chunks")),
+        folder.join(format!("{name}{SETUP_PART}")),
+        folder.join(format!("{name}{SETUP_CHUNKS}")),
     ]
 }
 

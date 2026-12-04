@@ -212,6 +212,9 @@ of failing the job.
 - A file whose ETag changes while it downloads (the host has a new
   version) starts over once; a second change fails the job. Retry
   continues only a piece list with the host's current ETag.
+- Each "Model download:" line and the file list's answer also go to
+  `strata-pc-agent.log`. The file list may take 3 minutes (Strata detects
+  the hardware for a Qwen4 list).
 - The packages are checked (and installed) once per job, before its first
   Xet download.
 - No new byte for 5 minutes fails the job; Retry continues from the piece

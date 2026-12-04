@@ -463,32 +463,13 @@ impl Installation {
         let mut all = self.all_files();
         let own = all.remove(&lower(id)).unwrap_or_else(|| self.files_of(id));
         let others: Vec<&files::Files> = all.values().collect();
-        for (path, _) in files::removable(&own, &others, &self.data) {
-            match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(format!("{} not deleted: {e}", path.display()));
-                }
-                _ => {}
-            }
-        }
+        files::removable(&own, &others, &self.data).try_for_each(|(path, _)| remove_file(path))?;
         files::remove_empty(&self.download_dir_of(id));
         files::remove_empty(&self.pack_dir(id));
-        self.model_paths(id)
+        // The config last: until it is gone, the model is listed and can be deleted again.
+        [self.log_path(id), self.run_script(id), self.config_path(id)]
             .iter()
-            .filter(|p| !p.is_dir())
-            .try_for_each(|path| {
-                let removed = if path.is_dir() {
-                    std::fs::remove_dir_all(path)
-                } else {
-                    std::fs::remove_file(path)
-                };
-                match removed {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                        Err(format!("{} not deleted: {e}", path.display()))
-                    }
-                    _ => Ok(()),
-                }
-            })
+            .try_for_each(|path| remove_file(path))
     }
 
     /// Deletes a model's run config with its Chat settings, start script
@@ -540,6 +521,7 @@ impl Installation {
         remove_except(&self.dir, &keep).map(drop)
     }
 
+    #[cfg(test)]
     fn model_paths(&self, id: &str) -> Vec<PathBuf> {
         vec![
             self.download_dir(id),
@@ -567,13 +549,13 @@ impl Installation {
                     .filter(|(other, _)| *other != id)
                     .map(|(_, files)| files)
                     .collect();
-                let use_ = DiskUse {
+                let usage = DiskUse {
                     bytes: own.values().map(|(_, bytes)| bytes).sum(),
                     removable_bytes: files::removable(own, &others, &self.data)
                         .map(|(_, bytes)| bytes)
                         .sum(),
                 };
-                (lower(id), use_)
+                (lower(id), usage)
             })
             .collect()
     }
@@ -1393,6 +1375,16 @@ fn projection_flag_values(flag: &str) -> Option<usize> {
         .iter()
         .find(|(f, _)| *f == flag)
         .map(|(_, values)| values.len())
+}
+
+/// Deletes a file; one that is gone already is no error.
+fn remove_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{} not deleted: {e}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A path spelled the one way two spellings of it compare equal: resolved

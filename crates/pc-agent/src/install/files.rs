@@ -7,7 +7,22 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{ConfigFields, USER_KEY, same_spelling};
+use super::{ConfigFields, same_spelling};
+
+/// The flags of `args` whose value is a model's file or folder: Strata's
+/// own lists (`FILE_FLAGS`, `DIR_FLAGS` of `strata_mcp.py`) and `--model`,
+/// the `.strata` file of the `strata-q4-lite` engine
+/// (`qwen4_family.STRATA_BUILD_FLAGS`). A flag's value that is another flag
+/// (Hy4-Flash's `--mtp` is a switch) names nothing.
+const FILE_FLAGS: [&str; 7] = [
+    "--model",
+    "--native",
+    "--ple-gguf",
+    "--embd-gguf",
+    "--native-dense-gguf",
+    "--pack",
+    "--mtp",
+];
 
 /// Run config entries besides `args` that name a file of the model: the
 /// tokenizer folder and the sidecars Strata turns into engine flags at the
@@ -19,39 +34,65 @@ const FILE_KEYS: [&str; 4] = ["tokenizer", "qwen4_mtp", "qwen4_loop", "ling32_mt
 /// it, with the path as named and its bytes.
 pub(super) type Files = BTreeMap<PathBuf, (PathBuf, u64)>;
 
-/// The paths a run config names: every absolute path among `args` and
-/// `user_args`, the picture reader's `vision.mmproj` and [`FILE_KEYS`].
-/// Never `exe`, `cwd` or `log`.
+/// The paths a run config names: the value of each of [`FILE_FLAGS`] in
+/// `args`, every other `.gguf` or `.strata` file there with all parts of a
+/// GGUF in parts (the config names the first), the picture reader's
+/// `vision.mmproj` and [`FILE_KEYS`]; absolute paths only. Never `exe`,
+/// `cwd` or `log`.
 pub(super) fn named(fields: &ConfigFields) -> Vec<PathBuf> {
-    let strings = |key: &str| {
-        fields
-            .get(key)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(String::from)
-            .collect::<Vec<_>>()
-    };
-    let mut named: Vec<String> = strings("args");
-    named.extend(strings(USER_KEY));
+    let args: Vec<&str> = fields
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut named: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| FILE_FLAGS.contains(&pair[0]) && !pair[1].starts_with("--"))
+        .map(|pair| pair[1])
+        .collect();
+    named.extend(args.iter().filter(|a| {
+        let a = a.to_lowercase();
+        a.ends_with(".gguf") || a.ends_with(".strata")
+    }));
     named.extend(
         fields
             .get("vision")
             .and_then(|v| v.get("mmproj"))
-            .and_then(Value::as_str)
-            .map(String::from),
+            .and_then(Value::as_str),
     );
     named.extend(
         FILE_KEYS
             .iter()
-            .filter_map(|key| fields.get(*key).and_then(Value::as_str).map(String::from)),
+            .filter_map(|key| fields.get(*key).and_then(Value::as_str)),
     );
     named
         .into_iter()
-        .map(PathBuf::from)
+        .flat_map(with_parts)
         .filter(|p| p.is_absolute())
         .collect()
+}
+
+/// A path, and for the first part of a GGUF in parts
+/// (`name-00001-of-00004.gguf`) every part (`SHARD_NAME` and `with_shards`
+/// in `strata_mcp.py`).
+fn with_parts(path: &str) -> Vec<PathBuf> {
+    let parts = path
+        .strip_suffix(".gguf")
+        .and_then(|stem| {
+            let (rest, total) = stem.rsplit_once("-of-")?;
+            let (base, _) = rest.rsplit_once('-')?;
+            let five = |s: &str| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit());
+            (five(total) && five(&rest[base.len() + 1..])).then_some((base, total))
+        })
+        .map(|(base, total)| {
+            let n: u32 = total.parse().unwrap_or(0);
+            (1..=n)
+                .map(|i| PathBuf::from(format!("{base}-{i:05}-of-{total}.gguf")))
+                .collect::<Vec<_>>()
+        });
+    parts.unwrap_or_else(|| vec![PathBuf::from(path)])
 }
 
 /// Strata's own program files: folders no model's file lies in. A data
@@ -137,4 +178,30 @@ pub(super) fn remove_empty(dir: &Path) {
     }
     // Fails while a file is left, which is what keeps it.
     let _ = std::fs::remove_dir(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_part_of_a_gguf_in_parts_names_every_part() {
+        assert_eq!(
+            with_parts("C:/m/Model-IQ3_S-00001-of-00003.gguf"),
+            [
+                "C:/m/Model-IQ3_S-00001-of-00003.gguf",
+                "C:/m/Model-IQ3_S-00002-of-00003.gguf",
+                "C:/m/Model-IQ3_S-00003-of-00003.gguf"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn a_gguf_in_one_part_names_itself() {
+        assert_eq!(
+            with_parts("C:/m/Gyro-S.gguf"),
+            [PathBuf::from("C:/m/Gyro-S.gguf")]
+        );
+    }
 }

@@ -1468,9 +1468,12 @@ fn ModelRow(
             .and_then(|e| crate::energy::model_energy_line(e, unit.get()))
     };
     // A Qwen4 build has a list of its own, past the switched limit too.
-    let (contexts, limit) = match model.contexts.clone() {
-        Some(own) => (own, u32::MAX),
-        None => (contexts, MAX_SWITCHED_CONTEXT),
+    let contexts = match model.contexts.clone() {
+        Some(own) => own,
+        None => contexts
+            .into_iter()
+            .filter(|&c| c <= MAX_SWITCHED_CONTEXT)
+            .collect(),
     };
     // Only with word from the PC service on the context: an older one does not say.
     // Without Strata's catalog there are no contexts to offer.
@@ -1484,7 +1487,6 @@ fn ModelRow(
                     active=model.active
                     current
                     contexts
-                    limit
                     default_context
                     actions
                     blocked
@@ -2735,21 +2737,19 @@ fn ContextSwitch(
     /// Strata restarts with it: that is asked first.
     active: bool,
     current: u32,
+    /// The contexts it offers.
     contexts: Vec<u32>,
-    /// The longest context it offers.
-    limit: u32,
     default_context: u32,
     actions: Actions,
     blocked: Signal<bool>,
 ) -> impl IntoView {
-    let offered: Vec<u32> = contexts.into_iter().filter(|&c| c <= limit).collect();
-    let first = if offered.contains(&current) {
+    let first = if contexts.contains(&current) {
         current
     } else {
         default_context
     };
     let choice = RwSignal::new(first);
-    let options = offered
+    let options = contexts
         .iter()
         .map(|&c| {
             let mut text = format!("{}K tokens", c / 1024);

@@ -433,9 +433,11 @@ alone (a Qwen4-35B-A3B build's `qwen4.contexts` in the catalog); left out
 for a model that takes the catalog's list, and by an older PC service.
 
 `disk_bytes` counts the files the model uses: its download and pack
-folders and every file its run config names (absolute paths in `args`
-and `user_args`, `vision.mmproj`, `tokenizer`, `qwen4_mtp`, `qwen4_loop`,
-`ling32_mtp`), each file once, Strata's own program files (the Terminal's
+folders and every file its run config names (in `args` the values of
+`--model`, `--native`, `--ple-gguf`, `--embd-gguf`, `--native-dense-gguf`,
+`--pack` and `--mtp` and every other `.gguf` or `.strata` file, all parts
+of a GGUF in parts; `vision.mmproj`, `tokenizer`, `qwen4_mtp`,
+`qwen4_loop`, `ling32_mtp`; absolute paths only), each file once, Strata's own program files (the Terminal's
 versions and components, an old Strata folder's code) left out. Files
 other models use count in each of their sizes. `removable_bytes` is what
 `delete` frees: those of its files inside the Strata data folder that no

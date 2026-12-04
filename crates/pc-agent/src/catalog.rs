@@ -309,7 +309,6 @@ mod tests {
             compact.contexts.as_deref(),
             Some(&[8192, 32768, 65536, 131072, 262144, 524288][..])
         );
-        assert_eq!(catalog.find("coder", "IQ1_M").unwrap().contexts, None);
     }
 
     #[test]

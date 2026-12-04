@@ -82,7 +82,8 @@ const strata = {
         profiles: [{ name: 'chat', bytes: 1048576, saved: at - 3600 }] } },
     // Its run config names an expert profile set by hand; another model uses some of its files.
     { ...model('swift-IQ2_XS', 'swift', 'IQ2_XS', false, 32768, false, 'off'), presets: { latest: null, other_context: true },
-      removable_bytes: 20e9,
+      // A list of contexts of its own, as a Qwen4 build has, past 256K.
+      removable_bytes: 20e9, contexts: [32768, 131072, 524288],
       expert_profiles: { active: null, learning: false, held: false, by_hand: true, profiles: [] } },
   ],
   families: [

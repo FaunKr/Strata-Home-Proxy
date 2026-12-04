@@ -212,6 +212,23 @@ async fn a_model_from_an_own_folder_shows_the_size_of_its_files() {
 }
 
 #[tokio::test]
+async fn a_gguf_in_parts_counts_every_part() {
+    let s = setup("files-parts").await;
+    installed(&s);
+    // The run config names the first part only.
+    let folder = s.dir.join("My models");
+    write(&folder.join("Model-IQ3_S-00001-of-00002.gguf"), 30);
+    write(&folder.join("Model-IQ3_S-00002-of-00002.gguf"), 54);
+    let first = folder.join("Model-IQ3_S-00001-of-00002.gguf");
+    strata_folder(&s).model(
+        "iq3_s",
+        gguf_config(json!(["--native", first.display().to_string()])),
+    );
+    let view = get(&s, "/strata").await;
+    assert_eq!(model(&view, "iq3_s")["disk_bytes"], 30 + 54, "{view}");
+}
+
+#[tokio::test]
 async fn a_gguf_model_keeps_its_size_from_its_folders() {
     let s = setup("files-gguf-size").await;
     installed(&s);

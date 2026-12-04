@@ -368,6 +368,11 @@ async function forced(page, errors) {
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await fakePc('gaming');
   });
+  await step("a model's own contexts are offered past 256K", 'own-contexts', async () => {
+    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    const picker = page.locator('#swift-IQ2_XS-new-context');
+    await picker.locator('option', { hasText: '512K tokens' }).waitFor({ state: 'attached', ...wait });
+  });
   await step('Restart at next sleep: planned, then cancelled', 'planned-restart', async () => {
     await fakePc('awake');
     await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });

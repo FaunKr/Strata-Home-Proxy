@@ -3159,7 +3159,7 @@ async fn setup(
 ) -> Result<(), Step> {
     let agent = job.agent();
     let size = &model.size;
-    crate::model_download::download(job, install, size).await?;
+    crate::model_download::download(job, install, size, model.context, model.pictures).await?;
     let mut args: Vec<String> = vec!["--yes".into(), "--no-start".into(), "--no-browser".into()];
     if !install.models().is_empty() {
         args.push("--setup".into());

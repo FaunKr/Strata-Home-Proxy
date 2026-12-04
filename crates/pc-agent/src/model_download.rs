@@ -40,24 +40,88 @@ use crate::{
 };
 
 /// Prints the files setup downloads for a model as one JSON line:
-/// `folder` and `files` (`url`, `name`, `bytes`, `sha256`), `files: null`
-/// with a `reason` for a family setup does not download as shards, or
-/// `error`. Arguments: family, size, the folder of the models. Runs as
-/// setup runs; its first line names it for the tests' fake commands.
+/// `folder` and `files` (`url` or `urls` in setup's order, `name`,
+/// `bytes`, `sha256`), `files: null` with a `reason` for a family setup
+/// downloads its own way, or `error`. Qwen4-35B-A3B's answer also has
+/// `left` (files it cannot work out, with why) and `fallback: "setup"`.
+/// Arguments: family, size, the folder of the models, the context, `yes`
+/// or `no` for pictures, the folder of the run configs. Runs as setup
+/// runs; its first line names it for the tests' fake commands.
 pub const FILES_SCRIPT: &str = r#"# model files
-import importlib.util, json, sys
+import importlib.util, json, sys, types
 from pathlib import Path
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def qwen4(S, model, models, ctx, pictures, root):
+    q4 = S.qwen4_family
+    folder = S.qwen4_folder(types.SimpleNamespace(models_dir=str(models), gguf_dir=None))
+    files, left = [], []
+
+    def add(name, urls, size, sha):
+        if urls:
+            files.append({"urls": urls, "name": name, "bytes": size, "sha256": sha})
+        else:
+            left.append({"name": name, "why": "no download source lists it"})
+
+    if q4.is_gguf_build(model):
+        table = q4.gguf_files(model)
+        for role in ["shard1", "shard2"] + (["mmproj"] if pictures else []):
+            name, size, sha = table[role]
+            add(name.rsplit("/", 1)[-1], S.qwen4_gguf_urls(role, model), size, sha)
+        return folder, files, left
+    names = [q4.build_file(model)]
+    try:
+        mcp = load("strata_mcp_files", Path.cwd() / "tools" / "strata_mcp.py")
+        s = mcp.Strata(root, Path.cwd())
+        hw = s.hardware()
+        row = s.qwen4_fit_row(model, hw.get("ram_gb"), s.engine_gpus(hw), ctx, pictures)
+        if row is None:
+            raise ValueError("the RAM of this PC is not known")
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"
+        left.append({"name": "the PLE table", "why": why})
+        if pictures:
+            left.append({"name": q4.VISION_FILE, "why": why})
+        if q4.DEFAULT_MTP:
+            left.append({"name": q4.MTP_FILE, "why": why})
+        row = None
+    if row is not None:
+        backend = row.get("backend")
+        names.append(q4.ple_file(row["ple"]))
+        if pictures and q4.vision_ready(model, backend):
+            names.append(q4.VISION_FILE)
+        auto = q4.DEFAULT_MTP_MODE == "auto"
+        if q4.DEFAULT_MTP and q4.mtp_ready(model, backend) and (not auto or row.get("mtp_default")):
+            names.append(q4.MTP_FILE)
+        if q4.DEFAULT_LOOP and q4.loop_ready(model, backend):
+            names.append(q4.LOOP_FILE)
+    for name in names:
+        urls = [u for src in q4.sources() for u in q4.urls_for(name, src)]
+        size, sha = q4.FILES.get(name, (None, None))
+        add(name, urls, size, sha)
+    return folder, files, left
+
+
 out = {}
 try:
-    spec = importlib.util.spec_from_file_location("strata_setup_files", Path.cwd() / "setup.py")
-    S = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(S)
+    S = load("strata_setup_files", Path.cwd() / "setup.py")
     family, model, models = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    ctx, pictures, root = int(sys.argv[4]), sys.argv[5] == "yes", sys.argv[6]
     own = set()
-    for group in ("OWN_PATH_FAMILIES", "HY4_FAMILIES", "INKLING_FAMILIES", "LING32_FAMILIES", "QWEN4_FAMILIES"):
+    for group in ("OWN_PATH_FAMILIES", "HY4_FAMILIES", "INKLING_FAMILIES", "LING32_FAMILIES"):
         own |= set(getattr(S, group, ()))
     fam = S.FAMILIES.get(family)
-    if family in own or fam is None or fam.get("ready") or not fam.get("hf"):
+    if family in getattr(S, "QWEN4_FAMILIES", ()):
+        folder, files, left = qwen4(S, model, models, ctx, pictures, root)
+        out = {"folder": str(folder), "files": files, "left": left, "fallback": "setup"}
+    elif family in own or fam is None or fam.get("ready") or not fam.get("hf"):
         out = {"files": None, "reason": f"setup downloads {family} its own way"}
     else:
         folder = models / (fam["tag"] + model)
@@ -214,17 +278,55 @@ pub struct FileList {
     pub reason: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Files the script cannot work out: setup downloads them.
+    #[serde(default)]
+    pub left: Vec<LeftFile>,
+    /// `setup`: a file no source delivers is left to setup.
+    #[serde(default)]
+    pub fallback: Option<String>,
+}
+
+/// A file the script leaves to setup, and why.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct LeftFile {
+    pub name: String,
+    pub why: String,
 }
 
 /// One file of a model, as setup names it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct ModelFile {
+    /// Where the file is, when it has one source.
+    #[serde(default)]
     pub url: String,
+    /// Its sources in setup's order; `url` when there are none.
+    #[serde(default)]
+    pub urls: Vec<String>,
     pub name: String,
     #[serde(default)]
     pub bytes: Option<u64>,
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+impl ModelFile {
+    /// The file's sources, in the order they are tried.
+    pub fn sources(&self) -> Vec<String> {
+        if self.urls.is_empty() {
+            vec![self.url.clone()]
+        } else {
+            self.urls.clone()
+        }
+    }
+
+    /// The file as one of its sources serves it.
+    fn at(&self, url: &str) -> Self {
+        Self {
+            url: url.into(),
+            urls: Vec::new(),
+            ..self.clone()
+        }
+    }
 }
 
 /// What the files script answered.
@@ -234,6 +336,10 @@ pub enum Files {
     Download {
         folder: PathBuf,
         files: Vec<ModelFile>,
+        /// Files setup downloads, and why.
+        left: Vec<LeftFile>,
+        /// Whether a file no source delivers is left to setup.
+        setup_takes_over: bool,
     },
     /// Setup downloads this family its own way.
     LeftToSetup,
@@ -258,7 +364,12 @@ pub fn read_files(lines: &[String]) -> Files {
     }
     match (list.folder, list.files) {
         (_, None) => Files::LeftToSetup,
-        (Some(folder), Some(files)) => Files::Download { folder, files },
+        (Some(folder), Some(files)) => Files::Download {
+            folder,
+            files,
+            left: list.left,
+            setup_takes_over: list.fallback.as_deref() == Some("setup"),
+        },
         (None, Some(_)) => Files::Unnamed("no folder".into()),
     }
 }
@@ -270,6 +381,8 @@ pub(crate) async fn download(
     job: &JobContext,
     install: &Installation,
     size: &Size,
+    context: u32,
+    pictures: bool,
 ) -> Result<(), Step> {
     let agent = job.agent();
     let models = agent.cfg.strata_data_dir.join("models");
@@ -281,6 +394,9 @@ pub(crate) async fn download(
             size.family.clone(),
             size.size.clone(),
             models.display().to_string(),
+            context.to_string(),
+            if pictures { "yes" } else { "no" }.into(),
+            install.dir().display().to_string(),
         ],
         Vec::new(),
     );
@@ -293,8 +409,21 @@ pub(crate) async fn download(
         }
         Err(why) => vec![why],
     };
-    let (folder, files) = match read_files(&lines) {
-        Files::Download { folder, files } => (folder, files),
+    let (folder, files, setup_takes_over) = match read_files(&lines) {
+        Files::Download {
+            folder,
+            files,
+            left,
+            setup_takes_over,
+        } => {
+            for file in left {
+                job.line(&format!(
+                    "Model download: setup downloads {} ({})",
+                    file.name, file.why
+                ));
+            }
+            (folder, files, setup_takes_over)
+        }
         Files::LeftToSetup => return Ok(()),
         Files::Unnamed(why) => {
             job.line(&format!(
@@ -311,13 +440,70 @@ pub(crate) async fn download(
     let packages = Packages::default();
     for (i, file) in wanted.iter().enumerate() {
         let step = format!("Downloading the model (file {} of {count})", i + 1);
-        get_file(job, install, &packages, &folder, file, &step).await?;
+        remove_setups_part(&folder, &file.name).await;
+        let sources = file.sources();
+        let mut last = None;
+        for (n, url) in sources.iter().enumerate() {
+            match get_file(job, install, &packages, &folder, &file.at(url), &step).await {
+                Ok(()) => {
+                    last = None;
+                    break;
+                }
+                Err(Step::Failed(why)) => {
+                    if n + 1 < sources.len() {
+                        cleanup(&folder, &file.name).await;
+                        job.line(&format!(
+                            "Model download: {} from {} failed ({why}), trying the next source",
+                            file.name,
+                            host(url)
+                        ));
+                    }
+                    last = Some(why);
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        match last {
+            None => {}
+            Some(why) if setup_takes_over => {
+                cleanup(&folder, &file.name).await;
+                job.line(&format!(
+                    "Model download: no source delivered {} ({why}), so setup downloads it",
+                    file.name
+                ));
+            }
+            // The pieces stay for Retry.
+            Some(why) => return Err(Step::Failed(why)),
+        }
     }
     Ok(())
 }
 
-/// A file at its final name with its full size: setup checks it.
+/// Setup's own half-finished download of `name`: setup takes a whole file
+/// only when none lies beside it.
+fn setups_part(folder: &Path, name: &str) -> [PathBuf; 2] {
+    [
+        folder.join(format!("{name}.part")),
+        folder.join(format!("{name}.part.chunks")),
+    ]
+}
+
+async fn remove_setups_part(folder: &Path, name: &str) {
+    for path in setups_part(folder, name) {
+        remove(&path).await;
+    }
+}
+
+/// A file at its final name with its full size and no half-finished
+/// download of setup beside it: setup checks it.
 fn complete(path: &Path, bytes: Option<u64>) -> bool {
+    if let (Some(folder), Some(name)) = (path.parent(), path.file_name())
+        && setups_part(folder, &name.to_string_lossy())
+            .iter()
+            .any(|p| p.exists())
+    {
+        return false;
+    }
     match (std::fs::metadata(path), bytes) {
         (Ok(m), Some(bytes)) => m.is_file() && m.len() == bytes,
         (Ok(m), None) => m.is_file(),
@@ -1359,12 +1545,72 @@ mod tests {
                 folder: PathBuf::from("D:\\Strata\\models\\IQ3_XXS"),
                 files: vec![ModelFile {
                     url: "https://huggingface.co/a/b/resolve/r/x.gguf".into(),
+                    urls: Vec::new(),
                     name: "x.gguf".into(),
                     bytes: Some(4),
                     sha256: Some("ab".into()),
                 }],
+                left: Vec::new(),
+                setup_takes_over: false,
             }
         );
+    }
+
+    /// Qwen4-35B-A3B's answer: a file with its sources, a file left to
+    /// setup, the fallback.
+    const QWEN4: &str = r#"{"folder": "D:\\Strata\\models\\qwen4-35b-a3b", "files": [{"urls": ["https://mirror.example/q4/B.strata", "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/B.strata"], "name": "B.strata", "bytes": 4, "sha256": "ab"}], "left": [{"name": "the PLE table", "why": "ValueError: the RAM of this PC is not known"}], "fallback": "setup"}"#;
+
+    fn qwen4() -> (Vec<ModelFile>, Vec<LeftFile>, bool) {
+        match read_files(&lines(&[QWEN4])) {
+            Files::Download {
+                files,
+                left,
+                setup_takes_over,
+                ..
+            } => (files, left, setup_takes_over),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_file_list_reads_urls_in_order() {
+        let (files, _, _) = qwen4();
+        assert_eq!(
+            files[0].sources(),
+            [
+                "https://mirror.example/q4/B.strata",
+                "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/main/B.strata"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_without_urls_reads_its_url() {
+        let read = read_files(&lines(&[
+            r#"{"folder": "D:\\m", "files": [{"url": "https://h/x.gguf", "name": "x.gguf"}]}"#,
+        ]));
+        let Files::Download { files, .. } = read else {
+            panic!("{read:?}");
+        };
+        assert_eq!(files[0].sources(), ["https://h/x.gguf"]);
+    }
+
+    #[test]
+    fn the_file_list_reads_files_left_to_setup() {
+        let (_, left, _) = qwen4();
+        assert_eq!(
+            left,
+            [LeftFile {
+                name: "the PLE table".into(),
+                why: "ValueError: the RAM of this PC is not known".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn the_file_list_reads_the_fallback_to_setup() {
+        let (_, _, setup_takes_over) = qwen4();
+        assert!(setup_takes_over);
     }
 
     #[test]

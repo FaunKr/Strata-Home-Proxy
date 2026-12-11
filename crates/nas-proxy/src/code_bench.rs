@@ -89,6 +89,24 @@ impl Suite {
         }
     }
 
+    /// How a sentence names the suite mid-sentence: "the code benchmark",
+    /// "the extended code benchmark".
+    pub(crate) fn the(self) -> &'static str {
+        match self {
+            Self::Code => "the code benchmark",
+            Self::Extended => "the extended code benchmark",
+        }
+    }
+
+    /// How a sentence starts with the suite, with its article: "A code
+    /// benchmark", "An extended code benchmark".
+    pub(crate) fn sentence(self) -> &'static str {
+        match self {
+            Self::Code => "A code benchmark",
+            Self::Extended => "An extended code benchmark",
+        }
+    }
+
     fn results_file(self) -> &'static str {
         match self {
             Self::Code => RESULTS_FILE,
@@ -361,6 +379,12 @@ impl CodeBench {
         if let Some(suite) = *self.starting.lock().unwrap() {
             return Some(suite);
         }
+        self.busy_elsewhere()
+    }
+
+    /// The suite whose start or run goes, apart from a start on its way:
+    /// `begin` holds that lock already.
+    fn busy_elsewhere(&self) -> Option<Suite> {
         if let Some(all) = self.all.lock().unwrap().as_ref() {
             return Some(all.suite);
         }
@@ -376,26 +400,24 @@ impl CodeBench {
         Suite::ALL.into_iter().any(|s| self.is_running(s))
     }
 
-    /// The suite whose run goes now, for a start's refusal.
-    fn running_name(&self) -> Option<&'static str> {
-        self.busy_suite().map(Suite::title)
-    }
-
     fn is_running(&self, suite: Suite) -> bool {
-        self.run_of(suite)
+        self.suite(suite)
+            .run
+            .lock()
+            .unwrap()
+            .as_ref()
             .is_some_and(|r| r.state == CodeBenchState::Running)
     }
 
-    /// Takes the start guard, or says which run is in the way.
+    /// Takes the start guard, or says which run is in the way. The guard's
+    /// lock stays held across the check, so two starts cannot both pass it.
     fn begin(&self, suite: Suite) -> Result<(), String> {
-        if let Some(name) = self.running_name() {
-            return Err(format!(
-                "The {name} is running already. Start another run once it ends."
-            ));
-        }
         let mut starting = self.starting.lock().unwrap();
-        if starting.is_some() {
-            return Err(STARTING.into());
+        if let Some(starting_suite) = *starting {
+            return Err(starting_already(starting_suite));
+        }
+        if let Some(running) = self.busy_elsewhere() {
+            return Err(running_already(running));
         }
         *starting = Some(suite);
         Ok(())
@@ -713,13 +735,37 @@ async fn health(state: &AppState, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A start while another is on its way to the runner; the suite is not known
-/// yet then.
-const STARTING: &str = "A benchmark is starting already. Start another run once it goes.";
-/// Why the PC is woken, in the history.
-const WAKE_BY: &str = "for the code benchmark";
+/// Why a start is refused while `suite`'s run goes: every start says it the
+/// same way.
+fn running_already(suite: Suite) -> String {
+    format!(
+        "The {} is running already. Start another run once it ends.",
+        suite.title()
+    )
+}
+
+/// Why a start is refused while `suite`'s start is on its way to the runner.
+fn starting_already(suite: Suite) -> String {
+    format!(
+        "The {} is starting already. Start another run once it goes.",
+        suite.title()
+    )
+}
+
+/// Why the PC is woken for a run of `suite`, in the history.
+fn wake_by(suite: Suite) -> String {
+    format!("for {}", suite.the())
+}
+
+/// Why a Strata job cannot start while `suite`'s run goes.
+fn strata_job_running(suite: Suite) -> String {
+    format!(
+        "A Strata job is running. Start {} once it ends.",
+        suite.the()
+    )
+}
+
 const GAMING: &str = "Gaming mode is on.";
-const STRATA_JOB: &str = "A Strata job is running. Start the code benchmark once it ends.";
 const FEWER: &str =
     "A run over all models needs at least two models. Fewer than two installed models are there.";
 
@@ -738,19 +784,11 @@ pub async fn start(state: &std::sync::Arc<AppState>, suite: Suite) -> Result<(),
     let _starting = Starting(&state.code_bench.starting);
     health(state, &url).await?;
     // A run the proxy lost, e.g. by a restart, goes on: follow it again.
-    if let Some(run) = current(state, &url).await
-        && run.state == CodeBenchState::Running
-    {
-        state.code_bench.set_run(suite, Some(run));
-        let state = std::sync::Arc::clone(state);
-        tokio::spawn(async move { follow(&state, &url, suite).await });
-        return Err(format!(
-            "The {} is running already. Start another run once it ends.",
-            suite.title()
-        ));
+    if let Some(why) = follow_lost(state, &url).await {
+        return Err(why);
     }
     if state.strata.job_running() {
-        return Err(STRATA_JOB.into());
+        return Err(strata_job_running(suite));
     }
     // The extended card refuses a run in gaming mode, as a run over all models
     // does. The code benchmark's single run keeps its own rule.
@@ -806,24 +844,15 @@ pub async fn start_all(state: &Arc<AppState>, suite: Suite) -> Result<(), String
     let _starting = Starting(&state.code_bench.starting);
     health(state, &url).await?;
     // A run the proxy lost, e.g. by a restart, goes on: follow it again.
-    if let Some(run) = current(state, &url).await
-        && run.state == CodeBenchState::Running
-    {
-        state.code_bench.set_run(suite, Some(run));
-        let state = Arc::clone(state);
-        let url = url.clone();
-        tokio::spawn(async move { follow(&state, &url, suite).await });
-        return Err(format!(
-            "The {} is running already. Start another run once it ends.",
-            suite.title()
-        ));
+    if let Some(why) = follow_lost(state, &url).await {
+        return Err(why);
     }
     let page = crate::strata::page(state).await;
     if page.gaming {
         return Err(GAMING.into());
     }
     if state.strata.job_running() {
-        return Err(STRATA_JOB.into());
+        return Err(strata_job_running(suite));
     }
     let info = page.info.ok_or_else(|| {
         String::from(
@@ -913,7 +942,7 @@ async fn run_all(state: &Arc<AppState>, url: &str, key: &str, suite: Suite) {
             all.api.model = n + 1;
             all.api.task = 0;
         }
-        if let Err(e) = activate(state, id).await {
+        if let Err(e) = activate(state, id, suite).await {
             state
                 .code_bench
                 .note_failure(suite, id, &e, settings_now(state, id).await);
@@ -929,7 +958,7 @@ async fn run_all(state: &Arc<AppState>, url: &str, key: &str, suite: Suite) {
             continue;
         }
     }
-    bring_back(state, &restore).await;
+    bring_back(state, &restore, suite).await;
     lift_learning_hold(state).await;
     *state.code_bench.all.lock().unwrap() = None;
     revoke_key(state);
@@ -938,8 +967,8 @@ async fn run_all(state: &Arc<AppState>, url: &str, key: &str, suite: Suite) {
 
 /// Activates the model active before a run over all models again. A failure is
 /// noted under Events: the model's own result row stays as it is.
-async fn bring_back(state: &Arc<AppState>, model: &str) {
-    if let Err(e) = activate(state, model).await {
+async fn bring_back(state: &Arc<AppState>, model: &str, suite: Suite) {
+    if let Err(e) = activate(state, model, suite).await {
         state.events.record(
             EventKind::StrataJobFailed,
             Some(format!("Activate {model}: {e}")),
@@ -952,13 +981,13 @@ async fn bring_back(state: &Arc<AppState>, model: &str) {
 /// for the job. A model the PC service already reports as active gets no job:
 /// it would refuse it. Strata's status poll notes the job's end under Events
 /// and clears its guard, as for a job started by hand.
-async fn activate(state: &Arc<AppState>, model: &str) -> Result<(), String> {
+async fn activate(state: &Arc<AppState>, model: &str, suite: Suite) -> Result<(), String> {
     let agent = state.agent();
     if !agent.configured() {
         return Err("The PC is not set up.".into());
     }
     if state.ask_pc(&agent).await.is_none() {
-        crate::strata::wake(state, WAKE_BY).await?;
+        crate::strata::wake(state, &wake_by(suite)).await?;
     }
     // A job still running, e.g. an Activate from before a proxy restart:
     // the PC service takes no second one, so wait for its end first.
@@ -1155,7 +1184,7 @@ pub fn resume(state: &Arc<AppState>) {
             follow_run(&state, &url, suite, was_over_all).await;
         }
         if let Some(restore) = state.code_bench.restore_model() {
-            bring_back(&state, &restore).await;
+            bring_back(&state, &restore, suite).await;
         }
         lift_learning_hold(&state).await;
         revoke_key(&state);
@@ -1163,7 +1192,7 @@ pub fn resume(state: &Arc<AppState>) {
     });
 }
 
-pub async fn cancel(state: &AppState, _suite: Suite) -> Result<(), String> {
+pub async fn cancel(state: &AppState, suite: Suite) -> Result<(), String> {
     let url = state.cfg().code_bench_url.clone().ok_or(NO_URL)?;
     // A run over all models: stop after the model that runs now, then bring
     // back the model active before the run and revoke the key.
@@ -1184,7 +1213,7 @@ pub async fn cancel(state: &AppState, _suite: Suite) -> Result<(), String> {
         && !state.code_bench.any_running()
         && state.code_bench.all.lock().unwrap().is_none()
     {
-        return Err("No code benchmark is running.".into());
+        return Err(format!("No {} is running.", suite.title()));
     }
     if !resp.status().is_success() && resp.status().as_u16() != 409 {
         return Err(format!(
@@ -1286,6 +1315,22 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
     }
 }
 
+/// A run the proxy lost, e.g. by a restart, goes on: follow it again as the
+/// suite it was started with (`last_suite`, from the key's time), not as the
+/// suite whose start arrives now. Answers why the start stops there.
+async fn follow_lost(state: &Arc<AppState>, url: &str) -> Option<String> {
+    let run = current(state, url).await?;
+    if run.state != CodeBenchState::Running {
+        return None;
+    }
+    let suite = state.code_bench.last_suite();
+    state.code_bench.set_run(suite, Some(run));
+    let state = Arc::clone(state);
+    let url = url.to_string();
+    tokio::spawn(async move { follow(&state, &url, suite).await });
+    Some(running_already(suite))
+}
+
 /// The runner's current run; `None` when it does not answer or had none yet.
 async fn current(state: &AppState, url: &str) -> Option<CodeBenchRun> {
     let resp = state
@@ -1318,4 +1363,25 @@ fn revoke_key(state: &AppState) {
         return;
     }
     state.code_bench.set_key(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wake_reason_names_the_suite_of_the_run() {
+        assert_eq!(wake_by(Suite::Code), "for the code benchmark");
+        assert_eq!(wake_by(Suite::Extended), "for the extended code benchmark");
+    }
+
+    #[test]
+    fn a_second_start_names_the_suite_that_is_starting() {
+        let bench = CodeBench::new(None);
+        bench.begin(Suite::Extended).unwrap();
+        assert_eq!(
+            bench.begin(Suite::Code).unwrap_err(),
+            "The extended code benchmark is starting already. Start another run once it goes."
+        );
+    }
 }

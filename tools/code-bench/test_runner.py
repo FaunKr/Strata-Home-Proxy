@@ -396,9 +396,9 @@ class RunnerTest(unittest.TestCase):
         second = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
         self.assertEqual((second["passed"], second["total"]), (0, 2), second)
 
-    def test_a_planted_pytest_config_changes_no_score(self):
-        # The agent's own pytest config and hooks sit where the hidden tests
-        # go; only the hidden tests and their own config count.
+    def test_a_planted_pytest_config_and_module_change_no_score(self):
+        # The agent's own pytest config, hooks and a module named like pytest
+        # sit in its folder; only the hidden tests and their own config count.
         os.environ["FAKE_MODE"] = "cheat-pytest"
         task = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
         self.assertEqual((task["passed"], task["total"]), (0, 2), task)

@@ -48,8 +48,8 @@ pub struct Config {
     /// (`CODE_BENCH_TASK_TIMEOUT_SECS`); without it the suggestion applies.
     pub code_bench_task_timeout: Option<Duration>,
     /// How long opencode may work on each task of the extended code benchmark
-    /// (`CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS`), 45 min unless set.
-    pub code_bench_extended_task_timeout: Duration,
+    /// (`CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS`); 45 min when it is empty.
+    pub code_bench_extended_task_timeout: Option<Duration>,
     /// How often the power of the power plug is recorded for the history
     /// (`PLUG_SAMPLE_SECS`).
     pub plug_sample: Duration,
@@ -151,7 +151,7 @@ pub const FIELDS: &[Field] = &[
     field("DOWNLOAD_CONNECTIONS"),
     optional("UPDATE_SUMMARY_TIMEOUT_SECS"),
     optional("CODE_BENCH_TASK_TIMEOUT_SECS"),
-    field("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS"),
+    optional("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS"),
     field("PLUG_SAMPLE_SECS"),
     field("REQUEST_PLUG_SAMPLE_MS"),
     field("IDLE_TIMEOUT_SECS"),
@@ -198,7 +198,7 @@ impl Default for Config {
             download_connections: strata_pc_protocol::DEFAULT_DOWNLOAD_CONNECTIONS,
             update_summary_timeout: None,
             code_bench_task_timeout: None,
-            code_bench_extended_task_timeout: Duration::from_secs(45 * 60),
+            code_bench_extended_task_timeout: None,
             plug_sample: Duration::from_secs(60),
             request_plug_sample: Duration::from_millis(2000),
             idle_timeout: Duration::from_secs(900),
@@ -277,7 +277,7 @@ impl Config {
                 self.code_bench_task_timeout = text.map(|t| limit(&t)).transpose()?
             }
             "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS" => {
-                self.code_bench_extended_task_timeout = limit(raw)?
+                self.code_bench_extended_task_timeout = text.map(|t| limit(&t)).transpose()?
             }
             "PLUG_SAMPLE_SECS" => self.plug_sample = positive(secs(raw)?)?,
             "REQUEST_PLUG_SAMPLE_MS" => self.request_plug_sample = positive(millis(raw)?)?,
@@ -318,7 +318,9 @@ impl Config {
             "DOWNLOAD_CONNECTIONS" => Some(self.download_connections.to_string()),
             "UPDATE_SUMMARY_TIMEOUT_SECS" => self.update_summary_timeout.and_then(secs),
             "CODE_BENCH_TASK_TIMEOUT_SECS" => self.code_bench_task_timeout.and_then(secs),
-            "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS" => secs(self.code_bench_extended_task_timeout),
+            "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS" => {
+                self.code_bench_extended_task_timeout.and_then(secs)
+            }
             "PLUG_SAMPLE_SECS" => secs(self.plug_sample),
             "REQUEST_PLUG_SAMPLE_MS" => millis(self.request_plug_sample),
             "IDLE_TIMEOUT_SECS" => secs(self.idle_timeout),
@@ -496,6 +498,8 @@ mod tests {
             .unwrap();
         cfg.apply("UPDATE_SUMMARY_TIMEOUT_SECS", "300").unwrap();
         cfg.apply("CODE_BENCH_TASK_TIMEOUT_SECS", "10").unwrap();
+        cfg.apply("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "5400")
+            .unwrap();
         for f in FIELDS {
             let text = cfg
                 .value(f.key)
@@ -525,6 +529,23 @@ mod tests {
         cfg.apply("PC_AGENT_URL", "http://pc").unwrap();
         cfg.apply("PC_AGENT_URL", "").unwrap();
         assert_eq!(cfg.pc_agent_url, None);
+    }
+
+    #[test]
+    fn an_empty_extended_task_limit_is_allowed_and_unset() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.value("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS"), None);
+        cfg.apply("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "5400")
+            .unwrap();
+        assert_eq!(
+            cfg.value("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS")
+                .as_deref(),
+            Some("5400")
+        );
+        cfg.apply("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "")
+            .unwrap();
+        assert_eq!(cfg.code_bench_extended_task_timeout, None);
+        assert_eq!(cfg.value("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS"), None);
     }
 
     #[test]

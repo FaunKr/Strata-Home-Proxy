@@ -9,7 +9,8 @@ project). This copies the hidden tests to <out>/new-repos/<name>/hidden and
 checks with the runner's own scoring that the reference passes every hidden
 test and that an empty folder passes fewer. Otherwise it fails, and so does
 the image build. hidden/ is for root only, so the agent cannot read what
-scores it.
+scores it; the caller deletes the task folder's build copies afterwards
+(the Dockerfile's `rm -rf /build`), so the reference stays out of the image.
 """
 
 import os

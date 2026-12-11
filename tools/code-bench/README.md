@@ -103,7 +103,10 @@ service over HTTP, and `reference/` is a working project. At image build
 `prepare_new_repo_task.py` copies the hidden tests to
 `/opt/code-bench/new-repos/bookmarks/hidden` (root's only) and checks with the
 runner's own scoring that the reference passes every hidden test and an empty
-folder passes none; otherwise the build fails.
+folder passes none; otherwise the build fails. The build's copies of the
+hidden tests and the reference are deleted afterwards (`rm -rf /build`), and
+the reference only ever ran in a folder of its own, so neither stays where
+`agent` could read it.
 
 During a run the folder starts empty apart from `TASK.md`; after opencode the
 hidden tests are laid over it and run with pytest, as user `agent`. The score
@@ -141,6 +144,7 @@ untrusted code. It does not reach:
 | the repo task's real commit | no internet; the checkout has no history |
 | the repo task's hidden tests and counted list | `hidden/` and `task.json` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
+| a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |
 | keys other than the run's | the proxy creates one key per run and revokes only that one |
 | files of the runner and of other tasks | user `agent` owns only its own task folder |
 | the scoring | hidden tests only after opencode, `python -I`, a process group of their own; writing without following symlinks (`O_NOFOLLOW`); marker only from stdout |

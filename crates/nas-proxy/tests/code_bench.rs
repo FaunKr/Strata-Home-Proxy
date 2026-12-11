@@ -39,6 +39,8 @@ struct Runner {
     current: Arc<Mutex<Option<Value>>>,
     cancels: Arc<Mutex<u32>>,
     starts: Arc<Mutex<u32>>,
+    /// Whether `POST /runs/current/cancel` answers 409, as with no run.
+    cancel_refused: Arc<Mutex<bool>>,
     /// Why the runner refuses runs, as its `/health` names it.
     problem: Arc<Mutex<Option<String>>>,
 }
@@ -78,6 +80,9 @@ async fn current(State(r): State<Runner>) -> Response {
 }
 
 async fn cancel(State(r): State<Runner>) -> Response {
+    if *r.cancel_refused.lock().unwrap() {
+        return (StatusCode::CONFLICT, Json(json!({"reason": "No run yet."}))).into_response();
+    }
     *r.cancels.lock().unwrap() += 1;
     let model = r
         .current
@@ -644,6 +649,27 @@ async fn a_run_the_proxy_lost_is_followed_again_and_can_be_cancelled() {
     assert_eq!(page(&mut b).await["run"]["state"], "running");
     assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     assert_eq!(*runner.cancels.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_lost_run_of_the_other_suite_is_followed_as_that_suite() {
+    let (s, runner, dir) = with_runner_kept("code-bench-lost-suite").await;
+    // The extended suite's run was the last the proxy followed.
+    std::fs::write(dir.join("code-bench-suite"), "extended").unwrap();
+    *runner.current.lock().unwrap() = Some(extended_running_run("IQ3_XXS"));
+    let mut b = logged_in(&s.url).await;
+    let resp = b.call("code-bench-start", &SUITE_CODE).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(
+        text.contains("The extended code benchmark is running already"),
+        "{text}"
+    );
+    assert!(runner.started.lock().unwrap().is_empty());
+    // Followed under its own suite, not the one the start asked for.
+    assert_eq!(page_of(&mut b, "extended").await["run"]["state"], "running");
+    assert!(page(&mut b).await["run"].is_null());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
@@ -2126,6 +2152,55 @@ async fn a_start_is_refused_while_the_other_suite_runs() {
 }
 
 #[tokio::test]
+async fn a_strata_job_is_refused_with_the_extended_suites_name() {
+    let (s, _runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let resp = b.call("strata-job", &[("kind", "benchmark")]).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(
+        text.contains("An extended code benchmark is running. Strata jobs wait until it ends."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn an_extended_run_is_named_in_the_update_summarys_wait() {
+    let (s, _runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let resp = b.call("strata-update-summary", &[]).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(
+        text.contains("An extended code benchmark is running. The summary waits until it ends."),
+        "{text}"
+    );
+    assert!(s.pc.chat_bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_an_extended_run_that_is_not_running_names_that_suite() {
+    let (s, runner) = with_runner().await;
+    *runner.cancel_refused.lock().unwrap() = true;
+    let mut b = logged_in(&s.url).await;
+    let resp = b.call("code-bench-cancel", &SUITE_EXTENDED).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(
+        text.contains("No extended code benchmark is running."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn extended_runs_are_kept_apart_from_code_benchmark_runs() {
     let (s, runner, dir) = with_runner_kept("code-bench-extended-apart").await;
     let mut b = logged_in(&s.url).await;
@@ -2260,10 +2335,8 @@ async fn gaming_mode_blocks_an_extended_run() {
     let mut b = logged_in(&s.url).await;
     let resp = b.call("code-bench-start", &SUITE_EXTENDED).await;
     assert_eq!(resp.status(), 400);
-    assert!(
-        resp.text().await.unwrap().contains("Gaming mode is on."),
-        "gaming mode did not stop the extended run"
-    );
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("Gaming mode is on."), "{text}");
     assert!(runner.started.lock().unwrap().is_empty());
 }
 

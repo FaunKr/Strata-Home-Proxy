@@ -114,12 +114,13 @@ PROMPT = (
 # and pytest, the task folder added by hand.
 PYTEST_SCRIPT = """
 import json, os, sys
-sys.path.append(os.getcwd())
-# Where pytest lives, outside the agent's folder: -I keeps the user site and
-# the folder itself off the import path.
+# pytest first, from its own folder: the task folder joins the path only after
+# it, so a file the agent named pytest.py is not the one that scores.
 if len(sys.argv) > 1 and sys.argv[1]:
     sys.path.append(sys.argv[1])
 import pytest
+
+sys.path.append(os.getcwd())
 
 results = {}
 collected = []

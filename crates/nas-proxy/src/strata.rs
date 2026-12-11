@@ -235,7 +235,7 @@ pub async fn page(state: &Arc<AppState>) -> StrataPage {
             update_available: info.update_available,
             gaming: status.gaming_mode,
             job,
-            code_bench: state.code_bench.busy(),
+            code_bench: state.code_bench.busy_suite(),
         },
         incoming,
     );
@@ -345,8 +345,8 @@ pub async fn start_job(state: &AppState, form: StrataJobForm) -> Result<(), Stri
     // A job could switch the model a code benchmark run measures.
     if let Some(suite) = state.code_bench.busy_suite() {
         return Err(format!(
-            "A {suite} is running. Strata jobs wait until it ends.",
-            suite = suite.title()
+            "{} is running. Strata jobs wait until it ends.",
+            suite.sentence()
         ));
     }
     let request = request(&form)?;

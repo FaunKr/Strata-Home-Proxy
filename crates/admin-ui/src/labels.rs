@@ -76,7 +76,7 @@ pub fn label(key: &str) -> Label {
         ),
         "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS" => (
             "Extended code benchmark limit per task",
-            "How long opencode may work on each task of the extended code benchmark; what it wrote by then is still scored. Every extended task gets this limit.",
+            "How long opencode may work on each task of the extended code benchmark; what it wrote by then is still scored. Empty uses 45 minutes, the same for every extended task.",
         ),
         "PLUG_SAMPLE_SECS" => (
             "Power history interval",
@@ -203,7 +203,7 @@ pub const STRATA_CONNECTION: SectionDef = SectionDef {
 pub const STRATA_TIMEOUTS: SectionDef = SectionDef {
     id: "strata-timeouts",
     title: "Timeouts",
-    help: "How long work on the model may take. Empty fields use a suggestion from the slowest installed model in Compare models.",
+    help: "How long work on the model may take. Empty fields use a suggestion from the slowest installed model in Compare models, except where a field names its own fallback.",
     keys: &[
         "UPDATE_SUMMARY_TIMEOUT_SECS",
         "CODE_BENCH_TASK_TIMEOUT_SECS",

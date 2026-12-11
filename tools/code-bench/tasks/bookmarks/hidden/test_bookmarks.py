@@ -26,6 +26,19 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def build():
+    """TASK.md's build command: a project that does not compile scores nothing."""
+    result = subprocess.run(
+        [sys.executable, "-m", "compileall", "-q", "."],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "the build failed: " + (result.stdout + result.stderr)[-2000:]
+        )
+
+
 def call(url, method="GET", body=None, headers=None):
     """The answer's status, headers and raw body."""
     data = None if body is None else json.dumps(body).encode()
@@ -47,6 +60,7 @@ class Service:
     """The project under test, started in its folder against its own DB."""
 
     def __init__(self):
+        build()
         self.folder = tempfile.mkdtemp()
         self.db = os.path.join(self.folder, "bookmarks.db")
         self.start()
@@ -192,7 +206,10 @@ def test_an_unknown_bookmark_is_not_found(service):
 
 
 def test_an_etag_answers_304_until_the_bookmark_changes(service):
-    created, headers = service.create("https://example.com/e", "E")
+    created = service.create("https://example.com/e", "E")[0]
+    # TASK.md promises the ETag on a GET, not on the POST's answer.
+    status, headers, _ = service.call(f"/bookmarks/{created['id']}")
+    assert status == 200
     tag = headers["ETag"]
     assert tag
     status, _, raw = service.call(
@@ -220,6 +237,37 @@ def test_an_etag_answers_304_until_the_bookmark_changes(service):
     )
     assert status == 200
     assert answer(raw)["title"] == "New"
+
+
+def test_a_non_numeric_id_is_not_found(service):
+    for method, body in (
+        ("GET", None),
+        ("POST", {"url": "https://example.com/g"}),
+        ("PATCH", {"title": "x"}),
+        ("DELETE", None),
+    ):
+        status, _, raw = service.call("/bookmarks/abc", method, body)
+        assert status == 404, (method, status, raw)
+    # The POST created nothing.
+    status, _, raw = service.call("/bookmarks")
+    assert status == 200
+    assert answer(raw)["total"] == 0
+
+
+def test_the_list_answer_carries_an_etag_that_follows_its_bookmarks(service):
+    service.create("https://example.com/h")
+    status, headers, _ = service.call("/bookmarks")
+    assert status == 200
+    tag = headers.get("ETag")
+    assert tag, headers
+    status, _, raw = service.call("/bookmarks", headers={"If-None-Match": tag})
+    assert status == 304
+    assert raw == b""
+    # A new bookmark changes the page, and its tag with it.
+    service.create("https://example.com/i")
+    status, _, raw = service.call("/bookmarks", headers={"If-None-Match": tag})
+    assert status == 200
+    assert answer(raw)["total"] == 2
 
 
 def test_bookmarks_survive_a_restart(service):

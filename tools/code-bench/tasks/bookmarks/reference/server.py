@@ -181,12 +181,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return int(path[len("/bookmarks/"):])
             except ValueError:
-                return None
+                return "other"
         return "other"
 
-    def unchanged(self, bookmark):
-        """Whether `If-None-Match` matches, answered as 304 then."""
-        tag = etag(bookmark)
+    def unchanged(self, value):
+        """Whether `If-None-Match` matches `value`'s tag, answered as 304 then."""
+        tag = etag(value)
         if self.headers.get("if-none-match") != tag:
             return False
         self.send_response(304)
@@ -205,15 +205,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(400, why)
                 return
             items, total = self.store.page(numbers["limit"], numbers["offset"])
-            self.answer(
-                200,
-                {
-                    "items": items,
-                    "total": total,
-                    "limit": numbers["limit"],
-                    "offset": numbers["offset"],
-                },
-            )
+            page = {
+                "items": items,
+                "total": total,
+                "limit": numbers["limit"],
+                "offset": numbers["offset"],
+            }
+            # Every GET carries a tag, the list too; a new bookmark changes it.
+            if not self.unchanged(page):
+                self.answer(200, page, {"etag": etag(page)})
             return
         bookmark = self.store.row(bookmark_id)
         if bookmark is None:

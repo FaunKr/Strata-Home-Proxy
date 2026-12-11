@@ -28,6 +28,7 @@ use strata_pc_protocol::{ChangedFile, Incoming, StrataJobState};
 
 use crate::{
     clock,
+    code_bench::Suite,
     events::EventKind,
     files::write_private,
     state::{ActivityGuard, AppState, Health, WakeError},
@@ -51,7 +52,14 @@ const LOAD_ALLOWANCE: Duration = Duration::from_secs(120);
 
 const GAMING: &str = "Gaming mode is on: Strata writes no summary until it is off.";
 const JOB: &str = "A Strata job is running. The summary waits until it ends.";
-const CODE_BENCH: &str = "A code benchmark is running. The summary waits until it ends.";
+/// Why the summary waits while a run goes: it names the suite, "A code
+/// benchmark" or "An extended code benchmark".
+fn code_bench_running(suite: Suite) -> String {
+    format!(
+        "{} is running. The summary waits until it ends.",
+        suite.sentence()
+    )
+}
 const NO_UPDATE: &str = "There is no update to summarize.";
 
 /// How long Strata may take, and how long a failed upstream commit waits.
@@ -117,7 +125,7 @@ pub struct Now<'a> {
     pub gaming: bool,
     /// A Strata job runs.
     pub job: bool,
-    pub code_bench: bool,
+    pub code_bench: Option<Suite>,
 }
 
 /// Takes in what the PC service just reported, starts a summary if one is
@@ -169,7 +177,7 @@ pub fn noted(
         unavailable()
     };
     let mut update = view(now.installed, &incoming, summary);
-    update.blocked = blocker(now.gaming, now.job, now.code_bench).map(String::from);
+    update.blocked = blocker(now.gaming, now.job, now.code_bench);
     Some(update)
 }
 
@@ -207,9 +215,9 @@ pub async fn generate(state: &Arc<AppState>, by: &str) -> Result<(), String> {
     if let Some(why) = blocker(
         status.gaming_mode,
         status.strata_job,
-        state.code_bench.busy(),
+        state.code_bench.busy_suite(),
     ) {
-        return Err(why.into());
+        return Err(why);
     }
     let (info, incoming) = agent
         .strata()
@@ -259,15 +267,13 @@ pub async fn generate(state: &Arc<AppState>, by: &str) -> Result<(), String> {
 }
 
 /// Why "Generate summary now" cannot start, if it cannot.
-fn blocker(gaming: bool, job: bool, code_bench: bool) -> Option<&'static str> {
+fn blocker(gaming: bool, job: bool, code_bench: Option<Suite>) -> Option<String> {
     if gaming {
-        Some(GAMING)
+        Some(GAMING.into())
     } else if job {
-        Some(JOB)
-    } else if code_bench {
-        Some(CODE_BENCH)
+        Some(JOB.into())
     } else {
-        None
+        code_bench.map(code_bench_running)
     }
 }
 

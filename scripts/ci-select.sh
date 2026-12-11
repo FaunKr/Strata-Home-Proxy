@@ -83,7 +83,7 @@ while IFS= read -r path; do
     # when the image is built.
     tools/code-bench/tasks/*/hidden/* | tools/code-bench/tasks/*/reference/*) bench=true publish_bench=true ;;
     tools/code-bench/tasks/*) packages+=(strata-nas-proxy) ;;
-    tools/code-bench/Dockerfile | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py | tools/code-bench/prepare_new_repo_task.py) runners=true bench=true publish_bench=true ;;
+    tools/code-bench/Dockerfile | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py | tools/code-bench/prepare_new_repo_task.py | tools/code-bench/pytest-version) runners=true bench=true publish_bench=true ;;
     tools/code-bench | tools/code-bench/*) runners=true ;;
   esac
 done

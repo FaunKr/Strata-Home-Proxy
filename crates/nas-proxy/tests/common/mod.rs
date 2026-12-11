@@ -1493,7 +1493,7 @@ pub async fn setup(awake: bool, tweak: impl FnOnce(&mut Config)) -> Setup {
         download_connections: 16,
         update_summary_timeout: None,
         code_bench_task_timeout: None,
-        code_bench_extended_task_timeout: Duration::from_secs(45 * 60),
+        code_bench_extended_task_timeout: None,
         idle_timeout: Duration::from_secs(3600),
         wake_timeout: Duration::from_secs(10),
         wol_resend: Duration::from_secs(1),

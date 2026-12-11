@@ -745,10 +745,13 @@ def _remove(parent, name):
 
 
 def solution_files(folder, given):
-    """The Python files the agent left, apart from those it was given."""
+    """The Python files the agent left, apart from those it was given and
+    those of generated folders, which are no part of the change."""
     files = {}
     for root, dirs, names in os.walk(folder):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        dirs[:] = [
+            d for d in dirs if not d.startswith(".") and d not in GENERATED_DIRS
+        ]
         for name in sorted(names):
             path = os.path.relpath(os.path.join(root, name), folder)
             full = os.path.join(root, name)

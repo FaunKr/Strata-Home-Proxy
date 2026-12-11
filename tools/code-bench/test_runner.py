@@ -766,6 +766,18 @@ class RunnerTest(unittest.TestCase):
         # test file the agent left do not count.
         self.assertEqual(task["lines_changed"], 3, task)
 
+    def test_lines_changed_leave_out_generated_files(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "src/lib.txt": "WARN old warning\nadds\n",
+            "node_modules/pkg/index.py": "one\ntwo\n",
+            "target/generated.rs": "three\nfour\n",
+        })
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        # The removed "base" line and the added one; a build folder and an
+        # installed package do not count.
+        self.assertEqual(task["lines_changed"], 2, task)
+
     def test_a_task_reports_its_reference(self):
         # A files task: the reference the proxy sends comes back as a change
         # against an empty folder, next to the agent's own change.

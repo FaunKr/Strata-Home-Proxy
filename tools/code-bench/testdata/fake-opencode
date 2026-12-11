@@ -6,7 +6,9 @@ import json, os, sys, time
 if sys.argv[1:] == ["--version"]:
     print("1.19.3")
     sys.exit(0)
-with open("fake-args.json", "w") as f:
+# The fake's own record, in a generated folder that is no part of a change.
+os.makedirs("target", exist_ok=True)
+with open("target/fake-args.json", "w") as f:
     json.dump({"args": sys.argv[1:], "config": json.load(open("opencode.json")), "uid": os.getuid(),
                "cargo_home": os.environ.get("CARGO_HOME")}, f)
 mode = os.environ.get("FAKE_MODE", "")
@@ -23,6 +25,24 @@ if mode == "dir":
 if mode == "notes":
     with open("NOTES.md", "w") as f:
         f.write("plan: write double.py\n")
+if mode == "files":
+    # Several files at once, e.g. a change that touches a test and a lock too.
+    for path, text in json.loads(os.environ["FAKE_FILES"]).items():
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+if mode == "large":
+    # A change too large for one environment value: generate it in the folder,
+    # in several files so none reaches the per-file limit.
+    count = int(os.environ["FAKE_LINES"])
+    for n in range(int(os.environ.get("FAKE_LARGE_FILES", "1"))):
+        with open("double.py" if n == 0 else f"extra{n}.py", "w") as f:
+            if n == 0:
+                f.write("def double(n):\n    return n * 2\n")
+            for i in range(count):
+                f.write(f"# filler {i:08d} aaaaaaaaaaaaaaaaaaaa\n")
 if mode == "hang":
     time.sleep(600)
 if mode == "error":

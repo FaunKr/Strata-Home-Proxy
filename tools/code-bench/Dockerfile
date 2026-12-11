@@ -11,6 +11,9 @@ FROM rust:1.97-bookworm AS repo-task
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
+# `cargo clippy` measures the repo task's warnings; the image's rustup profile
+# is minimal, so the component has to come in before the toolchain is copied.
+RUN rustup component add clippy
 ARG REPO_URL=https://github.com/FaunKr/Strata-Home-Proxy.git
 RUN git clone --quiet --filter=blob:none "$REPO_URL" /src
 COPY runner.py prepare_repo_task.py /build/
@@ -46,6 +49,29 @@ COPY pytest-version /build/
 RUN version=$(sed -n '1p' /build/pytest-version) \
     && python3 -m pip install --quiet --disable-pip-version-check --break-system-packages "pytest==$version" \
     && python3 -c "import pytest, sys; sys.exit(pytest.__version__ != '$version')"
+# The linters every task's change is measured with, at the versions
+# tools/code-bench/lint-versions pins (scripts/lint-versions.sh reads the same
+# file, and scripts/lint-versions.test.sh checks each pin is read here). They
+# run as `agent`, on the task folders only.
+COPY lint-versions /build/lint-versions
+RUN ruff=$(sed -n 's/^ruff=//p' /build/lint-versions) \
+    && python3 -m pip install --quiet --disable-pip-version-check --break-system-packages "ruff==$ruff" \
+    && ruff --version
+# ESLint's recommended rules and tsc in a folder of their own: the config
+# imports @eslint/js, which resolves next to it; a project's own config is
+# never read.
+COPY eslint.config.mjs /opt/code-bench/eslint.config.mjs
+RUN eslint=$(sed -n 's/^eslint=//p' /build/lint-versions) \
+    && eslint_js=$(sed -n 's/^eslint-js=//p' /build/lint-versions) \
+    && typescript=$(sed -n 's/^typescript=//p' /build/lint-versions) \
+    && printf '{"private": true, "dependencies": {"eslint": "%s", "@eslint/js": "%s", "typescript": "%s"}}\n' \
+        "$eslint" "$eslint_js" "$typescript" > /opt/code-bench/package.json \
+    && cd /opt/code-bench && npm install --no-audit --no-fund \
+    && /opt/code-bench/node_modules/.bin/eslint --version \
+    && /opt/code-bench/node_modules/.bin/tsc --version
+ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
+    TSC_BIN=/opt/code-bench/node_modules/.bin/tsc \
+    ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
 # A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
 # the runner, which checks that the reference passes every one of them and an
 # empty folder passes fewer; otherwise the build fails. The build's own copies

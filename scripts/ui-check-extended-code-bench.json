@@ -25,8 +25,14 @@
     "test_output": "hidden/test_bookmarks.py::test_a_bookmark_is_created_and_read_back PASSED\nhidden/test_bookmarks.py::test_the_list_is_paginated PASSED\nhidden/test_bookmarks.py::test_an_etag_answers_304_until_the_bookmark_changes FAILED\n2 failed, 7 passed in 12.41s",
     "error": null,
     "kind": "new-repo",
-    "diff": null,
-    "broken": []
+    "diff": "diff --git a/server.py b/server.py\nnew file mode 100644\n--- /dev/null\n+++ b/server.py\n@@ -0,0 +1,5 @@\n+import sqlite3\n+from http.server import BaseHTTPRequestHandler\n+\n+def main():\n+    ...\n",
+    "broken": [],
+    "warnings_added": [
+     "server.py: F401 `os` imported but unused"
+    ],
+    "lines_changed": 39,
+    "reference_lines_changed": 30,
+    "reference_diff": "diff --git a/server.py b/server.py\nnew file mode 100644\n--- /dev/null\n+++ b/server.py\n@@ -0,0 +1,5 @@\n+import sqlite3\n+from http.server import BaseHTTPRequestHandler\n+\n+def main():\n+    ...\n"
    }
   ],
   "at_text": "7.12.2026, 22:13",

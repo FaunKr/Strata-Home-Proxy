@@ -3600,6 +3600,16 @@ fn score_class(task: &CodeBenchTask) -> &'static str {
     }
 }
 
+/// A task's size against its reference, as the card shows it ("1.8×
+/// reference"); none while the reference has no counted line to compare with.
+fn size_text(task: &CodeBenchTask) -> Option<String> {
+    if task.reference_lines_changed == 0 {
+        return None;
+    }
+    let ratio = task.lines_changed as f64 / task.reference_lines_changed as f64;
+    Some(format!("{ratio:.1}× reference"))
+}
+
 #[component]
 fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
     let tests = match (task.kind.as_str(), task.broken.len()) {
@@ -3623,8 +3633,22 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
     if let Some(v) = task.output_tps {
         figures.push(tps(v));
     }
+    // How large the change is against the reference solution.
+    if let Some(size) = size_text(&task) {
+        figures.push(size);
+    }
     let class = score_class(&task);
     let badge = score_text(&task);
+    let warnings = task.warnings_added.clone();
+    let warnings_view = if warnings.is_empty() {
+        view! { <p class="muted small">"No warnings added."</p> }.into_any()
+    } else {
+        view! {
+            <p class="small strong">"Warnings added"</p>
+            <pre class="lines">{warnings.join("\n")}</pre>
+        }
+        .into_any()
+    };
     let files = task
         .files
         .iter()
@@ -3636,18 +3660,37 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
         })
         .collect_view();
     let repo = task.kind == "repo";
-    let no_files = (task.files.is_empty() && !repo)
-        .then(|| view! { <p class="hint">"The agent left no Python file."</p> });
-    let diff = repo.then(
-        || match task.diff.clone().filter(|d| !d.trim().is_empty()) {
-            Some(diff) => view! {
-                <p class="small strong">"Change against the checkout"</p>
+    // A files or new-repo task's whole project is new, so its change is shown
+    // against an empty folder.
+    let diff = match task.diff.clone().filter(|d| !d.trim().is_empty()) {
+        Some(diff) => {
+            let heading = if repo {
+                "Change against the checkout"
+            } else {
+                "Change against the empty folder"
+            };
+            view! {
+                <p class="small strong">{heading}</p>
                 <pre class="lines">{diff}</pre>
             }
-            .into_any(),
-            None => view! { <p class="hint">"The agent changed nothing."</p> }.into_any(),
-        },
-    );
+            .into_any()
+        }
+        None if repo => view! { <p class="hint">"The agent changed nothing."</p> }.into_any(),
+        None => ().into_any(),
+    };
+    // The reference the change is measured against, after the change itself.
+    let reference = task
+        .reference_diff
+        .clone()
+        .filter(|d| !d.trim().is_empty())
+        .map(|reference| {
+            view! {
+                <p class="small strong">"Reference change"</p>
+                <pre class="lines">{reference}</pre>
+            }
+        });
+    let no_files = (task.files.is_empty() && !repo)
+        .then(|| view! { <p class="hint">"The agent left no Python file."</p> });
     // Tests that passed before the change and fail after it.
     let broken = (!task.broken.is_empty()).then(|| {
         view! {
@@ -3665,6 +3708,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
             <pre class="lines">{task.broken.join("\n")}</pre>
         }
     });
+    // The quality line waits for the judge; until then it says so.
     view! {
         <li>
             <div class="grow">
@@ -3672,11 +3716,14 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                 <p class="muted small">{figures.join(" · ")}</p>
                 {task.error.clone().map(|e| view! { <p class="error small">{e}</p> })}
                 {broken}
+                {warnings_view}
+                <p class="muted small">"Quality: –, no judge set"</p>
                 <details class="advanced">
                     <summary>"Code and test output"</summary>
                     {files}
                     {no_files}
                     {diff}
+                    {reference}
                     {broken_list}
                     <p class="small strong">"Hidden tests"</p>
                     <pre class="lines">{task.test_output.clone()}</pre>
@@ -4254,6 +4301,30 @@ fn StrataKey(unreported: bool) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sized_task(lines_changed: u64, reference_lines_changed: u64) -> CodeBenchTask {
+        serde_json::from_value(serde_json::json!({
+            "name": "roman",
+            "title": "Roman numerals",
+            "state": "done",
+            "lines_changed": lines_changed,
+            "reference_lines_changed": reference_lines_changed,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_reference_with_no_counted_line_shows_no_size() {
+        assert_eq!(size_text(&sized_task(3, 0)), None);
+    }
+
+    #[test]
+    fn the_size_is_rounded_to_one_decimal() {
+        assert_eq!(
+            size_text(&sized_task(3, 2)).as_deref(),
+            Some("1.5× reference")
+        );
+    }
 
     #[test]
     fn running_time_counts_minutes_then_hours() {

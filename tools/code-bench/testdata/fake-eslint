@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Stands in for ESLint in the runner's tests: a line `// warn <rule>
+<message>` in a JavaScript file it is given is a warning, as its JSON output
+carries it."""
+import json, os, re, sys
+
+with open("fake-eslint-args.txt", "w") as f:
+    f.write(" ".join(sys.argv[1:]) + f"\nuid={os.getuid()}\n")
+results = []
+for path in sys.argv[1:]:
+    if not path.endswith((".js", ".mjs", ".cjs")):
+        continue
+    messages = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        continue
+    for n, line in enumerate(lines, 1):
+        found = re.search(r"// warn (\S+) (.*)", line)
+        if found:
+            messages.append({
+                "ruleId": found.group(1),
+                "message": found.group(2).strip(),
+                "line": n,
+                "column": 1,
+                "severity": 1,
+            })
+    results.append({"filePath": os.path.abspath(path), "messages": messages})
+print(json.dumps(results))
+sys.exit(1 if any(r["messages"] for r in results) else 0)

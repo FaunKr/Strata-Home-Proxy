@@ -1,0 +1,9 @@
+# The linters the code benchmark runs on every task's change, and the
+# versions the image installs: ruff's default rules for Python, ESLint's
+# recommended rules for JavaScript, and TypeScript's tsc for TypeScript.
+# tools/code-bench/Dockerfile and scripts/lint-versions.sh read this file;
+# CI installs the ESLint named here too, so the version is written once.
+ruff=0.17.7
+eslint=10.1.0
+eslint-js=10.0.1
+typescript=5.9.3

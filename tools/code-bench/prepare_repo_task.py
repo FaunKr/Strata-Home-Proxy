@@ -9,14 +9,19 @@ test command. From the clone this writes <out>/repos/<name>/:
   checkout/   the tree before the commit as a single fresh commit, crates
               vendored, cargo offline, the test binaries prebuilt
   hidden/     the commit's test files, laid over the agent's work to score it
-  task.json   the base commit, the command, the counted tests (those the
-              commit added) and the tests that pass on the checkout
+  task.json   the base commit, the command, the language, the counted tests
+              (those the commit added), the tests that pass on the checkout
+              and the warnings the checkout already has, by the lint of the
+              packages the command scores; a lint that fails or times out
+              fails the build
+  reference.diff  the commit's own change, which a run's size is measured
+              against
 
 The vendored crates go to <out>/vendor. Then it checks the task with the
 runner's own scoring and real cargo: the commit's own change scores all
 counted tests and breaks none, the untouched checkout scores fewer.
-Otherwise it fails, and so does the image build. hidden/ and task.json are
-for root only, so the agent cannot read what scores it.
+Otherwise it fails, and so does the image build. hidden/, task.json and
+reference.diff are for root only, so the agent cannot read what scores it.
 """
 
 import json
@@ -57,6 +62,21 @@ def cargo_test(folder, command):
         errors="replace",
     )
     return cargo_results(done.stdout), done.stdout
+
+
+def baseline_warnings(name, folder, language, command):
+    """What the checkout warns already, by the task's own linter rules and
+    only on the packages its test command scores: a lint that fails or times
+    out stops the build instead of looking like a clean checkout."""
+    try:
+        return runner.lint_warnings(
+            folder,
+            language,
+            packages=runner.cargo_packages(command),
+            strict=True,
+        )
+    except runner.LintError as e:
+        sys.exit(f"{name}: the checkout's lint fails: {e}")
 
 
 def hidden_paths(clone, commit):
@@ -103,6 +123,7 @@ def main(task_dir, clone, out):
         spec = json.load(f)
     name = os.path.basename(os.path.normpath(task_dir))
     commit, command = spec["commit"], spec["command"]
+    language = spec.get("language")
     root = os.path.join(out, "repos", name)
     folder = os.path.join(root, "checkout")
     base = checkout(clone, commit, folder, os.path.join(out, "vendor"))
@@ -112,6 +133,10 @@ def main(task_dir, clone, out):
     if not before:
         sys.exit(f"{name}: the checkout's tests do not run:\n{output[-4000:]}")
     passing_before = sorted(k for k, v in before.items() if v == "ok")
+    # What the checkout warns already, by the task's own linter rules: a
+    # change is charged only the warnings beyond these. A lint that fails or
+    # times out stops the build.
+    warnings = baseline_warnings(name, folder, language, command)
 
     paths = hidden_paths(clone, commit)
     lay_over(clone, commit, paths, os.path.join(root, "hidden"))
@@ -136,10 +161,22 @@ def main(task_dir, clone, out):
     task_file = os.path.join(root, "task.json")
     with open(task_file, "w", encoding="utf-8") as f:
         json.dump(
-            {"base": base, "command": command, "counted": counted, "passing_before": passing_before},
+            {
+                "base": base,
+                "command": command,
+                "language": language,
+                "counted": counted,
+                "passing_before": passing_before,
+                "warnings": warnings,
+            },
             f,
             indent=1,
         )
+    # The feature's own change: the reference a run's size is measured against.
+    reference_file = os.path.join(root, "reference.diff")
+    with open(reference_file, "w", encoding="utf-8") as f:
+        f.write(git(clone, "diff", "--no-color", f"{commit}^", commit).decode("utf-8", "replace"))
+    os.chmod(reference_file, 0o600)
 
     # The runner's own scoring, with real cargo: the commit's change scores
     # full marks and breaks nothing, the untouched checkout scores less.

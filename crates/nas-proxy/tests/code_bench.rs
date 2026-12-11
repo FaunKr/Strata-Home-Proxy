@@ -49,7 +49,9 @@ fn task(name: &str, passed: u32) -> Value {
     json!({"name": name, "title": name, "state": "done", "total_secs": 61.5, "steps": 7,
            "input_tokens": 9000, "output_tokens": 1200, "output_tps": 40.0,
            "passed": passed, "total": 8, "timed_out": false,
-           "files": {"roman.py": "def to_roman(n): ..."}, "test_output": "Ran 8 tests", "error": null})
+           "files": {"roman.py": "def to_roman(n): ..."}, "test_output": "Ran 8 tests", "error": null,
+           "diff": "diff --git a/roman.py b/roman.py", "warnings_added": [], "lines_changed": 9,
+           "reference_lines_changed": 5, "reference_diff": "--- /dev/null\n+++ b/roman.py"})
 }
 
 fn run(model: &str, state: &str) -> Value {
@@ -546,6 +548,72 @@ async fn a_repo_task_shows_its_change_and_the_tests_it_broke() {
     // the totals, the broken test taken off.
     let html = b.page("/admin/strata/version").await;
     assert!(html.contains("<td>15/32</td>"), "{html}");
+}
+
+#[tokio::test]
+async fn a_task_keeps_the_warnings_it_added_and_its_size_against_the_reference() {
+    let (s, runner, dir) = with_runner_kept("code-bench-task-fields").await;
+    let mut b = logged_in(&s.url).await;
+    b.call("code-bench-start", &SUITE_CODE).await;
+    let mut end = run("IQ3_XXS", "done");
+    let first = &mut end["tasks"][0];
+    first["warnings_added"] =
+        json!(["roman.py: F841 local variable `value` is assigned to but never used"]);
+    first["lines_changed"] = json!(27);
+    first["reference_lines_changed"] = json!(15);
+    first["reference_diff"] =
+        json!("--- /dev/null\n+++ b/roman.py\n@@ -0,0 +1,2 @@\n+def to_roman(n):\n+    ...\n");
+    drive_end(&s, &runner, "IQ3_XXS", end).await;
+    let v = page(&mut b).await;
+    let kept = &v["history"][0]["runs"][0]["tasks"][0];
+    // A files task's change is against an empty folder, kept with its size.
+    assert_eq!(kept["diff"], "diff --git a/roman.py b/roman.py", "{v}");
+    assert_eq!(
+        kept["warnings_added"],
+        json!(["roman.py: F841 local variable `value` is assigned to but never used"]),
+        "{v}"
+    );
+    assert_eq!(kept["lines_changed"], 27, "{v}");
+    assert_eq!(kept["reference_lines_changed"], 15, "{v}");
+    assert!(
+        kept["reference_diff"]
+            .as_str()
+            .unwrap()
+            .contains("+def to_roman(n):"),
+        "{v}"
+    );
+    // The results file keeps them, so a restarted proxy shows them too.
+    let file = std::fs::read_to_string(dir.join("code-bench.json")).unwrap();
+    for field in [
+        "\"warnings_added\"",
+        "\"lines_changed\"",
+        "\"reference_lines_changed\"",
+        "\"reference_diff\"",
+    ] {
+        assert!(file.contains(field), "{field} missing in {file}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_sends_each_tasks_reference_solution() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let tasks = body["tasks"].as_array().unwrap();
+    let roman = &tasks[0];
+    assert_eq!(roman["language"], "python", "{body}");
+    // The reference travels with the run, next to the hidden tests; the image
+    // holds no copy of it.
+    let reference = roman["reference"]["roman.py"].as_str().unwrap();
+    assert!(reference.contains("def to_roman"), "{body}");
+    assert!(
+        !roman["files"].as_object().unwrap().contains_key("roman.py"),
+        "{body}"
+    );
+    // A repo task's reference is the change of its own checkout, in the image.
+    assert_eq!(tasks[3]["language"], "rust", "{body}");
+    assert!(tasks[3].get("reference").is_none(), "{body}");
 }
 
 #[tokio::test]
@@ -2097,6 +2165,40 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     // The code benchmark still sends its own four tasks.
     let code = page(&mut b).await;
     assert_eq!(code["tasks"].as_array().unwrap().len(), 4, "{code}");
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_its_language() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let bookmarks = &body["tasks"][0];
+    assert_eq!(bookmarks["language"], "python", "{bookmarks}");
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_its_reference_solution() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let bookmarks = &body["tasks"][0];
+    // The reference travels with the run, for the size and the judge; the
+    // image holds only the hidden tests.
+    assert!(
+        bookmarks["reference"]["server.py"]
+            .as_str()
+            .unwrap()
+            .contains("def "),
+        "{bookmarks}"
+    );
 }
 
 #[tokio::test]

@@ -4302,6 +4302,30 @@ fn StrataKey(unreported: bool) -> impl IntoView {
 mod tests {
     use super::*;
 
+    fn sized_task(lines_changed: u64, reference_lines_changed: u64) -> CodeBenchTask {
+        serde_json::from_value(serde_json::json!({
+            "name": "roman",
+            "title": "Roman numerals",
+            "state": "done",
+            "lines_changed": lines_changed,
+            "reference_lines_changed": reference_lines_changed,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_reference_with_no_counted_line_shows_no_size() {
+        assert_eq!(size_text(&sized_task(3, 0)), None);
+    }
+
+    #[test]
+    fn the_size_is_rounded_to_one_decimal() {
+        assert_eq!(
+            size_text(&sized_task(3, 2)).as_deref(),
+            Some("1.5× reference")
+        );
+    }
+
     #[test]
     fn running_time_counts_minutes_then_hours() {
         assert_eq!(running_text(59), "0m");

@@ -104,20 +104,34 @@ PYPI_FILES_URL = os.environ.get("PYPI_FILES_URL", "https://files.pythonhosted.or
 NPM_URL = os.environ.get("NPM_URL", "https://registry.npmjs.org").rstrip("/")
 CRATES_INDEX_URL = os.environ.get("CRATES_INDEX_URL", "https://index.crates.io").rstrip("/")
 CRATES_DOWNLOAD_URL = os.environ.get("CRATES_DOWNLOAD_URL", "https://static.crates.io/crates").rstrip("/")
-# The registry relay's own limits: an upstream that does not answer, and an
-# answer too large for a task's package.
+# The registry relay's own limits: how long one fetch may take in total, how
+# long one socket operation may take, the largest answer it forwards, and how
+# many requests may fetch at once (the rest get 503). The deadline is a
+# module setting so a test can shorten it.
 REGISTRY_TIMEOUT = int(os.environ.get("REGISTRY_TIMEOUT_SECS", "30"))
+REGISTRY_DEADLINE = float(os.environ.get("REGISTRY_DEADLINE_SECS", "60"))
 REGISTRY_MAX_BYTES = int(os.environ.get("REGISTRY_MAX_BYTES", str(64 * 1024 * 1024)))
+REGISTRY_MAX_REQUESTS = int(os.environ.get("REGISTRY_MAX_REQUESTS", "8"))
+REGISTRY_SLOTS = threading.BoundedSemaphore(REGISTRY_MAX_REQUESTS)
+# How much of an upstream body one read takes; larger answers are streamed in
+# these chunks instead of being held whole.
+REGISTRY_CHUNK = 64 * 1024
 # Docker's own DNS in a user-defined network.
 DOCKER_DNS = "127.0.0.11"
 # Why runs are refused, e.g. the firewall could not be set.
 PROBLEM = None
 
 
-def package_key(name):
-    """A package name as registries compare it: PyPI and crates.io treat
-    hyphens, underscores and dots alike, and none of them is case-sensitive."""
-    return re.sub(r"[-_.]+", "-", name).lower()
+def package_key(kind, name):
+    """A package name as its registry compares it: PEP 503 for PyPI (hyphens,
+    underscores and dots alike, lowercased), crates.io lowercased, and npm's
+    own spelling, scope included."""
+    name = name.strip()
+    if kind.startswith("pypi"):
+        return re.sub(r"[-_.]+", "-", name).lower()
+    if kind.startswith("crates"):
+        return name.lower()
+    return name
 
 
 class RegistryState:
@@ -129,25 +143,30 @@ class RegistryState:
     def __init__(self):
         self._lock = threading.Lock()
         self._allowed = False
-        self._refused = set()
+        self._refused = []
 
     def begin(self, allowed, refused):
         with self._lock:
             self._allowed = allowed
-            self._refused = {package_key(name) for name in refused}
+            self._refused = [name.strip() for name in refused]
 
     def end(self):
         with self._lock:
             self._allowed = False
-            self._refused = set()
+            self._refused = []
 
     def allowed(self):
         with self._lock:
             return self._allowed
 
-    def refuses(self, name):
+    def refuses(self, kind, name):
+        """Whether the running task refuses the package `name` of `kind`, as
+        that registry's own comparison spells both."""
         with self._lock:
-            return self._allowed and package_key(name) in self._refused
+            if not self._allowed:
+                return False
+            key = package_key(kind, name)
+            return any(package_key(kind, refused) == key for refused in self._refused)
 
 
 REGISTRY = RegistryState()
@@ -703,12 +722,14 @@ def give_to_agent(folder):
             os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid, follow_symlinks=False)
 
 
-def firewall_rules(uid, relay_ip, relay_port, registry_ip, registry_port, api_port):
+def firewall_rules(uid, relay_ip, relay_port, api_port):
     """iptables commands that let the agent reach the relay to the proxy's
-    /v1, the registry relay, Docker's DNS and servers on loopback (a task's
-    own tests start them), and nothing else: not the runner's API, the proxy,
-    the NAS, the home network or the internet, from which a public task's
-    solution could be fetched."""
+    /v1, Docker's DNS and servers on loopback (a task's own tests start them),
+    and nothing else: not the runner's API, the proxy, the NAS, the home
+    network or the internet, from which a public task's solution could be
+    fetched. The registry relay sits on loopback, which this already admits
+    for the tests' own servers; its barriers are the run body's marker and the
+    relay's own checks, not a rule of its own."""
     chain = ["iptables", "-w"]
     return [
         chain + ["-N", FIREWALL_CHAIN],
@@ -716,10 +737,6 @@ def firewall_rules(uid, relay_ip, relay_port, registry_ip, registry_port, api_po
         chain + ["-A", FIREWALL_CHAIN, "-d", DOCKER_DNS, "-p", "udp", "--dport", "53", "-j", "ACCEPT"],
         chain + ["-A", FIREWALL_CHAIN, "-d", DOCKER_DNS, "-p", "tcp", "--dport", "53", "-j", "ACCEPT"],
         chain + ["-A", FIREWALL_CHAIN, "-d", relay_ip, "-p", "tcp", "--dport", str(relay_port), "-j", "ACCEPT"],
-        chain + [
-            "-A", FIREWALL_CHAIN, "-d", registry_ip, "-p", "tcp",
-            "--dport", str(registry_port), "-j", "ACCEPT",
-        ],
         # The runner's API listens on every address, the container's own
         # included, which loopback carries too.
         chain + ["-A", FIREWALL_CHAIN, "-p", "tcp", "--dport", str(api_port), "-j", "REJECT"],
@@ -729,16 +746,19 @@ def firewall_rules(uid, relay_ip, relay_port, registry_ip, registry_port, api_po
     ]
 
 
-def relay_address():
-    """The relay's IP and port, from RELAY_ADDR."""
-    host, _, port = RELAY_ADDR.rpartition(":")
-    return socket.gethostbyname(host), int(port)
-
-
-def registry_address():
-    """The registry relay's IP and port, from REGISTRY_ADDR."""
-    host, _, port = REGISTRY_ADDR.rpartition(":")
-    return socket.gethostbyname(host), int(port)
+def address(setting):
+    """The IPv4 address and port a relay address setting such as RELAY_ADDR
+    names; ValueError naming the setting when it does not resolve."""
+    value = globals()[setting]
+    host, _, port = value.rpartition(":")
+    try:
+        ip = socket.gethostbyname(host)
+    except OSError as e:
+        raise ValueError(f"{setting} ({value}) does not resolve: {e}") from e
+    try:
+        return ipaddress.ip_address(ip), int(port)
+    except ValueError as e:
+        raise ValueError(f"{setting} ({value}) is not an address and port: {e}") from e
 
 
 def set_firewall():
@@ -747,19 +767,11 @@ def set_firewall():
     if user is None:
         return None
     try:
-        relay_ip, relay_port = relay_address()
-        registry_ip, registry_port = registry_address()
-        ipaddress.ip_address(relay_ip)
-        ipaddress.ip_address(registry_ip)
-    except (OSError, ValueError) as e:
-        return (
-            f"The relay addresses in RELAY_ADDR ({RELAY_ADDR}) and REGISTRY_ADDR "
-            f"({REGISTRY_ADDR}) do not resolve: {e}"
-        )
+        relay_ip, relay_port = address("RELAY_ADDR")
+    except ValueError as e:
+        return f"The relay address does not resolve: {e}"
     api_port = int(LISTEN.rpartition(":")[2])
-    for rule in firewall_rules(
-        user.pw_uid, relay_ip, relay_port, registry_ip, registry_port, api_port
-    ):
+    for rule in firewall_rules(user.pw_uid, str(relay_ip), relay_port, api_port):
         # A restarted container may have the chain already.
         if rule[2] == "-N" and run_quietly(rule[:2] + ["-L", FIREWALL_CHAIN]):
             continue
@@ -1560,45 +1572,159 @@ class Runner:
 RUNNER = Runner()
 
 
+# The shape of a package's name within one relay path segment, and the names
+# crates.io and PyPI compare: PyPI's archives carry the project before the
+# version, crates.io is lowercase.
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~-]*$")
+CRATE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+PYPI_ARCHIVE = re.compile(r"\.(?:whl|tar\.gz|tar\.bz2|tar\.xz|tgz|zip|egg)$")
+PYPI_VERSIONED = re.compile(r"^(.+?)-\d")
+
+
+def segment(raw):
+    """One relay path segment, percent-decoded; None when it is empty, a dot
+    segment, or an encoded slash (which would make one segment two)."""
+    text = unquote(raw)
+    if text in ("", ".", "..") or "/" in text or "\\" in text or "%" in text:
+        return None
+    return text
+
+
+def pypi_project(filename):
+    """The project a PyPI file belongs to, from its file name: the name before
+    the version. None for a file that is no package archive."""
+    if not PYPI_ARCHIVE.search(filename):
+        return None
+    found = PYPI_VERSIONED.match(filename)
+    if found is None:
+        return None
+    project = found.group(1)
+    return project if NAME.match(project) else None
+
+
+def npm_name(rest):
+    """The package npm path segments name: `name`, `@scope/name`, or the
+    `@scope%2fname` npm's client sends for a scoped packument. None for
+    anything else; the scope separator is the only encoded slash allowed."""
+    if len(rest) == 1:
+        decoded = unquote(rest[0])
+        if "/" in decoded:
+            parts = decoded.split("/")
+            if len(parts) != 2:
+                return None
+            rest = parts
+    parts = [segment(part) for part in rest]
+    if any(part is None for part in parts):
+        return None
+    if len(parts) == 1 and NAME.match(parts[0]):
+        return parts[0]
+    if (
+        len(parts) == 2
+        and parts[0].startswith("@")
+        and NAME.match(parts[0][1:])
+        and NAME.match(parts[1])
+    ):
+        return parts[0] + "/" + parts[1]
+    return None
+
+
+def crates_index_prefix(name):
+    """The folders crates.io's sparse index puts a lowercased crate name in."""
+    if len(name) == 1:
+        return ["1"]
+    if len(name) == 2:
+        return ["2"]
+    if len(name) == 3:
+        return ["3", name[0]]
+    return [name[:2], name[2:4]]
+
+
 def registry_route(path):
-    """The fixed upstream URL for a registry relay path and its kind, or
-    (None, None). The upstream comes from the configuration above, never from
-    the request."""
-    routes = (
-        ("/simple", PYPI_URL, "pypi"),
-        ("/files", PYPI_FILES_URL, "pypi-file"),
-        ("/npm", NPM_URL, "npm"),
-        ("/index", CRATES_INDEX_URL, "crates-index"),
-        ("/crates", CRATES_DOWNLOAD_URL, "crates-download"),
-    )
-    for prefix, base, kind in routes:
-        if path == prefix or path.startswith(prefix + "/"):
-            # PyPI's index lives under /simple on its own host; the other
-            # upstreams are a host (or a folder) plus the path after the
-            # relay's prefix.
-            rest = path if prefix == "/simple" else path[len(prefix):]
-            return base + rest, kind
-    return None, None
+    """The upstream URL, the registry kind and the package name of a registry
+    relay path; (None, None, None) when the path is not that registry's
+    canonical shape. Every segment is percent-decoded first, and an empty, `.`
+    or `..` segment or an encoded slash is refused here, before any upstream
+    call. The package name comes from the normalised path, and a file, tarball
+    or download path maps back to its project, so a task's own package is
+    refused wherever it is asked for. The upstream comes from the
+    configuration above, never from the request."""
+    trailing = path.endswith("/")
+    raw = path.split("/")[1:]
+    if raw and not raw[-1]:
+        raw = raw[:-1]
+    if not raw or any(part == "" for part in raw):
+        return None, None, None
+    prefix, rest = raw[0], raw[1:]
 
+    if prefix == "simple":
+        # PyPI's simple index: one project page, with its trailing slash.
+        name = segment(rest[0]) if len(rest) == 1 and trailing else None
+        if name is None:
+            return None, None, None
+        return PYPI_URL + "/simple/" + name + "/", "pypi", name
 
-def registry_package(kind, path):
-    """The package a registry relay path names, for the task's refused names."""
-    if kind == "pypi":
-        rest = path[len("/simple"):] if path.startswith("/simple") else path
-        return unquote(rest.strip("/").split("/", 1)[0])
-    if kind == "pypi-file":
-        name = unquote(path.rsplit("/", 1)[-1])
-        found = re.match(r"^(.+?)-\d", name)
-        return found.group(1) if found else name.split("-", 1)[0]
-    if kind == "npm":
-        rest = path[len("/npm"):] if path.startswith("/npm") else path
-        return unquote(rest.strip("/").split("/-/", 1)[0])
-    if kind == "crates-index":
-        return unquote(path.rstrip("/").rsplit("/", 1)[-1])
-    if kind == "crates-download":
-        rest = path[len("/crates"):] if path.startswith("/crates") else path
-        return unquote(rest.strip("/").split("/", 1)[0])
-    return ""
+    if prefix == "files":
+        # PyPI's files live under /packages, and the file name names the
+        # project it belongs to.
+        names = [segment(part) for part in rest]
+        if len(names) < 2 or names[0] != "packages" or any(n is None for n in names):
+            return None, None, None
+        project = pypi_project(names[-1])
+        if project is None:
+            return None, None, None
+        return PYPI_FILES_URL + "/" + "/".join(names), "pypi-file", project
+
+    if prefix == "npm":
+        if trailing:
+            return None, None, None
+        if "-" in rest:
+            # A tarball: the package is every segment before `/-/`, and the
+            # file is that package's own tarball.
+            cut = rest.index("-")
+            if cut == 0 or cut != len(rest) - 2 or rest.count("-") != 1:
+                return None, None, None
+            name = npm_name(rest[:cut])
+            filename = segment(rest[cut + 1])
+            if name is None or filename is None:
+                return None, None, None
+            last = name.rsplit("/", 1)[-1]
+            if not filename.endswith(".tgz") or not filename.startswith(last + "-"):
+                return None, None, None
+            return NPM_URL + "/" + name + "/-/" + filename, "npm", name
+        name = npm_name(rest)
+        if name is None:
+            return None, None, None
+        return NPM_URL + "/" + name, "npm", name
+
+    if prefix == "index":
+        # crates.io's sparse index: config.json, or a crate at exactly the
+        # folders its lowercased name hashes to.
+        if rest == ["config.json"] and not trailing:
+            return CRATES_INDEX_URL + "/config.json", "crates-index", ""
+        name = segment(rest[-1]) if rest and not trailing else None
+        if name is None:
+            return None, None, None
+        lowered = name.lower()
+        if not CRATE.match(lowered) or rest[:-1] != crates_index_prefix(lowered):
+            return None, None, None
+        return CRATES_INDEX_URL + "/" + "/".join(rest), "crates-index", lowered
+
+    if prefix == "crates":
+        # crates.io's download: one crate's own archive, named after it.
+        if trailing or len(rest) != 2:
+            return None, None, None
+        name, filename = segment(rest[0]), segment(rest[1])
+        if (
+            name is None
+            or filename is None
+            or not CRATE.match(name.lower())
+            or not filename.startswith(name + "-")
+            or not re.match(r"^.+-[0-9].*\.crate$", filename)
+        ):
+            return None, None, None
+        return CRATES_DOWNLOAD_URL + "/" + name + "/" + filename, "crates-download", name.lower()
+
+    return None, None, None
 
 
 def rewrite_registry(kind, text):
@@ -1629,11 +1755,26 @@ def textual(content_type):
     return any(word in content_type for word in ("text/", "json", "html", "xml"))
 
 
+class RegistryDeadline(Exception):
+    """A registry fetch ran out of its total wall-clock time."""
+
+
+def registry_deadline_text():
+    return f"The registry upstream did not answer within {REGISTRY_DEADLINE:g} seconds."
+
+
+class RegistryTooLarge(Exception):
+    """A registry answer is larger than the relay forwards."""
+
+
 class RegistryRelay(BaseHTTPRequestHandler):
     """Mirrors PyPI, npm and crates.io over plain HTTP for an extended task's
     pip, npm and cargo. It fetches from the fixed registries above over HTTPS
     and rewrites their file and tarball URLs to itself. A task the run body did
-    not mark, and a package its task refuses, get 403 and no upstream call."""
+    not mark, a path outside its registry's canonical shape and a package its
+    task refuses get 403 or 404 and no upstream call; over the request cap it
+    answers 503. Every fetch has a total wall-clock deadline, and a body that
+    needs no rewriting is streamed in chunks."""
 
     def registry(self):
         if not REGISTRY.allowed():
@@ -1643,56 +1784,130 @@ class RegistryRelay(BaseHTTPRequestHandler):
             )
             return
         split = urlsplit(self.path)
-        target, kind = registry_route(split.path)
-        if kind is None:
+        target, kind, package = registry_route(split.path)
+        if target is None:
             self.plain(404, "not found\n")
             return
-        package = registry_package(kind, split.path)
-        if package and REGISTRY.refuses(package):
+        if package and REGISTRY.refuses(kind, package):
             self.plain(
                 403, f'The package "{package}" is not available in this benchmark.\n'
             )
             return
-        if split.query:
-            target += "?" + split.query
+        if not REGISTRY_SLOTS.acquire(blocking=False):
+            self.plain(
+                503, "The registry relay has too many requests at once; try again.\n"
+            )
+            return
+        try:
+            self.fetch(target, split.query, kind)
+        finally:
+            REGISTRY_SLOTS.release()
+
+    def fetch(self, target, query, kind):
+        if query:
+            target += "?" + query
         url = urlsplit(target)
         conn_class = (
             http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
         )
-        conn = conn_class(url.hostname, url.port, timeout=REGISTRY_TIMEOUT)
-        headers = {"Accept": self.headers.get("accept") or "*/*"}
-        if self.headers.get("range"):
-            headers["Range"] = self.headers["range"]
+        deadline = time.monotonic() + REGISTRY_DEADLINE
+        conn = None
+        # A body the relay rewrites is read whole; everything else is passed
+        # on in chunks as it arrives. A HEAD on a rewritten body needs it too:
+        # only its length changes.
+        rewrite = kind in ("pypi", "npm", "crates-index")
+        method = "GET" if rewrite and self.command == "HEAD" else self.command
+        sent = False
         try:
+            conn = conn_class(url.hostname, url.port, timeout=self.left(deadline))
             path = url.path or "/"
             if url.query:
                 path += "?" + url.query
-            conn.request(self.command, path, headers=headers)
-            resp = conn.getresponse()
-            data = resp.read(REGISTRY_MAX_BYTES + 1)
-        except OSError as e:
-            self.plain(502, f"The registry upstream does not answer: {e}\n")
-            return
-        finally:
-            conn.close()
-        if len(data) > REGISTRY_MAX_BYTES:
-            self.plain(
-                502, f"The registry answer is larger than {REGISTRY_MAX_BYTES} bytes.\n"
+            # Range is not passed on: the relay serves whole objects, so no
+            # partial answer and no Content-Range reaches a client.
+            conn.request(
+                method, path, headers={"Accept": self.headers.get("accept") or "*/*"}
             )
-            return
-        content_type = resp.getheader("content-type") or "application/octet-stream"
-        if kind in ("pypi", "npm", "crates-index") and textual(content_type):
-            data = rewrite_registry(kind, data.decode("utf-8", "replace")).encode()
+            # http.client drops `conn.sock` for a close-delimited answer, so
+            # keep the socket itself for the deadline's read timeouts.
+            sock = conn.sock
+            resp = conn.getresponse()
+            content_type = resp.getheader("content-type") or "application/octet-stream"
+            if rewrite and textual(content_type):
+                data = b"".join(self.chunks(resp, sock, deadline))
+                data = rewrite_registry(kind, data.decode("utf-8", "replace")).encode()
+                self.answer(resp, content_type, str(len(data)))
+                sent = True
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            if self.command == "HEAD":
+                # A HEAD gets the upstream's own length, with no body read.
+                length = resp.getheader("content-length")
+                self.answer(resp, content_type, length)
+                sent = True
+                return
+            self.answer(resp, content_type, resp.getheader("content-length"))
+            sent = True
+            for chunk in self.chunks(resp, sock, deadline):
+                self.wfile.write(chunk)
+        except RegistryDeadline:
+            if not sent:
+                self.plain(504, registry_deadline_text() + "\n")
+        except RegistryTooLarge:
+            if not sent:
+                self.plain(
+                    502, f"The registry answer is larger than {REGISTRY_MAX_BYTES} bytes.\n"
+                )
+        except OSError as e:
+            if not sent:
+                if time.monotonic() >= deadline:
+                    self.plain(504, registry_deadline_text() + "\n")
+                else:
+                    self.plain(502, f"The registry upstream does not answer: {e}\n")
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def left(self, deadline):
+        """What one socket operation may take: the per-operation limit, cut
+        short by what is left of the fetch's deadline."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise RegistryDeadline()
+        return min(REGISTRY_TIMEOUT, left)
+
+    def chunks(self, resp, sock, deadline):
+        """The upstream's body in chunks as it arrives; stops at the fetch's
+        deadline or when the answer outgrows the relay's cap."""
+        total = 0
+        while True:
+            # A closed response has let its socket go already.
+            if sock is not None and not resp.isclosed():
+                sock.settimeout(self.left(deadline))
+            try:
+                chunk = resp.read1(REGISTRY_CHUNK)
+            except TimeoutError as e:
+                if time.monotonic() >= deadline:
+                    raise RegistryDeadline() from e
+                raise
+            if not chunk:
+                return
+            total += len(chunk)
+            if total > REGISTRY_MAX_BYTES:
+                raise RegistryTooLarge()
+            yield chunk
+
+    def answer(self, resp, content_type, length):
         self.send_response(resp.status, resp.reason)
         self.send_header("content-type", content_type)
-        self.send_header("content-length", str(len(data)))
+        if length is not None:
+            self.send_header("content-length", str(length))
         for name in ("etag", "last-modified"):
             value = resp.getheader(name)
             if value:
                 self.send_header(name, value)
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
 
     def plain(self, code, text):
         data = text.encode()

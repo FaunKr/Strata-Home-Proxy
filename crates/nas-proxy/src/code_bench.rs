@@ -6,7 +6,7 @@
 //! proxy like any client's requests, and keeps each model's last result.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -348,6 +348,9 @@ pub struct CodeBench {
     grades: Mutex<Vec<GradeRecord>>,
     /// The tasks the judge was asked about and has not answered yet.
     grading: Mutex<HashSet<String>>,
+    /// Refused package names a test sets per task, in place of the shipped
+    /// task's own; empty in a real run.
+    refused: Mutex<HashMap<String, Vec<String>>>,
     /// A run over all models holds the requests of other keys: true while
     /// it goes. Not kept over a restart, so a restarted proxy holds no one.
     holding: watch::Sender<bool>,
@@ -412,6 +415,7 @@ impl CodeBench {
             judge_timeouts: Mutex::new(JudgeTimeouts::default()),
             grades: Mutex::new(grades),
             grading: Mutex::new(HashSet::new()),
+            refused: Mutex::new(HashMap::new()),
             holding: watch::Sender::new(false),
         };
         for (suite, changed) in [
@@ -469,6 +473,24 @@ impl CodeBench {
 
     fn judge_timeouts(&self) -> JudgeTimeouts {
         *self.judge_timeouts.lock().unwrap()
+    }
+
+    /// Sets the package names a task's registry relay refuses, so a test can
+    /// send a non-empty list while no shipped task names one yet.
+    pub fn set_refused_packages(&self, task: &str, names: Vec<String>) {
+        self.refused.lock().unwrap().insert(task.to_string(), names);
+    }
+
+    /// A task's refused package names: what a test set for it, else the
+    /// shipped list.
+    fn refused_packages(&self, task: &Task) -> Vec<String> {
+        if let Some(names) = self.refused.lock().unwrap().get(task.name) {
+            return names.clone();
+        }
+        task.refused_packages
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect()
     }
 
     /// Whether a run is on its way or going, single or over all models, in
@@ -1353,7 +1375,7 @@ async fn post_run(
                 // Only extended tasks may use the registry relay, and each
                 // names the packages it refuses.
                 task["registry"] = json!(true);
-                task["refused_packages"] = json!(t.refused_packages);
+                task["refused_packages"] = json!(state.code_bench.refused_packages(t));
             }
             task
         })

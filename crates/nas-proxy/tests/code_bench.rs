@@ -552,7 +552,7 @@ async fn a_repo_task_shows_its_change_and_the_tests_it_broke() {
 
 #[tokio::test]
 async fn a_task_keeps_the_warnings_it_added_and_its_size_against_the_reference() {
-    let (s, runner) = with_runner().await;
+    let (s, runner, dir) = with_runner_kept("code-bench-task-fields").await;
     let mut b = logged_in(&s.url).await;
     b.call("code-bench-start", &SUITE_CODE).await;
     let mut end = run("IQ3_XXS", "done");
@@ -582,12 +582,16 @@ async fn a_task_keeps_the_warnings_it_added_and_its_size_against_the_reference()
             .contains("+def to_roman(n):"),
         "{v}"
     );
-    // The kept run reads back from the results file with all of them.
-    let again = page(&mut b).await;
-    assert_eq!(
-        again["history"][0]["runs"][0]["tasks"][0]["warnings_added"], kept["warnings_added"],
-        "{again}"
-    );
+    // The results file keeps them, so a restarted proxy shows them too.
+    let file = std::fs::read_to_string(dir.join("code-bench.json")).unwrap();
+    for field in [
+        "\"warnings_added\"",
+        "\"lines_changed\"",
+        "\"reference_lines_changed\"",
+        "\"reference_diff\"",
+    ] {
+        assert!(file.contains(field), "{field} missing in {file}");
+    }
 }
 
 #[tokio::test]

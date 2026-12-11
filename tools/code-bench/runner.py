@@ -846,10 +846,12 @@ def changed_lines(diff):
 
 
 def _relative(folder, path):
-    """`path` under `folder`, with forward slashes; `path` itself when it lies
-    outside."""
+    """`path` under `folder`, with forward slashes: as a tool names it when it
+    is relative already, and relative to the folder when it is absolute."""
     if not path:
         return "?"
+    if not os.path.isabs(path):
+        return path.replace(os.sep, "/")
     relative = os.path.relpath(path, folder)
     return path if relative.startswith("..") else relative.replace(os.sep, "/")
 

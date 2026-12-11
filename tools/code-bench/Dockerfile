@@ -22,7 +22,7 @@ FROM node:22-bookworm-slim
 # git for the repo task's diff, gcc as the linker for Rust.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python-is-python3 ca-certificates iptables \
-        git gcc libc6-dev \
+        git gcc libc6-dev python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=repo-task /opt/rust /opt/rust
 COPY --from=repo-task /opt/code-bench /opt/code-bench
@@ -35,7 +35,12 @@ RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" && npm cache clean --force 
 # it as a user of its own; opencode and the tests run as `agent`.
 
 RUN useradd --create-home agent
-COPY runner.py /app/runner.py
+COPY runner.py prepare_new_repo_task.py /app/
+# A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
+# the runner, which checks that the reference passes every one of them and an
+# empty folder passes fewer; otherwise the build fails.
+COPY tasks/bookmarks/hidden tasks/bookmarks/reference /build/tasks/bookmarks/
+RUN python3 /app/prepare_new_repo_task.py /build/tasks/bookmarks /opt/code-bench
 WORKDIR /app
 ENV LISTEN_ADDR=0.0.0.0:8096 \
     AGENT_USER=agent \

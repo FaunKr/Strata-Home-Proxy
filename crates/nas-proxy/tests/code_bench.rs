@@ -18,7 +18,17 @@ use axum::{
 use common::*;
 use serde_json::{Value, json};
 use strata_admin_ui::api::CodeBenchState;
-use strata_nas_proxy::{code_bench, code_bench::KEY_NAME, events::EventKind, state::AppState};
+use strata_nas_proxy::{
+    code_bench,
+    code_bench::{KEY_NAME, Suite},
+    events::EventKind,
+    state::AppState,
+};
+
+/// The code benchmark's suite, as the card and the server functions name it.
+const SUITE_CODE: [(&str, &str); 1] = [("suite", "code")];
+/// The extended code benchmark's suite.
+const SUITE_EXTENDED: [(&str, &str); 1] = [("suite", "extended")];
 
 /// The runner as the proxy sees it.
 #[derive(Clone, Default)]
@@ -82,6 +92,30 @@ async fn cancel(State(r): State<Runner>) -> Response {
 }
 
 async fn with_runner() -> (Setup, Runner) {
+    // A DATA_DIR per test: tests run side by side in one process.
+    let n = NEXT_DIR.fetch_add(1, Ordering::SeqCst);
+    let (s, runner, _) = with_runner_kept(&format!("code-bench-{n}")).await;
+    (s, runner)
+}
+
+static NEXT_DIR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A proxy with a runner and a DATA_DIR of its own; the directory, for the
+/// files it writes.
+async fn with_runner_kept(name: &str) -> (Setup, Runner, std::path::PathBuf) {
+    with_runner_seeded(name, &[]).await
+}
+
+/// [`with_runner_kept`], with `files` as the kept results before it starts.
+async fn with_runner_seeded(
+    name: &str,
+    files: &[(&str, &Value)],
+) -> (Setup, Runner, std::path::PathBuf) {
+    let dir = data_dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, value) in files {
+        std::fs::write(dir.join(file), value.to_string()).unwrap();
+    }
     let runner = Runner::default();
     let addr = serve(
         Router::new()
@@ -92,10 +126,14 @@ async fn with_runner() -> (Setup, Runner) {
             .with_state(runner.clone()),
     )
     .await;
-    let s = setup(true, |c| c.code_bench_url = Some(format!("http://{addr}"))).await;
+    let s = setup(true, |c| {
+        c.code_bench_url = Some(format!("http://{addr}"));
+        c.data_dir = Some(dir.clone());
+    })
+    .await;
     *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
     s.state.code_bench.set_poll(Duration::from_millis(20));
-    (s, runner)
+    (s, runner, dir)
 }
 
 /// A run over all models needs at least two installed models: the PC reports
@@ -166,11 +204,16 @@ async fn drive(s: &Setup, runner: &Runner, model: &str) {
 /// Ends the run that the runner has started for `model` with `final`, and waits
 /// until the proxy kept its result.
 async fn drive_end(s: &Setup, runner: &Runner, model: &str, end_run: Value) {
+    drive_end_in(s, runner, Suite::Code, model, end_run).await;
+}
+
+/// [`drive_end`] for `suite`.
+async fn drive_end_in(s: &Setup, runner: &Runner, suite: Suite, model: &str, end_run: Value) {
     *runner.current.lock().unwrap() = Some(end_run);
     eventually_for(
         Duration::from_secs(10),
         &format!("result for {model}"),
-        || has_result(&s.state.code_bench, model),
+        || has_result_in(&s.state.code_bench, suite, model),
     )
     .await;
 }
@@ -179,6 +222,11 @@ async fn drive_end(s: &Setup, runner: &Runner, model: &str, end_run: Value) {
 /// gets one (the model active already gets none), waits for its run to start,
 /// then ends that run.
 async fn drive_model(s: &Setup, runner: &Runner, model: &str, end_run: Value) {
+    drive_model_in(s, runner, Suite::Code, model, end_run).await;
+}
+
+/// [`drive_model`] for `suite`.
+async fn drive_model_in(s: &Setup, runner: &Runner, suite: Suite, model: &str, end_run: Value) {
     eventually_for(
         Duration::from_secs(10),
         &format!("Activate {model} or its run"),
@@ -194,7 +242,7 @@ async fn drive_model(s: &Setup, runner: &Runner, model: &str, end_run: Value) {
         || last_run(runner) == model,
     )
     .await;
-    drive_end(s, runner, model, end_run).await;
+    drive_end_in(s, runner, suite, model, end_run).await;
 }
 
 /// A model that does not load: its Activate ends with an error, so the run
@@ -246,17 +294,33 @@ fn has_key_state(state: &Arc<AppState>) -> bool {
 
 /// Whether `model` keeps a result with tasks.
 fn has_result(bench: &code_bench::CodeBench, model: &str) -> bool {
-    bench.runs_of(model).iter().any(|r| !r.tasks.is_empty())
+    bench
+        .runs_of(Suite::Code, model)
+        .iter()
+        .any(|r| !r.tasks.is_empty())
+}
+
+/// Whether `model` keeps a result with tasks in `suite`.
+fn has_result_in(bench: &code_bench::CodeBench, suite: Suite, model: &str) -> bool {
+    bench
+        .runs_of(suite, model)
+        .iter()
+        .any(|r| !r.tasks.is_empty())
 }
 
 /// Whether `model` has only failed runs.
 fn only_failed(bench: &code_bench::CodeBench, model: &str) -> bool {
-    let runs = bench.runs_of(model);
+    let runs = bench.runs_of(Suite::Code, model);
     !runs.is_empty() && runs.iter().all(|r| r.state == CodeBenchState::Failed)
 }
 
 async fn page(b: &mut Browser) -> Value {
-    let resp = b.call("code-bench", &[]).await;
+    page_of(b, "code").await
+}
+
+/// The card's data for `suite`, as the page serves it.
+async fn page_of(b: &mut Browser, suite: &str) -> Value {
+    let resp = b.call("code-bench", &[("suite", suite)]).await;
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
 }
@@ -266,7 +330,7 @@ async fn needs_a_login() {
     let (s, runner) = with_runner().await;
     let mut b = Browser::new(&s.url);
     for name in ["code-bench", "code-bench-start", "code-bench-cancel"] {
-        assert_eq!(b.call(name, &[]).await.status(), 401, "{name}");
+        assert_eq!(b.call(name, &SUITE_CODE).await.status(), 401, "{name}");
     }
     assert!(runner.started.lock().unwrap().is_empty());
 }
@@ -280,7 +344,7 @@ async fn without_an_address_there_is_no_code_benchmark() {
         v["problem"].as_str().unwrap().contains("CODE_BENCH_URL"),
         "{v}"
     );
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 400);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 400);
 }
 
 #[tokio::test]
@@ -301,7 +365,7 @@ async fn a_runner_that_does_not_answer_is_a_problem() {
 async fn a_run_gets_the_tasks_the_active_model_and_a_key_of_its_own() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
     assert_eq!(body["model"], "IQ3_XXS");
     // The suggestion at the assumed speeds: no model has a benchmark.
@@ -353,7 +417,7 @@ async fn a_run_gets_the_tasks_the_active_model_and_a_key_of_its_own() {
     assert_eq!(resp.status(), 200);
     assert_eq!(page(&mut b).await["run"]["state"], "running");
     // A second run waits for the first.
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 400);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 400);
 }
 
 /// Gives the simulated PC's models these start contexts, in order.
@@ -370,7 +434,7 @@ async fn a_run_hands_the_runner_the_active_models_context() {
     let (s, runner) = with_runner().await;
     set_contexts(&s, &[Some(65536)]);
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
     assert_eq!(body["context"], 65536);
 }
@@ -379,7 +443,7 @@ async fn a_run_hands_the_runner_the_active_models_context() {
 async fn a_model_without_a_reported_context_sends_null() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
     assert!(body["context"].is_null(), "{body}");
 }
@@ -391,7 +455,10 @@ async fn a_run_over_all_models_hands_each_model_its_own_context() {
     let (s, runner) = with_models(&ids).await;
     set_contexts(&s, &contexts);
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start first, then the others in list order.
     for id in [ids[1], ids[0], ids[2]] {
         drive(&s, &runner, id).await;
@@ -420,7 +487,7 @@ async fn a_run_over_all_models_hands_each_model_its_own_context() {
 async fn a_finished_run_is_kept_per_model_and_its_key_revoked() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    b.call("code-bench-start", &[]).await;
+    b.call("code-bench-start", &SUITE_CODE).await;
     *runner.current.lock().unwrap() = Some(run("IQ3_XXS", "done"));
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
     let v = page(&mut b).await;
@@ -450,7 +517,7 @@ async fn a_finished_run_is_kept_per_model_and_its_key_revoked() {
 async fn a_repo_task_shows_its_change_and_the_tests_it_broke() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    b.call("code-bench-start", &[]).await;
+    b.call("code-bench-start", &SUITE_CODE).await;
     let mut end = run("IQ3_XXS", "done");
     let mut repo = task("pc-force-endpoints", 3);
     repo["title"] = json!("Forced sleep and restart (Rust, this repo)");
@@ -480,8 +547,8 @@ async fn a_repo_task_shows_its_change_and_the_tests_it_broke() {
 async fn cancelling_reaches_the_runner_and_keeps_no_result() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    b.call("code-bench-start", &[]).await;
-    assert_eq!(b.call("code-bench-cancel", &[]).await.status(), 200);
+    b.call("code-bench-start", &SUITE_CODE).await;
+    assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     assert_eq!(*runner.cancels.lock().unwrap(), 1);
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
     let v = page(&mut b).await;
@@ -498,7 +565,7 @@ async fn a_strata_job_waits_while_a_run_is_starting() {
         cookie: a.cookie.clone(),
     };
     // The runner takes 300 ms to answer the start; the job comes meanwhile.
-    let (started, job) = tokio::join!(a.call("code-bench-start", &[]), async {
+    let (started, job) = tokio::join!(a.call("code-bench-start", &SUITE_CODE), async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         b.call("strata-job", &[("kind", "benchmark")]).await
     });
@@ -513,7 +580,7 @@ async fn a_runner_without_its_firewall_is_a_problem() {
     let mut b = logged_in(&s.url).await;
     let v = page(&mut b).await;
     assert_eq!(v["problem"], "It needs the NET_ADMIN capability.", "{v}");
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 400);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 400);
     assert!(runner.started.lock().unwrap().is_empty());
     assert!(!has_key(&s));
 }
@@ -527,7 +594,7 @@ async fn a_key_someone_named_alike_stays_and_the_start_says_why() {
         .create("code benchmark", Default::default())
         .unwrap();
     let mut b = logged_in(&s.url).await;
-    let resp = b.call("code-bench-start", &[]).await;
+    let resp = b.call("code-bench-start", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(resp.text().await.unwrap().contains("Rename it"));
     assert!(
@@ -549,8 +616,8 @@ async fn two_starts_at_once_make_one_run_with_a_working_key() {
         cookie: a.cookie.clone(),
     };
     let (first, second) = tokio::join!(
-        a.call("code-bench-start", &[]),
-        b.call("code-bench-start", &[])
+        a.call("code-bench-start", &SUITE_CODE),
+        b.call("code-bench-start", &SUITE_CODE)
     );
     let mut codes = [first.status().as_u16(), second.status().as_u16()];
     codes.sort();
@@ -570,12 +637,12 @@ async fn a_run_the_proxy_lost_is_followed_again_and_can_be_cancelled() {
     // The runner works on a run the proxy does not know, e.g. after a restart.
     *runner.current.lock().unwrap() = Some(run("IQ3_XXS", "running"));
     let mut b = logged_in(&s.url).await;
-    let resp = b.call("code-bench-start", &[]).await;
+    let resp = b.call("code-bench-start", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(resp.text().await.unwrap().contains("running already"));
     assert!(runner.started.lock().unwrap().is_empty());
     assert_eq!(page(&mut b).await["run"]["state"], "running");
-    assert_eq!(b.call("code-bench-cancel", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     assert_eq!(*runner.cancels.lock().unwrap(), 1);
 }
 
@@ -583,7 +650,7 @@ async fn a_run_the_proxy_lost_is_followed_again_and_can_be_cancelled() {
 async fn the_update_summary_waits_for_the_code_benchmark() {
     let (s, _runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let resp = b.call("strata-update-summary", &[]).await;
     assert_eq!(resp.status(), 400);
     assert!(
@@ -599,7 +666,7 @@ async fn the_update_summary_waits_for_the_code_benchmark() {
 async fn a_strata_job_and_the_code_benchmark_wait_for_each_other() {
     let (s, _runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let resp = b.call("strata-job", &[("kind", "benchmark")]).await;
     assert_eq!(resp.status(), 400);
     assert!(
@@ -617,7 +684,7 @@ async fn a_strata_job_and_the_code_benchmark_wait_for_each_other() {
             .status(),
         200
     );
-    let resp = b.call("code-bench-start", &[]).await;
+    let resp = b.call("code-bench-start", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(resp.text().await.unwrap().contains("Strata job is running"));
     assert!(runner.started.lock().unwrap().is_empty());
@@ -633,11 +700,11 @@ async fn each_task_gets_the_suggested_or_the_saved_limit() {
         report.as_mut().unwrap().info.benchmarks = vec![bench];
     }
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     // 50 000 / 20 × 2 = 5000 s, up to the full minute.
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
     assert_eq!(body["timeout_secs"], 5040);
-    b.call("code-bench-cancel", &[]).await;
+    b.call("code-bench-cancel", &SUITE_CODE).await;
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
 
     assert_eq!(
@@ -646,7 +713,7 @@ async fn each_task_gets_the_suggested_or_the_saved_limit() {
             .status(),
         200
     );
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let body = runner.started.lock().unwrap().last().cloned().unwrap();
     assert_eq!(body["timeout_secs"], 45);
 }
@@ -666,7 +733,10 @@ async fn a_run_over_all_models_goes_through_them_and_brings_the_active_one_back(
     let ids = ["IQ3_XXS", "coder-IQ1_M", "swift-IQ2_XS"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first and needs no Activate.
     for id in [ids[1], ids[0], ids[2]] {
         drive(&s, &runner, id).await;
@@ -697,7 +767,10 @@ async fn the_model_active_at_the_start_runs_first() {
     let ids = ["IQ3_XXS", "coder-IQ1_M", "swift-IQ2_XS"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     for id in [ids[1], ids[0], ids[2]] {
         drive(&s, &runner, id).await;
     }
@@ -719,7 +792,10 @@ async fn the_active_model_runs_without_an_activate_job() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     eventually_for(Duration::from_secs(10), "run for the active model", || {
         last_run(&runner) == ids[1]
     })
@@ -742,7 +818,10 @@ async fn a_skipped_activate_writes_no_event() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     eventually_for(Duration::from_secs(10), "run for the active model", || {
         last_run(&runner) == ids[1]
     })
@@ -770,12 +849,15 @@ async fn a_cancel_during_the_first_model_brings_back_nothing() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     eventually_for(Duration::from_secs(10), "run for the active model", || {
         last_run(&runner) == ids[1]
     })
     .await;
-    assert_eq!(b.call("code-bench-cancel", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
     let jobs = s.pc.job_bodies.lock().unwrap().clone();
     assert!(jobs.is_empty(), "a job reached the PC: {jobs:?}");
@@ -786,7 +868,10 @@ async fn bringing_back_a_model_that_is_active_already_starts_no_job() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The active model runs first; the other one does not load, so the active
     // model stays the active one until the end.
     drive(&s, &runner, ids[1]).await;
@@ -819,7 +904,10 @@ async fn without_a_strata_report_the_run_activates_as_before() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     drive(&s, &runner, ids[1]).await;
     // The PC service answers its status, its Strata report not.
     *s.pc.strata_info.lock().unwrap() = None;
@@ -848,7 +936,10 @@ async fn a_model_that_does_not_load_gets_a_failed_run_and_the_run_goes_on() {
     let ids = ["IQ3_XXS", "coder-IQ1_M", "swift-IQ2_XS"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs without a load; the next one does not
     // load.
     drive(&s, &runner, ids[1]).await;
@@ -891,18 +982,21 @@ async fn a_model_that_does_not_load_keeps_its_earlier_result_next_to_the_failed_
     // An earlier run of the first model, which then fails to load in the run
     // over all models. The second model is the active one when that run starts.
     s.pc.set_active_model(ids[0]);
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     drive_end(&s, &runner, ids[0], run(ids[0], "done")).await;
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
     s.pc.set_active_model(ids[1]);
 
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     drive(&s, &runner, ids[1]).await;
     drive_load_fail(&s, ids[0]).await;
     eventually_for(Duration::from_secs(10), "failure noted", || {
         s.state
             .code_bench
-            .runs_of(ids[0])
+            .runs_of(Suite::Code, ids[0])
             .first()
             .is_some_and(|r| r.state == CodeBenchState::Failed)
     })
@@ -937,7 +1031,10 @@ async fn cancelling_a_run_over_all_models_keeps_finished_results_and_stops_the_r
     let ids = ["IQ3_XXS", "coder-IQ1_M", "swift-IQ2_XS"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first, without a load.
     drive(&s, &runner, ids[1]).await;
     // The second model is running when it is cancelled.
@@ -946,7 +1043,7 @@ async fn cancelling_a_run_over_all_models_keeps_finished_results_and_stops_the_r
         last_run(&runner) == ids[0]
     })
     .await;
-    assert_eq!(b.call("code-bench-cancel", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     // The active model is brought back after the cancelled run ends: the run is
     // cancelled, so the model that ran now keeps no result, and the third model
     // never runs. The active model comes back as a new Activate job.
@@ -982,7 +1079,10 @@ async fn cancelling_a_run_over_all_models_keeps_finished_results_and_stops_the_r
 
     // The next run over all models starts with the model active now, which
     // needs no load.
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     eventually_for(
         Duration::from_secs(10),
         "the next run's first model",
@@ -998,7 +1098,7 @@ async fn a_run_over_all_models_is_refused_with_the_reason() {
     let mut b = logged_in(&s.url).await;
     // Gaming mode.
     s.pc.gaming.store(true, Ordering::SeqCst);
-    let resp = b.call("code-bench-start-all", &[]).await;
+    let resp = b.call("code-bench-start-all", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(
         resp.text().await.unwrap().contains("Gaming mode is on."),
@@ -1007,7 +1107,7 @@ async fn a_run_over_all_models_is_refused_with_the_reason() {
     s.pc.gaming.store(false, Ordering::SeqCst);
     // A Strata job is running.
     *s.pc.strata_job.lock().unwrap() = Some(job(StrataJobKind::Benchmark, StrataJobState::Running));
-    let resp = b.call("code-bench-start-all", &[]).await;
+    let resp = b.call("code-bench-start-all", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(
         resp.text()
@@ -1020,7 +1120,7 @@ async fn a_run_over_all_models_is_refused_with_the_reason() {
     // Fewer than two installed models.
     let only = with_models(&["IQ3_XXS"]).await;
     let mut b = logged_in(&only.0.url).await;
-    let resp = b.call("code-bench-start-all", &[]).await;
+    let resp = b.call("code-bench-start-all", &SUITE_CODE).await;
     assert_eq!(resp.status(), 400);
     assert!(
         resp.text()
@@ -1036,7 +1136,10 @@ async fn results_are_sorted_by_tests_passed_then_the_time() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first; the other one passes fewer
     // tests, so it comes last.
     drive_model(
@@ -1067,7 +1170,10 @@ async fn results_are_sorted_by_tests_passed_then_the_time() {
     // Same tests passed: the shorter run first.
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     drive_model(
         &s,
         &runner,
@@ -1100,7 +1206,10 @@ async fn broken_earlier_tests_lower_a_models_place() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     let broken = ["a", "b", "c", "d", "e"];
     drive_model(
         &s,
@@ -1133,7 +1242,10 @@ async fn a_run_over_all_models_refuses_a_strata_job_started_by_hand() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first; the next one is being
     // activated when a job started by hand is refused.
     drive(&s, &runner, ids[1]).await;
@@ -1152,7 +1264,7 @@ async fn a_run_over_all_models_refuses_a_strata_job_started_by_hand() {
         last_run(&runner) == ids[0]
     })
     .await;
-    b.call("code-bench-cancel", &[]).await;
+    b.call("code-bench-cancel", &SUITE_CODE).await;
 }
 
 /// A proxy with a runner and `ids` installed (the second active) that keeps
@@ -1263,7 +1375,10 @@ async fn a_runner_that_stops_answering_gives_the_model_a_failed_run_and_the_run_
     let ids = ["IQ3_XXS", "coder-IQ1_M", "swift-IQ2_XS"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first, without a load.
     drive(&s, &runner, ids[1]).await;
     end_activate(&s, ids[0]).await;
@@ -1298,7 +1413,10 @@ async fn chat_with(url: &str, key: &str) -> reqwest::Response {
 /// Starts a run over all models and drives it until the first model's run
 /// started; the run's key.
 async fn all_models_run_started(runner: &Runner, b: &mut Browser) -> String {
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // The model active at the start runs first, without an Activate job.
     eventually_for(Duration::from_secs(10), "first run", || {
         !runner.started.lock().unwrap().is_empty()
@@ -1414,7 +1532,7 @@ async fn a_single_run_holds_no_one() {
         .create("laptop", Default::default())
         .unwrap();
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let resp = tokio::time::timeout(Duration::from_secs(5), chat_with(&s.url, &other))
         .await
         .expect("held by a single run");
@@ -1442,7 +1560,10 @@ async fn the_pc_counts_as_busy_for_a_whole_run_over_all_models() {
     let ids = ["IQ3_XXS", "coder-IQ1_M"];
     let (s, runner) = with_models(&ids).await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start-all", &[]).await.status(), 200);
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
     // Also while a model loads and no request goes through.
     eventually_for(Duration::from_secs(10), "busy while loading", || {
         s.state.in_flight() > 0
@@ -1462,7 +1583,7 @@ async fn the_pc_counts_as_busy_for_a_whole_run_over_all_models() {
 async fn the_pc_counts_as_busy_for_a_whole_single_run() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     // The tests of the repo task run without a request going through.
     eventually_for(Duration::from_secs(10), "busy during the run", || {
         s.state.in_flight() > 0
@@ -1512,7 +1633,7 @@ async fn the_runs_key_sees_the_real_model_names_under_the_switch() {
     let (s, runner) = with_runner().await;
     s.state.settings.set("HIDE_MODEL", "true").unwrap();
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
     let key = body["api_key"].as_str().unwrap();
     let checked = s.state.api_keys.check(key).unwrap();
@@ -1527,7 +1648,7 @@ async fn the_runs_key_sees_the_real_model_names_under_the_switch() {
 /// How many runs `model` keeps.
 fn runs_of(bench: &code_bench::CodeBench, model: &str) -> usize {
     bench
-        .history(None)
+        .history(Suite::Code, None)
         .iter()
         .find(|m| m.model == model)
         .map_or(0, |m| m.runs.len())
@@ -1548,7 +1669,7 @@ async fn each_run_is_kept_with_the_settings_it_ran_with() {
     let mut b = logged_in(&s.url).await;
     for (n, value) in ["1", "2"].into_iter().enumerate() {
         *s.pc.strata_info.lock().unwrap() = Some(with_env(value));
-        assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+        assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
         let mut end = run("IQ3_XXS", "done");
         end["ended"] = json!(1_760_000_100u64 + n as u64);
         *runner.current.lock().unwrap() = Some(end);
@@ -1591,7 +1712,7 @@ async fn a_model_keeps_its_last_twenty_runs() {
     let v = page(&mut b).await;
     assert_eq!(v["history"][0]["runs"].as_array().unwrap().len(), 20, "{v}");
     let oldest = v["history"][0]["runs"][19]["id"].clone();
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let mut end = run(ids[1], "done");
     end["ended"] = json!(1_760_000_100u64);
     *runner.current.lock().unwrap() = Some(end);
@@ -1643,7 +1764,7 @@ async fn results_of_an_older_proxy_become_the_first_history() {
 async fn a_single_run_that_fails_is_kept_with_its_settings() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let mut end = run("IQ3_XXS", "failed");
     end["error"] = json!("opencode crashed");
     end["tasks"] = json!([]);
@@ -1793,7 +1914,7 @@ async fn deleting_all_code_runs_of_an_installed_model_is_refused() {
 async fn code_benchmark_requests_count_toward_the_average() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     let key = runner.started.lock().unwrap().first().cloned().unwrap()["api_key"]
         .as_str()
         .unwrap()
@@ -1853,7 +1974,8 @@ async fn start_while_learning(s: &Setup) -> Browser {
         base: b.base.clone(),
         cookie: b.cookie.clone(),
     };
-    let start = tokio::spawn(async move { started.call("code-bench-start", &[]).await.status() });
+    let start =
+        tokio::spawn(async move { started.call("code-bench-start", &SUITE_CODE).await.status() });
     eventually("the hold job", || !hold_jobs(s).is_empty()).await;
     s.pc.update_job(|j| j.state = StrataJobState::Done);
     assert_eq!(start.await.unwrap(), 200);
@@ -1876,7 +1998,7 @@ async fn code_bench_holds_learning_while_a_profile_learns() {
 async fn code_bench_without_learning_sends_no_hold() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    assert_eq!(b.call("code-bench-start", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
     assert_eq!(runner.started.lock().unwrap().len(), 1);
     assert!(hold_jobs(&s).is_empty());
 }
@@ -1885,7 +2007,7 @@ async fn code_bench_without_learning_sends_no_hold() {
 async fn code_bench_lifts_the_hold_after_a_cancelled_run() {
     let (s, _runner) = with_runner().await;
     let mut b = start_while_learning(&s).await;
-    assert_eq!(b.call("code-bench-cancel", &[]).await.status(), 200);
+    assert_eq!(b.call("code-bench-cancel", &SUITE_CODE).await.status(), 200);
     eventually("the hold lifted", || hold_jobs(&s).len() == 2).await;
     assert_eq!(
         hold_jobs(&s)[1],
@@ -1893,4 +2015,240 @@ async fn code_bench_lifts_the_hold_after_a_cancelled_run() {
     );
     s.pc.update_job(|j| j.state = StrataJobState::Done);
     eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+}
+
+// --- #458 the extended code benchmark ---
+
+/// The bookmarks task as the runner reports it after a run.
+fn extended_task(passed: u32) -> Value {
+    json!({"name": "bookmarks", "title": "Bookmarks HTTP service (Python, new repo)",
+           "state": "done", "total_secs": 210.0, "steps": 12,
+           "input_tokens": 30_000, "output_tokens": 2_400, "output_tps": 41.0,
+           "passed": passed, "total": 8, "timed_out": false,
+           "files": {"server.py": "def main():\n    ...\n"},
+           "test_output": "8 passed", "error": null, "kind": "new-repo"})
+}
+
+/// A finished extended run of `model`.
+fn extended_done_run(model: &str, passed: u32) -> Value {
+    json!({"id": 1, "model": model, "state": "done", "error": null,
+           "started": 1_760_000_000u64, "ended": 1_760_000_100u64,
+           "tasks": [extended_task(passed)]})
+}
+
+#[tokio::test]
+async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    // Every extended task gets the same limit: 45 min by default.
+    assert_eq!(body["timeout_secs"], 2700, "{body}");
+    let tasks = body["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{body}");
+    let bookmarks = &tasks[0];
+    assert_eq!(bookmarks["name"], "bookmarks", "{bookmarks}");
+    assert_eq!(bookmarks["kind"], "new-repo", "{bookmarks}");
+    assert_eq!(bookmarks["repo"], "bookmarks", "{bookmarks}");
+    assert_eq!(bookmarks["timeout_secs"], 2700, "{bookmarks}");
+    let brief = bookmarks["files"]["TASK.md"].as_str().unwrap();
+    // The brief names the start command the hidden tests use.
+    assert!(brief.contains("python3 server.py"), "{brief}");
+    // The hidden tests stay in the image.
+    assert_eq!(
+        bookmarks["files"].as_object().unwrap().len(),
+        1,
+        "{bookmarks}"
+    );
+    assert!(bookmarks.get("hidden_test").is_none(), "{bookmarks}");
+    // The card knows the task and its limit for the table and the dialogs.
+    let v = page_of(&mut b, "extended").await;
+    assert_eq!(v["tasks"][0]["name"], "bookmarks", "{v}");
+    assert_eq!(v["tasks"][0]["limit_secs"], 2700, "{v}");
+    // The code benchmark still sends its own four tasks.
+    let code = page(&mut b).await;
+    assert_eq!(code["tasks"].as_array().unwrap().len(), 4, "{code}");
+}
+
+#[tokio::test]
+async fn the_extended_prompt_asks_for_code_that_fits_the_codebase() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let prompt = body["prompt"].as_str().unwrap_or_default();
+    assert!(
+        prompt.contains("fits the conventions of the codebase"),
+        "{body}"
+    );
+    assert!(prompt.contains("clean, readable code"), "{body}");
+    assert_eq!(
+        b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+
+    // A code benchmark run keeps the prompt it has.
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    let body = runner.started.lock().unwrap().last().cloned().unwrap();
+    assert!(body.get("prompt").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn a_start_is_refused_while_the_other_suite_runs() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let resp = b.call("code-bench-start", &SUITE_CODE).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("extended code benchmark"), "{text}");
+    assert!(text.contains("running already"), "{text}");
+    assert_eq!(*runner.starts.lock().unwrap(), 1);
+
+    // The other way round, a run over all models of the other suite included.
+    let (s, _runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    let resp = b.call("code-bench-start-all", &SUITE_EXTENDED).await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("The code benchmark is running"), "{text}");
+}
+
+#[tokio::test]
+async fn extended_runs_are_kept_apart_from_code_benchmark_runs() {
+    let (s, runner, dir) = with_runner_kept("code-bench-extended-apart").await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    drive_end_in(
+        &s,
+        &runner,
+        Suite::Extended,
+        "IQ3_XXS",
+        extended_done_run("IQ3_XXS", 6),
+    )
+    .await;
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+
+    let code = page(&mut b).await;
+    assert_eq!(code["history"], json!([]), "{code}");
+    let extended = page_of(&mut b, "extended").await;
+    assert_eq!(extended["history"][0]["model"], "IQ3_XXS", "{extended}");
+    assert_eq!(
+        extended["history"][0]["runs"][0]["tasks"][0]["name"], "bookmarks",
+        "{extended}"
+    );
+    let file = std::fs::read_to_string(dir.join("code-bench-extended.json")).unwrap();
+    assert!(file.contains("IQ3_XXS"), "{file}");
+    let code_file = std::fs::read_to_string(dir.join("code-bench.json")).unwrap_or_default();
+    assert!(!code_file.contains("IQ3_XXS"), "{code_file}");
+
+    // Both cards are on the version page, each with its task's column.
+    let html = b.page("/admin/strata/version").await;
+    assert!(html.contains("Extended code benchmark"), "{html}");
+    assert!(html.contains("Run extended benchmark"), "{html}");
+    assert!(
+        html.contains("Bookmarks HTTP service (Python, new repo)</th>"),
+        "{html}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn deleting_an_extended_run_leaves_the_code_runs() {
+    let code = json!(older_runs("IQ3_XXS", 1));
+    let extended = json!([{
+        "model": "IQ3_XXS", "state": "done", "started": 1_760_000_000u64,
+        "ended": 1_760_000_100u64, "tasks": [extended_task(5)]
+    }]);
+    let (s, _runner, dir) = with_runner_seeded(
+        "code-bench-extended-delete",
+        &[
+            ("code-bench.json", &code),
+            ("code-bench-extended.json", &extended),
+        ],
+    )
+    .await;
+    let mut b = logged_in(&s.url).await;
+    let v = page_of(&mut b, "extended").await;
+    let id = v["history"][0]["runs"][0]["id"].to_string();
+    let resp = b
+        .call(
+            "benchmark-delete-run",
+            &[("benchmark", "extended"), ("id", &id)],
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        page_of(&mut b, "extended").await["history"],
+        json!([]),
+        "the extended run is still there"
+    );
+    let code = page(&mut b).await;
+    assert_eq!(
+        code["history"][0]["runs"].as_array().unwrap().len(),
+        1,
+        "{code}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn an_extended_run_over_all_models_brings_the_previous_model_back() {
+    let ids = ["IQ3_XXS", "coder-IQ1_M"];
+    let (s, runner) = with_models(&ids).await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_EXTENDED)
+            .await
+            .status(),
+        200
+    );
+    // The progress names the suite's tasks: one extended task so far.
+    let v = page_of(&mut b, "extended").await;
+    assert_eq!(v["all"]["tasks"], 1, "{v}");
+    assert!(
+        page(&mut b).await["all"].is_null(),
+        "the code card shows it too"
+    );
+    for id in [ids[1], ids[0]] {
+        drive_model_in(&s, &runner, Suite::Extended, id, extended_done_run(id, 5)).await;
+    }
+    // The model active before the run comes back at the end.
+    end_activate(&s, ids[1]).await;
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+    let order: Vec<String> =
+        s.pc.job_bodies
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| b["model"].as_str().unwrap().to_string())
+            .collect();
+    // The active model runs without a load; the other one loads; the active
+    // one comes back.
+    assert_eq!(order, vec![ids[0], ids[1]]);
+    for id in ids {
+        assert!(
+            has_result_in(&s.state.code_bench, Suite::Extended, id),
+            "no extended result for {id}"
+        );
+        assert!(
+            !has_result_in(&s.state.code_bench, Suite::Code, id),
+            "a code result for {id}"
+        );
+    }
+    assert!(page_of(&mut b, "extended").await["all"].is_null());
 }

@@ -87,6 +87,10 @@ Every button press ends up in the history as "from the web UI".
     points to it). Hidden tests grade the result; shown are tests, time,
     steps, tokens and tokens/s per task, expandable with code and test output.
     Details: [code benchmark](../tools/code-bench/README.md).
+  - The **extended code benchmark** next to it: the same model solves heavier
+    tasks, such as a bookmarks HTTP service built from a written spec, at 45
+    minutes per task. It has its own table, history and *Run extended
+    benchmark* button; only one run at a time goes over both cards.
 - **Connection:** Strata address, code benchmark address, relay mode and *Hide model name*
   ([public model name](how-it-works.md#public-model-name)).
 - **Requests:** the request log, live. Each request through the proxy that

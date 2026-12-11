@@ -1,0 +1,69 @@
+[
+ {
+  "model": "IQ3_XXS",
+  "state": "done",
+  "error": null,
+  "started": 1792400000,
+  "ended": 1792402400,
+  "tasks": [
+   {
+    "name": "bookmarks",
+    "title": "Bookmarks HTTP service (Python, new repo)",
+    "state": "done",
+    "total_secs": 1310.5,
+    "steps": 34,
+    "input_tokens": 268400,
+    "output_tokens": 12400,
+    "output_tps": 39.6,
+    "passed": 7,
+    "total": 10,
+    "timed_out": false,
+    "files": {
+     "server.py": "import sqlite3\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n\n\ndef bookmarks(db):\n    ...\n",
+     "storage.py": "import sqlite3\n\n\nclass Store:\n    def __init__(self, path):\n        self.db = sqlite3.connect(path)\n"
+    },
+    "test_output": "hidden/test_bookmarks.py::test_a_bookmark_is_created_and_read_back PASSED\nhidden/test_bookmarks.py::test_the_list_is_paginated PASSED\nhidden/test_bookmarks.py::test_an_etag_answers_304_until_the_bookmark_changes FAILED\n2 failed, 7 passed in 12.41s",
+    "error": null,
+    "kind": "new-repo",
+    "diff": null,
+    "broken": []
+   }
+  ],
+  "at_text": "7.12.2026, 22:13",
+  "id": 1,
+  "settings": null
+ },
+ {
+  "model": "coder-IQ1_M",
+  "state": "done",
+  "error": null,
+  "started": 1792300000,
+  "ended": 1792302600,
+  "tasks": [
+   {
+    "name": "bookmarks",
+    "title": "Bookmarks HTTP service (Python, new repo)",
+    "state": "done",
+    "total_secs": 1560.0,
+    "steps": 29,
+    "input_tokens": 201300,
+    "output_tokens": 9800,
+    "output_tps": 41.2,
+    "passed": 5,
+    "total": 10,
+    "timed_out": false,
+    "files": {
+     "app.py": "from flask import Flask\n\napp = Flask(__name__)\n"
+    },
+    "test_output": "hidden/test_bookmarks.py::test_a_bookmark_is_created_and_read_back FAILED\n5 failed, 5 passed in 9.87s",
+    "error": null,
+    "kind": "new-repo",
+    "diff": null,
+    "broken": []
+   }
+  ],
+  "at_text": "7.12.2026, 19:50",
+  "id": 2,
+  "settings": null
+ }
+]

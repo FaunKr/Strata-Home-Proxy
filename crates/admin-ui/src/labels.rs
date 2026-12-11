@@ -74,6 +74,10 @@ pub fn label(key: &str) -> Label {
             "Code benchmark limit per task",
             "How long opencode may work on each task of the code benchmark; what it wrote by then is still scored. Empty uses the suggestion below.",
         ),
+        "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS" => (
+            "Extended code benchmark limit per task",
+            "How long opencode may work on each task of the extended code benchmark; what it wrote by then is still scored. Every extended task gets this limit.",
+        ),
         "PLUG_SAMPLE_SECS" => (
             "Power history interval",
             "Time between two readings of the power plug kept for the history.",
@@ -203,6 +207,7 @@ pub const STRATA_TIMEOUTS: SectionDef = SectionDef {
     keys: &[
         "UPDATE_SUMMARY_TIMEOUT_SECS",
         "CODE_BENCH_TASK_TIMEOUT_SECS",
+        "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS",
     ],
     advanced: &[],
 };

@@ -342,9 +342,12 @@ pub async fn start_job(state: &AppState, form: StrataJobForm) -> Result<(), Stri
     if !agent.configured() {
         return Err(NO_AGENT.into());
     }
-    // A job could switch the model the code benchmark measures.
-    if state.code_bench.busy() {
-        return Err("A code benchmark is running. Strata jobs wait until it ends.".into());
+    // A job could switch the model a code benchmark run measures.
+    if let Some(suite) = state.code_bench.busy_suite() {
+        return Err(format!(
+            "A {suite} is running. Strata jobs wait until it ends.",
+            suite = suite.title()
+        ));
     }
     let request = request(&form)?;
     let limits = limits(&form)?;

@@ -18,6 +18,8 @@ rustup target add x86_64-pc-windows-gnu || echo "Windows target not added" >&2
 scripts/install-cargo-leptos.sh || true
 # cargo-nextest, the test runner of scripts/check.sh.
 scripts/install-nextest.sh || echo "cargo-nextest not installed" >&2
+# pytest, for the code benchmark's new-repo hidden tests in test_runner.py.
+scripts/install-pytest.sh || echo "pytest not installed" >&2
 # A build error here is for the session to fix; the installs below still run.
 cargo test --no-run --quiet || true
 # The same arguments as scripts/check.sh, or clippy checks again; a warning

@@ -104,6 +104,9 @@ command -v flock >/dev/null || missing+=("flock: brew install flock (on Linux it
 # The code benchmark's runner removes folders through shutil.rmtree(dir_fd=…).
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null ||
   missing+=("Python 3.11 or newer as python3 (now: $(python3 --version 2>&1)): brew install python (on Linux your distribution's python3.11 or newer)")
+# The code benchmark's new-repo hidden tests run pytest.
+python3 -c 'import pytest' 2>/dev/null ||
+  missing+=("pytest for the code benchmark's new-repo tests: scripts/install-pytest.sh")
 if [[ $cargo == true ]]; then
   # The time limit of the test run.
   # shellcheck source=scripts/timeout.sh

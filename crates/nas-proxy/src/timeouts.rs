@@ -59,6 +59,12 @@ pub fn code_bench_task(state: &AppState) -> Duration {
     )
 }
 
+/// The limit for each task of the extended code benchmark: 45 min unless set,
+/// the same for every task, so the worst case is easy to work out.
+pub fn code_bench_extended_task(state: &AppState) -> Duration {
+    state.cfg().code_bench_extended_task_timeout
+}
+
 /// The saved or environment value, else the suggestion.
 fn limit(state: &AppState, set: Option<Duration>, estimate: fn(&Speeds) -> Suggestion) -> Duration {
     set.unwrap_or_else(|| Duration::from_secs(suggested(state, estimate).secs))

@@ -1292,8 +1292,9 @@ pub struct CodeBenchTask {
     pub test_output: String,
     #[serde(default)]
     pub error: Option<String>,
-    /// `files` (its files and hidden tests sent along) or `repo` (a
-    /// checkout in the runner's image, scored by the feature's tests).
+    /// `files` (its files and hidden tests sent along), `repo` (a checkout in
+    /// the runner's image, scored by the feature's tests) or `new-repo` (a
+    /// project built from TASK.md, scored by the runner's hidden tests).
     #[serde(default = "files_kind")]
     pub kind: String,
     /// A `repo` task: the agent's change against the checkout.
@@ -1409,40 +1410,88 @@ pub struct CodeBenchPage {
     pub tasks: Vec<CodeBenchTaskInfo>,
 }
 
-#[server(prefix = "/admin/api", endpoint = "code-bench")]
-pub async fn get_code_bench() -> Result<CodeBenchPage, ServerFnError> {
-    require_login(false).await?;
-    Ok(backend()?.code_bench().await)
+/// Which suite of the code benchmark a run, its card and its results are of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeBenchSuite {
+    /// The four fixed tasks of the code benchmark.
+    Code,
+    /// The extended code benchmark's heavier tasks.
+    Extended,
 }
 
-/// Lets the active model solve the three tasks; the PC wakes with the
+impl CodeBenchSuite {
+    /// The card's heading.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Code => "Code benchmark",
+            Self::Extended => "Extended code benchmark",
+        }
+    }
+
+    /// The card's name in the HTML, for the browser checks.
+    pub fn data(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Extended => "extended",
+        }
+    }
+}
+
+#[server(prefix = "/admin/api", endpoint = "code-bench")]
+pub async fn get_code_bench(suite: CodeBenchSuite) -> Result<CodeBenchPage, ServerFnError> {
+    require_login(false).await?;
+    Ok(backend()?.code_bench(suite).await)
+}
+
+/// Lets the active model solve the suite's tasks; the PC wakes with the
 /// first request.
 #[server(prefix = "/admin/api", endpoint = "code-bench-start")]
-pub async fn start_code_bench() -> Result<(), ServerFnError> {
+pub async fn start_code_bench(suite: CodeBenchSuite) -> Result<(), ServerFnError> {
     require_login(false).await?;
-    backend()?.start_code_bench().await.map_err(bad_request)
+    backend()?
+        .start_code_bench(suite)
+        .await
+        .map_err(bad_request)
 }
 
-/// Runs the code benchmark for every installed model in turn; the model active
+/// Runs the suite for every installed model in turn; the model active
 /// before it comes back at the end.
 #[server(prefix = "/admin/api", endpoint = "code-bench-start-all")]
-pub async fn start_code_bench_all() -> Result<(), ServerFnError> {
+pub async fn start_code_bench_all(suite: CodeBenchSuite) -> Result<(), ServerFnError> {
     require_login(false).await?;
-    backend()?.start_code_bench_all().await.map_err(bad_request)
+    backend()?
+        .start_code_bench_all(suite)
+        .await
+        .map_err(bad_request)
 }
 
 #[server(prefix = "/admin/api", endpoint = "code-bench-cancel")]
-pub async fn cancel_code_bench() -> Result<(), ServerFnError> {
+pub async fn cancel_code_bench(suite: CodeBenchSuite) -> Result<(), ServerFnError> {
     require_login(false).await?;
-    backend()?.cancel_code_bench().await.map_err(bad_request)
+    backend()?
+        .cancel_code_bench(suite)
+        .await
+        .map_err(bad_request)
 }
 
-/// Which benchmark a run is of: the speed benchmark or the code benchmark.
+/// Which benchmark a run is of: the speed benchmark, the code benchmark or
+/// the extended code benchmark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BenchmarkKind {
     Speed,
     Code,
+    Extended,
+}
+
+impl From<CodeBenchSuite> for BenchmarkKind {
+    fn from(suite: CodeBenchSuite) -> Self {
+        match suite {
+            CodeBenchSuite::Code => Self::Code,
+            CodeBenchSuite::Extended => Self::Extended,
+        }
+    }
 }
 
 /// Deletes one run of a benchmark; never wakes the PC.

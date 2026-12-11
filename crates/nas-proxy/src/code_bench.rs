@@ -16,7 +16,7 @@ use std::{
 
 use serde_json::json;
 use strata_admin_ui::api::{
-    CodeBenchAll, CodeBenchModelRuns, CodeBenchPage, CodeBenchRun, CodeBenchState,
+    CodeBenchAll, CodeBenchModelRuns, CodeBenchPage, CodeBenchRun, CodeBenchState, CodeBenchSuite,
     CodeBenchTaskInfo, RunSettings,
 };
 use strata_pc_protocol::{StrataInfo, StrataJobRequest, StrataJobState};
@@ -33,11 +33,16 @@ use crate::{
 };
 
 const RESULTS_FILE: &str = "code-bench.json";
+/// The extended suite keeps its runs apart from the code benchmark's.
+const EXTENDED_RESULTS_FILE: &str = "code-bench-extended.json";
 /// Runs kept per model; the oldest go first.
 const KEPT: usize = 20;
 /// The prefix of the run's key, so a restarted proxy still knows which key
 /// is its own.
 const KEY_FILE: &str = "code-bench-key";
+/// The suite of the run the key belongs to, so a restarted proxy follows it
+/// as the suite it is.
+const SUITE_FILE: &str = "code-bench-suite";
 /// The model active before a run over all models, so a restarted proxy brings
 /// it back after the run it was following.
 const RESTORE_FILE: &str = "code-bench-restore";
@@ -49,6 +54,77 @@ const POLL: Duration = Duration::from_secs(2);
 const LOST_AFTER: u32 = 30;
 const NO_URL: &str =
     "No code benchmark is set up. Set its address (CODE_BENCH_URL) under Strata → Connection.";
+/// The extended suite's own instruction, after the shared prompt: clean code
+/// that fits the codebase, nothing more.
+const EXTENDED_PROMPT: &str = "Write clean, readable code that fits the conventions of the \
+     codebase and change nothing the task does not need.";
+
+/// A suite of the code benchmark: its tasks and its kept results. The runs,
+/// the key, the model to bring back and the hold of other keys are shared:
+/// only one run goes at a time over both suites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suite {
+    /// The four tasks of the code benchmark, as before.
+    Code,
+    /// The extended code benchmark's heavier tasks.
+    Extended,
+}
+
+impl Suite {
+    const ALL: [Self; 2] = [Self::Code, Self::Extended];
+
+    fn tasks(self) -> &'static [Task] {
+        match self {
+            Self::Code => &TASKS,
+            Self::Extended => &EXTENDED_TASKS,
+        }
+    }
+
+    /// How the start refuses another run: "the code benchmark", "the extended
+    /// code benchmark".
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Code => "code benchmark",
+            Self::Extended => "extended code benchmark",
+        }
+    }
+
+    fn results_file(self) -> &'static str {
+        match self {
+            Self::Code => RESULTS_FILE,
+            Self::Extended => EXTENDED_RESULTS_FILE,
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Code => 0,
+            Self::Extended => 1,
+        }
+    }
+
+    /// The suite as the key file's text: "code" or "extended".
+    fn text(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Extended => "extended",
+        }
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.text() == text)
+    }
+}
+
+impl From<CodeBenchSuite> for Suite {
+    /// The suite a server function names.
+    fn from(suite: CodeBenchSuite) -> Self {
+        match suite {
+            CodeBenchSuite::Code => Self::Code,
+            CodeBenchSuite::Extended => Self::Extended,
+        }
+    }
+}
 
 /// A task as the runner takes it: the brief opencode reads, and how it is
 /// scored.
@@ -71,6 +147,9 @@ enum Kind {
     /// A checkout in the runner's image (tools/code-bench/prepare_repo_task.py),
     /// scored there by the feature's own tests.
     Repo,
+    /// A project built from TASK.md, scored black-box by the runner's hidden
+    /// tests (tools/code-bench/prepare_new_repo_task.py).
+    NewRepo,
 }
 
 const TASKS: [Task; 4] = [
@@ -114,15 +193,28 @@ const TASKS: [Task; 4] = [
     },
 ];
 
-/// The tasks with their limits now.
-fn task_infos(state: &AppState) -> Vec<CodeBenchTaskInfo> {
-    let base = timeouts::code_bench_task(state).as_secs();
-    TASKS
+/// The extended code benchmark's tasks. Every one gets the same limit.
+const EXTENDED_TASKS: [Task; 1] = [Task {
+    name: "bookmarks",
+    title: "Bookmarks HTTP service (Python, new repo)",
+    task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
+    kind: Kind::NewRepo,
+    limit_factor: 1,
+}];
+
+/// The tasks of `suite` with their limits now.
+fn task_infos(state: &AppState, suite: Suite) -> Vec<CodeBenchTaskInfo> {
+    let base = match suite {
+        Suite::Code => timeouts::code_bench_task(state),
+        Suite::Extended => timeouts::code_bench_extended_task(state),
+    };
+    suite
+        .tasks()
         .iter()
         .map(|t| CodeBenchTaskInfo {
             name: t.name.into(),
             title: t.title.into(),
-            limit_secs: base * u64::from(t.limit_factor),
+            limit_secs: base.as_secs() * u64::from(t.limit_factor),
         })
         .collect()
 }
@@ -133,17 +225,16 @@ struct All {
     api: CodeBenchAll,
     /// The models in the order the run goes through them.
     ids: Vec<String>,
+    /// The suite the run is of.
+    suite: Suite,
 }
 
 pub struct CodeBench {
-    /// The running run, or the last one that did not finish.
-    run: Mutex<Option<CodeBenchRun>>,
-    /// The kept runs, finished and failed, at most `KEPT` per model.
-    kept: Mutex<Vec<CodeBenchRun>>,
-    /// The id the next kept run gets.
-    next_id: AtomicU64,
-    /// A start is on its way to the runner.
-    starting: AtomicBool,
+    /// The two suites, in `Suite::index` order.
+    suites: [SuiteState; 2],
+    /// A start is on its way to the runner, with its suite; only one goes
+    /// over both suites.
+    starting: Mutex<Option<Suite>>,
     /// The prefix of the key the proxy made for the run.
     key: Mutex<Option<String>>,
     dir: Option<PathBuf>,
@@ -161,14 +252,38 @@ pub struct CodeBench {
     holding: watch::Sender<bool>,
 }
 
+/// One suite's running run and kept results; the rest is shared.
+struct SuiteState {
+    /// The running run, or the last one that did not finish.
+    run: Mutex<Option<CodeBenchRun>>,
+    /// The kept runs, finished and failed, at most `KEPT` per model.
+    kept: Mutex<Vec<CodeBenchRun>>,
+    /// The id the next kept run of this suite gets.
+    next_id: AtomicU64,
+}
+
+/// A suite's kept runs as `new` read them, and whether they changed.
+fn load_suite(data_dir: Option<&PathBuf>, suite: Suite) -> (SuiteState, bool) {
+    let results: Vec<CodeBenchRun> = data_dir
+        .and_then(|dir| std::fs::read(dir.join(suite.results_file())).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let (results, migrated) = from_older(results);
+    let next_id = results.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+    (
+        SuiteState {
+            run: Mutex::new(None),
+            kept: Mutex::new(results),
+            next_id: AtomicU64::new(next_id),
+        },
+        migrated,
+    )
+}
+
 impl CodeBench {
     pub fn new(data_dir: Option<PathBuf>) -> Self {
-        let results: Vec<CodeBenchRun> = data_dir
-            .as_ref()
-            .and_then(|dir| std::fs::read(dir.join(RESULTS_FILE)).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let (results, migrated) = from_older(results);
+        let [(code, code_changed), (extended, extended_changed)] =
+            Suite::ALL.map(|suite| load_suite(data_dir.as_ref(), suite));
         let key = data_dir
             .as_ref()
             .and_then(|dir| std::fs::read_to_string(dir.join(KEY_FILE)).ok())
@@ -179,12 +294,9 @@ impl CodeBench {
             .and_then(|dir| std::fs::read_to_string(dir.join(RESTORE_FILE)).ok())
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty());
-        let next_id = results.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         let bench = Self {
-            run: Mutex::new(None),
-            kept: Mutex::new(Vec::new()),
-            next_id: AtomicU64::new(next_id),
-            starting: AtomicBool::new(false),
+            suites: [code, extended],
+            starting: Mutex::new(None),
             key: Mutex::new(key),
             dir: data_dir,
             all: Mutex::new(None),
@@ -193,11 +305,20 @@ impl CodeBench {
             poll: Mutex::new(POLL),
             holding: watch::Sender::new(false),
         };
-        if migrated {
-            bench.save(&results);
+        for (suite, changed) in [
+            (Suite::Code, code_changed),
+            (Suite::Extended, extended_changed),
+        ] {
+            if changed {
+                let results = bench.suites[suite.index()].kept.lock().unwrap().clone();
+                bench.save(suite, &results);
+            }
         }
-        *bench.kept.lock().unwrap() = results;
         bench
+    }
+
+    fn suite(&self, suite: Suite) -> &SuiteState {
+        &self.suites[suite.index()]
     }
 
     /// Whether a request with `raw_key` waits: a run over all models goes and
@@ -227,18 +348,66 @@ impl CodeBench {
         *self.poll.lock().unwrap() = poll;
     }
 
-    /// Whether a run is on its way or going, single or over all models: Strata
-    /// jobs wait meanwhile.
+    /// Whether a run is on its way or going, single or over all models, in
+    /// either suite: Strata jobs wait meanwhile.
     pub fn busy(&self) -> bool {
-        self.running() || self.starting.load(Ordering::SeqCst) || self.all.lock().unwrap().is_some()
+        self.busy_suite().is_some()
     }
 
-    fn running(&self) -> bool {
-        self.run
-            .lock()
-            .unwrap()
-            .as_ref()
+    /// The suite that keeps the proxy busy now, if one does: a start on its
+    /// way, a run over all models or a run; Strata jobs and the update
+    /// summary name it.
+    pub fn busy_suite(&self) -> Option<Suite> {
+        if let Some(suite) = *self.starting.lock().unwrap() {
+            return Some(suite);
+        }
+        if let Some(all) = self.all.lock().unwrap().as_ref() {
+            return Some(all.suite);
+        }
+        Suite::ALL.into_iter().find(|s| self.is_running(*s))
+    }
+
+    /// Marks a start on its way, e.g. after a restart; `None` clears it.
+    fn set_starting(&self, suite: Option<Suite>) {
+        *self.starting.lock().unwrap() = suite;
+    }
+
+    fn any_running(&self) -> bool {
+        Suite::ALL.into_iter().any(|s| self.is_running(s))
+    }
+
+    /// The suite whose run goes now, for a start's refusal.
+    fn running_name(&self) -> Option<&'static str> {
+        self.busy_suite().map(Suite::title)
+    }
+
+    fn is_running(&self, suite: Suite) -> bool {
+        self.run_of(suite)
             .is_some_and(|r| r.state == CodeBenchState::Running)
+    }
+
+    /// Takes the start guard, or says which run is in the way.
+    fn begin(&self, suite: Suite) -> Result<(), String> {
+        if let Some(name) = self.running_name() {
+            return Err(format!(
+                "The {name} is running already. Start another run once it ends."
+            ));
+        }
+        let mut starting = self.starting.lock().unwrap();
+        if starting.is_some() {
+            return Err(STARTING.into());
+        }
+        *starting = Some(suite);
+        Ok(())
+    }
+
+    /// The suite's running run, or the last one that did not finish.
+    fn run_of(&self, suite: Suite) -> Option<CodeBenchRun> {
+        self.suite(suite).run.lock().unwrap().clone()
+    }
+
+    fn set_run(&self, suite: Suite, run: Option<CodeBenchRun>) {
+        *self.suite(suite).run.lock().unwrap() = run;
     }
 
     fn set_key(&self, prefix: Option<String>) {
@@ -251,12 +420,30 @@ impl CodeBench {
         *self.key.lock().unwrap() = prefix;
     }
 
+    /// Keeps the suite of the run the key belongs to, for a restart.
+    fn set_suite(&self, suite: Suite) {
+        if let Some(dir) = &self.dir
+            && let Err(e) = write_private(dir, SUITE_FILE, suite.text().as_bytes())
+        {
+            tracing::error!("{SUITE_FILE} not saved: {e}");
+        }
+    }
+
+    /// The suite of the run a restarted proxy was following.
+    fn last_suite(&self) -> Suite {
+        self.dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join(SUITE_FILE)).ok())
+            .and_then(|text| Suite::from_text(text.trim()))
+            .unwrap_or(Suite::Code)
+    }
+
     /// Keeps a run with what the model ran with; a model's oldest runs go
     /// beyond `KEPT`.
-    fn keep(&self, mut run: CodeBenchRun, settings: Option<RunSettings>) {
-        run.id = self.next_id.fetch_add(1, Ordering::SeqCst);
+    fn keep(&self, suite: Suite, mut run: CodeBenchRun, settings: Option<RunSettings>) {
+        run.id = self.suite(suite).next_id.fetch_add(1, Ordering::SeqCst);
         run.settings = settings;
-        let mut results = self.kept.lock().unwrap();
+        let mut results = self.suite(suite).kept.lock().unwrap();
         let model = run.model.clone();
         results.push(run);
         let mut of_model: Vec<(u64, u64)> = results
@@ -272,66 +459,70 @@ impl CodeBench {
                 .collect();
             results.retain(|r| !dropped.contains(&r.id));
         }
-        self.save(&results);
+        self.save(suite, &results);
     }
 
-    /// Deletes the kept run `id`; whether there was one, or why the delete
-    /// was not saved.
-    pub fn delete(&self, id: u64) -> Result<bool, String> {
-        self.delete_where(|r| r.id == id)
-    }
-
-    /// Deletes every kept run of `model`; whether there was one, or why the
+    /// Deletes the suite's kept run `id`; whether there was one, or why the
     /// delete was not saved.
-    pub fn delete_model(&self, model: &str) -> Result<bool, String> {
-        self.delete_where(|r| r.model == model)
+    pub fn delete(&self, suite: Suite, id: u64) -> Result<bool, String> {
+        self.delete_where(suite, |r| r.id == id)
     }
 
-    fn delete_where(&self, gone: impl Fn(&CodeBenchRun) -> bool) -> Result<bool, String> {
-        let mut runs = self.kept.lock().unwrap();
+    /// Deletes every kept run of `model` in `suite`; whether there was one,
+    /// or why the delete was not saved.
+    pub fn delete_model(&self, suite: Suite, model: &str) -> Result<bool, String> {
+        self.delete_where(suite, |r| r.model == model)
+    }
+
+    fn delete_where(
+        &self,
+        suite: Suite,
+        gone: impl Fn(&CodeBenchRun) -> bool,
+    ) -> Result<bool, String> {
+        let mut runs = self.suite(suite).kept.lock().unwrap();
         let left: Vec<CodeBenchRun> = runs.iter().filter(|r| !gone(r)).cloned().collect();
         if left.len() == runs.len() {
             return Ok(false);
         }
         // Kept only once it is on disk: a run that comes back after a
         // restart was not deleted.
-        self.write(&left)?;
+        self.write(suite, &left)?;
         *runs = left;
         Ok(true)
     }
 
-    fn save(&self, results: &[CodeBenchRun]) {
-        if let Err(e) = self.write(results) {
+    fn save(&self, suite: Suite, results: &[CodeBenchRun]) {
+        if let Err(e) = self.write(suite, results) {
             tracing::error!("{e}");
         }
     }
 
-    fn write(&self, results: &[CodeBenchRun]) -> Result<(), String> {
+    fn write(&self, suite: Suite, results: &[CodeBenchRun]) -> Result<(), String> {
         let Some(dir) = &self.dir else { return Ok(()) };
         let bytes = serde_json::to_vec_pretty(results).expect("results serialize");
-        write_private(dir, RESULTS_FILE, &bytes)
-            .map_err(|e| format!("{RESULTS_FILE} not saved: {e}"))
+        write_private(dir, suite.results_file(), &bytes)
+            .map_err(|e| format!("{} not saved: {e}", suite.results_file()))
     }
 
     /// A model that failed to load, or whose run failed: a run of its own,
     /// next to the results it has.
-    fn note_failure(&self, model: &str, error: &str, settings: Option<RunSettings>) {
-        self.keep(failed_run(model, error, clock::unix_now()), settings);
+    fn note_failure(&self, suite: Suite, model: &str, error: &str, settings: Option<RunSettings>) {
+        self.keep(suite, failed_run(model, error, clock::unix_now()), settings);
     }
 
-    /// The runs `model` keeps, newest first.
-    pub fn runs_of(&self, model: &str) -> Vec<CodeBenchRun> {
-        self.history(None)
+    /// The runs `model` keeps in `suite`, newest first.
+    pub fn runs_of(&self, suite: Suite, model: &str) -> Vec<CodeBenchRun> {
+        self.history(suite, None)
             .into_iter()
             .find(|m| m.model == model)
             .map(|m| m.runs)
             .unwrap_or_default()
     }
 
-    /// Each model's runs, newest first; `info` says which models are
-    /// installed.
-    pub fn history(&self, info: Option<&StrataInfo>) -> Vec<CodeBenchModelRuns> {
-        let results = self.kept.lock().unwrap();
+    /// Each model's runs in `suite`, newest first; `info` says which models
+    /// are installed.
+    pub fn history(&self, suite: Suite, info: Option<&StrataInfo>) -> Vec<CodeBenchModelRuns> {
+        let results = self.suite(suite).kept.lock().unwrap();
         let mut models: Vec<CodeBenchModelRuns> = Vec::new();
         for run in results.iter() {
             match models.iter_mut().find(|m| m.model == run.model) {
@@ -372,13 +563,21 @@ impl CodeBench {
         self.restore.lock().unwrap().clone()
     }
 
-    /// The run over all models for the card, or `None` when none was started.
-    fn all_progress(&self) -> Option<CodeBenchAll> {
-        self.all.lock().unwrap().as_ref().map(|all| all.api.clone())
+    /// The run over all models of `suite` for the card, or `None` when none
+    /// was started.
+    fn all_progress(&self, suite: Suite) -> Option<CodeBenchAll> {
+        self.all
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|all| all.suite == suite)
+            .map(|all| all.api.clone())
     }
 
-    fn mark_task(&self, task: usize) {
-        if let Some(all) = self.all.lock().unwrap().as_mut() {
+    fn mark_task(&self, suite: Suite, task: usize) {
+        if let Some(all) = self.all.lock().unwrap().as_mut()
+            && all.suite == suite
+        {
             all.api.task = task;
         }
     }
@@ -446,11 +645,11 @@ async fn settings_now(state: &AppState, model: &str) -> Option<RunSettings> {
     info.map(|info| run_settings(&info, model, None))
 }
 
-pub async fn page(state: &AppState) -> CodeBenchPage {
+pub async fn page(state: &AppState, suite: Suite) -> CodeBenchPage {
     let problem = match state.cfg().code_bench_url.clone() {
         None => Some(NO_URL.to_string()),
         // While a run goes, `follow` asks the runner already.
-        Some(_) if state.code_bench.running() => None,
+        Some(_) if state.code_bench.is_running(suite) => None,
         Some(url) => health(state, &url).await.err(),
     };
     let with_time = |mut run: CodeBenchRun| {
@@ -458,7 +657,7 @@ pub async fn page(state: &AppState) -> CodeBenchPage {
         run
     };
     let info = state.strata.last_info();
-    let mut history = state.code_bench.history(info.as_ref());
+    let mut history = state.code_bench.history(suite, info.as_ref());
     for m in &mut history {
         m.runs = m.runs.drain(..).map(with_time).collect();
     }
@@ -483,11 +682,11 @@ pub async fn page(state: &AppState) -> CodeBenchPage {
     let models = info.map(|info| info.models.len()).unwrap_or(0);
     CodeBenchPage {
         problem,
-        run: state.code_bench.run.lock().unwrap().clone().map(with_time),
+        run: state.code_bench.run_of(suite).map(with_time),
         history,
-        all: state.code_bench.all_progress(),
+        all: state.code_bench.all_progress(suite),
         models,
-        tasks: task_infos(state),
+        tasks: task_infos(state, suite),
     }
 }
 
@@ -514,7 +713,9 @@ async fn health(state: &AppState, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-const RUNNING: &str = "A code benchmark is running already.";
+/// A start while another is on its way to the runner; the suite is not known
+/// yet then.
+const STARTING: &str = "A benchmark is starting already. Start another run once it goes.";
 /// Why the PC is woken, in the history.
 const WAKE_BY: &str = "for the code benchmark";
 const GAMING: &str = "Gaming mode is on.";
@@ -523,32 +724,30 @@ const FEWER: &str =
     "A run over all models needs at least two models. Fewer than two installed models are there.";
 
 /// Clears the start guard however `start` ends.
-struct Starting<'a>(&'a AtomicBool);
+struct Starting<'a>(&'a Mutex<Option<Suite>>);
 
 impl Drop for Starting<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        *self.0.lock().unwrap() = None;
     }
 }
 
-pub async fn start(state: &std::sync::Arc<AppState>) -> Result<(), String> {
+pub async fn start(state: &std::sync::Arc<AppState>, suite: Suite) -> Result<(), String> {
     let url = state.cfg().code_bench_url.clone().ok_or(NO_URL)?;
-    if state.code_bench.all.lock().unwrap().is_some()
-        || state.code_bench.running()
-        || state.code_bench.starting.swap(true, Ordering::SeqCst)
-    {
-        return Err(RUNNING.into());
-    }
+    state.code_bench.begin(suite)?;
     let _starting = Starting(&state.code_bench.starting);
     health(state, &url).await?;
     // A run the proxy lost, e.g. by a restart, goes on: follow it again.
     if let Some(run) = current(state, &url).await
         && run.state == CodeBenchState::Running
     {
-        *state.code_bench.run.lock().unwrap() = Some(run);
+        state.code_bench.set_run(suite, Some(run));
         let state = std::sync::Arc::clone(state);
-        tokio::spawn(async move { follow(&state, &url).await });
-        return Err(RUNNING.into());
+        tokio::spawn(async move { follow(&state, &url, suite).await });
+        return Err(format!(
+            "The {suite} is running already. Start another run once it ends.",
+            suite = suite.title()
+        ));
     }
     if state.strata.job_running() {
         return Err(STRATA_JOB.into());
@@ -557,9 +756,10 @@ pub async fn start(state: &std::sync::Arc<AppState>) -> Result<(), String> {
     hold_learning(state).await?;
     revoke_key(state);
     let key = new_key(state)?;
+    state.code_bench.set_suite(suite);
     // After `active_model`, so the limit comes from the speeds the PC service
     // just reported.
-    let answer = post_run(state, &url, &model, &key).await;
+    let answer = post_run(state, suite, &url, &model, &key).await;
     let run = match answer {
         Ok(run) => run,
         Err(e) => {
@@ -568,10 +768,10 @@ pub async fn start(state: &std::sync::Arc<AppState>) -> Result<(), String> {
             return Err(e);
         }
     };
-    *state.code_bench.run.lock().unwrap() = Some(run);
+    state.code_bench.set_run(suite, Some(run));
     drop(_starting);
     let state = std::sync::Arc::clone(state);
-    tokio::spawn(async move { follow(&state, &url).await });
+    tokio::spawn(async move { follow(&state, &url, suite).await });
     Ok(())
 }
 
@@ -595,25 +795,23 @@ fn new_key(state: &AppState) -> Result<String, String> {
 /// service reports it as active already, and solves the tasks once; the model
 /// active before the run goes first and comes back at the end. One key serves
 /// the whole run and is revoked then.
-pub async fn start_all(state: &Arc<AppState>) -> Result<(), String> {
+pub async fn start_all(state: &Arc<AppState>, suite: Suite) -> Result<(), String> {
     let url = state.cfg().code_bench_url.clone().ok_or(NO_URL)?;
-    if state.code_bench.all.lock().unwrap().is_some()
-        || state.code_bench.running()
-        || state.code_bench.starting.swap(true, Ordering::SeqCst)
-    {
-        return Err(RUNNING.into());
-    }
+    state.code_bench.begin(suite)?;
     let _starting = Starting(&state.code_bench.starting);
     health(state, &url).await?;
     // A run the proxy lost, e.g. by a restart, goes on: follow it again.
     if let Some(run) = current(state, &url).await
         && run.state == CodeBenchState::Running
     {
-        *state.code_bench.run.lock().unwrap() = Some(run);
+        state.code_bench.set_run(suite, Some(run));
         let state = Arc::clone(state);
         let url = url.clone();
-        tokio::spawn(async move { follow(&state, &url).await });
-        return Err(RUNNING.into());
+        tokio::spawn(async move { follow(&state, &url, suite).await });
+        return Err(format!(
+            "The {suite} is running already. Start another run once it ends.",
+            suite = suite.title()
+        ));
     }
     let page = crate::strata::page(state).await;
     if page.gaming {
@@ -650,6 +848,7 @@ pub async fn start_all(state: &Arc<AppState>) -> Result<(), String> {
     hold_learning(state).await?;
     revoke_key(state);
     let key = new_key(state)?;
+    state.code_bench.set_suite(suite);
     state.code_bench.set_restore(&restore);
     state.code_bench.cancelled.store(false, Ordering::SeqCst);
     state.code_bench.holding.send_replace(true);
@@ -657,18 +856,19 @@ pub async fn start_all(state: &Arc<AppState>) -> Result<(), String> {
         api: CodeBenchAll {
             models: ids.len(),
             model: 0,
-            tasks: TASKS.len(),
+            tasks: suite.tasks().len(),
             task: 0,
             restore: restore.clone(),
         },
         ids,
+        suite,
     });
     let state = Arc::clone(state);
     let url = url.clone();
     tokio::spawn(async move {
         // Other keys are held until the run ends, also if it panics.
         let _holding = Holding(&state.code_bench.holding);
-        run_all(&state, &url, &key).await;
+        run_all(&state, &url, &key, suite).await;
     });
     Ok(())
 }
@@ -686,7 +886,7 @@ impl Drop for Holding<'_> {
 /// start first, then brings back the one active before the run. A model that
 /// fails to load or whose run fails gets its error row and the run goes on; a
 /// Cancel stops it after the model that runs now.
-async fn run_all(state: &Arc<AppState>, url: &str, key: &str) {
+async fn run_all(state: &Arc<AppState>, url: &str, key: &str, suite: Suite) {
     // A person started it: the PC stays awake to its end, also while the
     // tests run or a model loads and no request goes through.
     let _active = ActivityGuard::new(state);
@@ -711,16 +911,16 @@ async fn run_all(state: &Arc<AppState>, url: &str, key: &str) {
         if let Err(e) = activate(state, id).await {
             state
                 .code_bench
-                .note_failure(id, &e, settings_now(state, id).await);
+                .note_failure(suite, id, &e, settings_now(state, id).await);
             continue;
         }
         if state.code_bench.cancelled.load(Ordering::SeqCst) {
             break;
         }
-        if let Err(e) = run_model(state, url, id, key).await {
+        if let Err(e) = run_model(state, url, suite, id, key).await {
             state
                 .code_bench
-                .note_failure(id, &e, settings_now(state, id).await);
+                .note_failure(suite, id, &e, settings_now(state, id).await);
             continue;
         }
     }
@@ -831,16 +1031,23 @@ async fn job_end(state: &AppState, agent: &crate::agent::AgentClient) -> Result<
     }
 }
 
-/// Hands the runner the tasks for `model` with the run's key and the
-/// model's context; the run as the runner took it.
+/// Hands the runner the tasks of `suite` for `model` with the run's key, the
+/// model's context and the extended suite's own instruction; the run as the
+/// runner took it.
 async fn post_run(
     state: &AppState,
+    suite: Suite,
     url: &str,
     model: &str,
     key: &str,
 ) -> Result<CodeBenchRun, String> {
-    let base = timeouts::code_bench_task(state).as_secs();
-    let tasks: Vec<_> = TASKS
+    let base = match suite {
+        Suite::Code => timeouts::code_bench_task(state),
+        Suite::Extended => timeouts::code_bench_extended_task(state),
+    }
+    .as_secs();
+    let tasks: Vec<_> = suite
+        .tasks()
         .iter()
         .map(|t| {
             let mut task = json!({
@@ -859,6 +1066,12 @@ async fn post_run(
                     task["repo"] = json!(t.name);
                     task["files"] = json!({"TASK.md": t.task});
                 }
+                Kind::NewRepo => {
+                    task["kind"] = json!("new-repo");
+                    // The runner's hidden tests of the same name.
+                    task["repo"] = json!(t.name);
+                    task["files"] = json!({"TASK.md": t.task});
+                }
             }
             task
         })
@@ -866,7 +1079,7 @@ async fn post_run(
     // From the PC service's report, so it is known while the PC sleeps;
     // without it the runner leaves opencode's limit out.
     let context = settings_now(state, model).await.and_then(|s| s.context);
-    let body = json!({
+    let mut body = json!({
         "model": model,
         "api_key": key,
         "context": context,
@@ -874,6 +1087,10 @@ async fn post_run(
         // The default for a task without its own; older runners know only it.
         "timeout_secs": base,
     });
+    if suite == Suite::Extended {
+        // The runner puts it after the shared prompt; a code run has none.
+        body["prompt"] = json!(EXTENDED_PROMPT);
+    }
     let resp = state
         .probe_client()
         .post(format!("{url}/runs"))
@@ -894,10 +1111,16 @@ async fn post_run(
 }
 
 /// One model's run inside a run over all models, followed to its end.
-async fn run_model(state: &Arc<AppState>, url: &str, model: &str, key: &str) -> Result<(), String> {
-    let run = post_run(state, url, model, key).await?;
-    *state.code_bench.run.lock().unwrap() = Some(run);
-    follow_run(state, url, true).await;
+async fn run_model(
+    state: &Arc<AppState>,
+    url: &str,
+    suite: Suite,
+    model: &str,
+    key: &str,
+) -> Result<(), String> {
+    let run = post_run(state, suite, url, model, key).await?;
+    state.code_bench.set_run(suite, Some(run));
+    follow_run(state, url, suite, true).await;
     Ok(())
 }
 
@@ -911,8 +1134,10 @@ pub fn resume(state: &Arc<AppState>) {
     if state.code_bench.key.lock().unwrap().is_none() {
         return;
     }
+    // The suite of the run the proxy was following, from the key's time.
+    let suite = state.code_bench.last_suite();
     // No run starts until the model is back and the old key revoked.
-    state.code_bench.starting.store(true, Ordering::SeqCst);
+    state.code_bench.set_starting(Some(suite));
     let state = Arc::clone(state);
     tokio::spawn(async move {
         let _starting = Starting(&state.code_bench.starting);
@@ -920,9 +1145,9 @@ pub fn resume(state: &Arc<AppState>) {
         if let Some(run) = current(&state, &url).await
             && run.state == CodeBenchState::Running
         {
-            *state.code_bench.run.lock().unwrap() = Some(run);
+            state.code_bench.set_run(suite, Some(run));
             let was_over_all = state.code_bench.restore_model().is_some();
-            follow_run(&state, &url, was_over_all).await;
+            follow_run(&state, &url, suite, was_over_all).await;
         }
         if let Some(restore) = state.code_bench.restore_model() {
             bring_back(&state, &restore).await;
@@ -933,7 +1158,7 @@ pub fn resume(state: &Arc<AppState>) {
     });
 }
 
-pub async fn cancel(state: &AppState) -> Result<(), String> {
+pub async fn cancel(state: &AppState, _suite: Suite) -> Result<(), String> {
     let url = state.cfg().code_bench_url.clone().ok_or(NO_URL)?;
     // A run over all models: stop after the model that runs now, then bring
     // back the model active before the run and revoke the key.
@@ -951,7 +1176,7 @@ pub async fn cancel(state: &AppState) -> Result<(), String> {
     // 409: no run, or it ended meanwhile and the next poll notes how. A run
     // over all models is cancelled by its flag, so 409 is fine while one goes.
     if resp.status().as_u16() == 409
-        && !state.code_bench.running()
+        && !state.code_bench.any_running()
         && state.code_bench.all.lock().unwrap().is_none()
     {
         return Err("No code benchmark is running.".into());
@@ -978,10 +1203,10 @@ async fn active_model(state: &std::sync::Arc<AppState>) -> Result<String, String
 
 /// Asks the runner for the run until it ends, then revokes its key and keeps
 /// the result.
-async fn follow(state: &Arc<AppState>, url: &str) {
+async fn follow(state: &Arc<AppState>, url: &str, suite: Suite) {
     // The PC stays awake to the run's end, also while the tests run.
     let _active = ActivityGuard::new(state);
-    follow_run(state, url, false).await;
+    follow_run(state, url, suite, false).await;
     lift_learning_hold(state).await;
     revoke_key(state);
     state.overview.refresh_now();
@@ -989,7 +1214,7 @@ async fn follow(state: &Arc<AppState>, url: &str) {
 
 /// One run to its end. As part of a run over all models (`in_all`) it keeps a
 /// failed run as its error row and leaves the shared key for the whole run.
-async fn follow_run(state: &Arc<AppState>, url: &str, in_all: bool) {
+async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool) {
     let mut missed = 0;
     loop {
         let poll = *state.code_bench.poll.lock().unwrap();
@@ -1000,7 +1225,7 @@ async fn follow_run(state: &Arc<AppState>, url: &str, in_all: bool) {
                 continue;
             }
             let lost = {
-                let mut current = state.code_bench.run.lock().unwrap();
+                let mut current = state.code_bench.suite(suite).run.lock().unwrap();
                 current.as_mut().map(|run| {
                     run.state = CodeBenchState::Failed;
                     run.error = Some("The code-bench container stopped answering.".into());
@@ -1010,6 +1235,7 @@ async fn follow_run(state: &Arc<AppState>, url: &str, in_all: bool) {
             };
             if let Some(run) = lost {
                 state.code_bench.note_failure(
+                    suite,
                     &run.model,
                     run.error.as_deref().unwrap_or_default(),
                     settings_now(state, &run.model).await,
@@ -1022,6 +1248,7 @@ async fn follow_run(state: &Arc<AppState>, url: &str, in_all: bool) {
             CodeBenchState::Running => {
                 if in_all {
                     state.code_bench.mark_task(
+                        suite,
                         run.tasks
                             .iter()
                             .position(|t| t.state == "running")
@@ -1029,24 +1256,25 @@ async fn follow_run(state: &Arc<AppState>, url: &str, in_all: bool) {
                             + 1,
                     );
                 }
-                *state.code_bench.run.lock().unwrap() = Some(run);
+                state.code_bench.set_run(suite, Some(run));
             }
             CodeBenchState::Done => {
                 let settings = settings_now(state, &run.model).await;
-                state.code_bench.keep(run, settings);
-                *state.code_bench.run.lock().unwrap() = None;
+                state.code_bench.keep(suite, run, settings);
+                state.code_bench.set_run(suite, None);
                 break;
             }
             CodeBenchState::Cancelled | CodeBenchState::Failed => {
                 if run.state == CodeBenchState::Failed {
                     let why = run.error.clone().unwrap_or_else(|| "the run failed".into());
                     state.code_bench.note_failure(
+                        suite,
                         &run.model,
                         &why,
                         settings_now(state, &run.model).await,
                     );
                 }
-                *state.code_bench.run.lock().unwrap() = Some(run);
+                state.code_bench.set_run(suite, Some(run));
                 break;
             }
         }

@@ -2,9 +2,11 @@
 
 The **Run code benchmark** button under Strata → Version & benchmark has the
 active model solve four fixed programming tasks: three small Python tasks and
-a real feature of this repo in Rust (the *repo task*). **Benchmark all
-models** does the same for each installed model in turn. For this a second
-container, `code-bench`, runs on the NAS next to the proxy:
+a real feature of this repo in Rust (the *repo task*). The **extended code
+benchmark** on its own card next to it has the same model solve heavier
+tasks, at first the bookmarks HTTP service (a *new-repo task*). **Benchmark
+all models** does the same for each installed model in turn, on either card.
+For this a second container, `code-bench`, runs on the NAS next to the proxy:
 
 - `runner.py` accepts a run from the proxy (`POST /runs`), lets `opencode run`
   work on each task in a fresh folder and afterwards checks what is left with
@@ -49,9 +51,15 @@ container, `code-bench`, runs on the NAS next to the proxy:
 Measured per task: total time, steps of the model, input and output tokens,
 output tokens per second (over the time of the steps) and passed tests. After
 the limit per task opencode is stopped; what it has written is checked all
-the same. The proxy sends the limit at the start (`timeout_secs`):
-`CODE_BENCH_TASK_TIMEOUT_SECS` under Strata → Timeouts, otherwise a suggestion
-from the slowest installed model in "Compare models".
+the same. The proxy sends the limit at the start (`timeout_secs`): for the
+code benchmark `CODE_BENCH_TASK_TIMEOUT_SECS` under Strata → Timeouts,
+otherwise a suggestion from the slowest installed model in "Compare models";
+for the extended benchmark `CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS`, 45 minutes
+by default and the same for every extended task.
+
+A run body names its tasks; the runner has no notion of a suite. Only one run
+goes at a time over both suites: the proxy refuses a start while the other
+suite runs and names it.
 
 ## The repo task
 
@@ -80,10 +88,38 @@ broken. Code that does not build scores 0 with the compiler's output. cargo's
 home is the task's own (`target/cargo-home`), so nothing reaches the next run.
 The proxy gives this task twice the limit of the others.
 
+## The extended code benchmark
+
+The proxy keeps the extended suite's runs in `code-bench-extended.json` next
+to `code-bench.json`, so the cards, histories and deletes stay apart. The
+extended run body carries one extra field, `prompt`: a sentence the runner
+puts after its own prompt, asking for clean, readable code that fits the
+conventions of the codebase. A code benchmark run has no such field, so its
+prompt and results stay comparable with earlier runs.
+
+`tasks/bookmarks` is the first new-repo task: `TASK.md` is the spec and names
+the build and start commands, `hidden/` holds pytest tests that drive the
+service over HTTP, and `reference/` is a working project. At image build
+`prepare_new_repo_task.py` copies the hidden tests to
+`/opt/code-bench/new-repos/bookmarks/hidden` (root's only) and checks with the
+runner's own scoring that the reference passes every hidden test and an empty
+folder passes none; otherwise the build fails.
+
+During a run the folder starts empty apart from `TASK.md`; after opencode the
+hidden tests are laid over it and run with pytest, as user `agent`. The score
+is the hidden tests that pass. The tests start and stop the service themselves
+with the commands `TASK.md` names, so the model's chosen structure is its own.
+
+To check a new-repo task without Docker (a new one, or after changing
+`prepare_new_repo_task.py` or the hidden tests): `python3
+tools/code-bench/prepare_new_repo_task.py tools/code-bench/tasks/<name> <empty
+folder>`. It runs the same checks as the image build, with the local pytest,
+in seconds.
+
 ## Benchmark all models
 
 The proxy activates each installed model in turn (a Strata job, waking the PC
-if needed), runs the four tasks with one key for the whole run, and activates
+if needed), runs the suite's tasks with one key for the whole run, and activates
 the model active before at the end or after a cancel. A model that fails
 keeps its earlier result with the failure noted; without one it gets an error
 row. While the run goes, requests with any other key wait until it ends, like
@@ -104,6 +140,7 @@ untrusted code. It does not reach:
 | the NAS, the home network, the internet, the proxy's web UI | the firewall rejects everything but the relay, Docker's DNS and loopback; the relay forwards only `/v1/*` |
 | the repo task's real commit | no internet; the checkout has no history |
 | the repo task's hidden tests and counted list | `hidden/` and `task.json` are root's only (700/600) |
+| a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | keys other than the run's | the proxy creates one key per run and revokes only that one |
 | files of the runner and of other tasks | user `agent` owns only its own task folder |
 | the scoring | hidden tests only after opencode, `python -I`, a process group of their own; writing without following symlinks (`O_NOFOLLOW`); marker only from stdout |

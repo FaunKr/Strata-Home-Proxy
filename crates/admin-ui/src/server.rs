@@ -26,10 +26,10 @@ use leptos_axum::{
 
 use crate::{
     api::{
-        ApiKeysView, BenchmarkKind, CodeBenchPage, CreatedKey, ForcedRestart, HistoryView,
-        KeepAwakeChoice, KeyModelName, OutputMessage, Overview, PcSetupCommand, RequestLogMessage,
-        Session, SettingValue, SettingsView, Setup, SleepAnswer, StrataJobForm, StrataPage,
-        TransportCheckView, history_csv,
+        ApiKeysView, BenchmarkKind, CodeBenchPage, CodeBenchSuite, CreatedKey, ForcedRestart,
+        HistoryView, KeepAwakeChoice, KeyModelName, OutputMessage, Overview, PcSetupCommand,
+        RequestLogMessage, Session, SettingValue, SettingsView, Setup, SleepAnswer, StrataJobForm,
+        StrataPage, TransportCheckView, history_csv,
     },
     app::{App, shell},
 };
@@ -122,14 +122,16 @@ pub trait Backend: Send + Sync + 'static {
     /// Has Strata write the update summary now, waking the PC first; why
     /// not if it cannot start.
     fn generate_update_summary(&self) -> BoxFuture<'static, Result<(), String>>;
-    /// The code benchmark: its state and each model's last result.
-    fn code_bench(&self) -> BoxFuture<'static, CodeBenchPage>;
-    /// Starts a code benchmark of the active model; a message if it cannot.
-    fn start_code_bench(&self) -> BoxFuture<'static, Result<(), String>>;
-    /// Runs the code benchmark for every installed model in turn; a message if
-    /// it cannot start now.
-    fn start_code_bench_all(&self) -> BoxFuture<'static, Result<(), String>>;
-    fn cancel_code_bench(&self) -> BoxFuture<'static, Result<(), String>>;
+    /// A code benchmark suite: its state and each model's last result.
+    fn code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, CodeBenchPage>;
+    /// Starts a run of the suite with the active model; a message if it
+    /// cannot.
+    fn start_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>>;
+    /// Runs the suite for every installed model in turn; a message if it
+    /// cannot start now.
+    fn start_code_bench_all(&self, suite: CodeBenchSuite)
+    -> BoxFuture<'static, Result<(), String>>;
+    fn cancel_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>>;
     /// Deletes one run of `benchmark`; a message if there is no such run.
     /// Never wakes the PC.
     fn delete_benchmark_run(&self, benchmark: BenchmarkKind, id: u64) -> Result<(), String>;

@@ -24,6 +24,7 @@ os.chmod(_bin, 0o755)
 os.environ["OPENCODE_BIN"] = shutil.copy(HERE / "testdata" / "fake-opencode", _bin)
 os.environ["CARGO_BIN"] = shutil.copy(HERE / "testdata" / "fake-cargo", _bin)
 os.environ["REPO_TASKS_DIR"] = tempfile.mkdtemp()
+os.environ["NEW_REPO_TASKS_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, str(HERE))
 import runner  # noqa: E402
 
@@ -69,6 +70,32 @@ def make_repo_task(name="adder"):
 
 REPO_CHECKOUT = make_repo_task()
 REPO_TASK = {"name": "adder", "title": "Adder", "kind": "repo", "repo": "adder", "files": {"TASK.md": "Add adds and subtracts.\n"}}
+
+
+def make_new_repo_task(name="answer"):
+    """A new-repo task as prepare_new_repo_task.py leaves it: hidden pytest
+    tests under `hidden/`, checked black-box after opencode."""
+    root = Path(os.environ["NEW_REPO_TASKS_DIR"], name)
+    (root / "hidden").mkdir(parents=True)
+    (root / "hidden" / "test_answer.py").write_text(
+        "import os\n\n"
+        "def test_the_answer_file_is_there():\n"
+        "    assert os.path.isfile('solution.py')\n\n"
+        "def test_the_answer_is_42():\n"
+        "    scope = {}\n"
+        "    exec(open('solution.py', encoding='utf-8').read(), scope)\n"
+        "    assert scope['answer']() == 42\n"
+    )
+    return {
+        "name": name,
+        "title": "Answer",
+        "kind": "new-repo",
+        "repo": name,
+        "files": {"TASK.md": "Write solution.py with answer().\n"},
+    }
+
+
+NEW_REPO_TASK = make_new_repo_task()
 
 
 def fake_server(status, body):
@@ -354,6 +381,34 @@ class RunnerTest(unittest.TestCase):
         self.assertNotIn(runner.SCORE_MARK, task["test_output"])
         self.assertIsNone(task["error"])
         self.assertIsNone(self.call("GET", "/runs/current")[1].get("api_key"))
+
+    def test_a_new_repo_task_is_scored_by_its_black_box_tests(self):
+        os.environ["FAKE_SOLUTION"] = "solution.py=def answer():\n    return 42\n"
+        task = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
+        self.assertEqual(
+            (task["kind"], task["passed"], task["total"]), ("new-repo", 2, 2), task
+        )
+        self.assertIn("solution.py", task["files"])
+        self.assertIn("test_answer", task["test_output"])
+        self.assertNotIn(runner.SCORE_MARK, task["test_output"])
+        # Nothing in the folder: the hidden tests fail, and the score is zero.
+        os.environ.pop("FAKE_SOLUTION")
+        second = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
+        self.assertEqual((second["passed"], second["total"]), (0, 2), second)
+
+    def test_the_extended_prompt_asks_for_code_that_fits_the_codebase(self):
+        note = (
+            "Write clean, readable code that fits the conventions of the "
+            "codebase and change nothing the task does not need."
+        )
+        extended = self.opencode_args(prompt=note)
+        prompt = next(a for a in extended["args"] if "TASK.md" in a)
+        self.assertIn("fits the conventions of the codebase", prompt)
+        self.assertIn("clean, readable code", prompt)
+        # A code benchmark run gets no such instruction.
+        plain = self.opencode_args()
+        prompt = next(a for a in plain["args"] if "TASK.md" in a)
+        self.assertNotIn("fits the conventions of the codebase", prompt)
 
     def opencode_args(self, **extra):
         """What the faked opencode got in a run with `extra`: its arguments

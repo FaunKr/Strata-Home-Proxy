@@ -117,6 +117,10 @@ jobs:
           lookup-only: ${{ github.event_name == 'push' }}
       - if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'
         run: npm install -g eslint@10.1.0
+      # The code benchmark's new-repo hidden tests run pytest; check.sh
+      # refuses a full run without it.
+      - if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'
+        run: python3 -c 'import pytest' 2>/dev/null || scripts/install-pytest.sh
       # check.sh runs the tests with it, at the version .config/nextest.toml pins.
       - id: nextest
         if: needs.changes.outputs.cargo == 'true' && (github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true')

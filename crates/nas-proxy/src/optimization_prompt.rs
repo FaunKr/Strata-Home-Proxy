@@ -34,7 +34,12 @@ pub async fn prompt(state: &Arc<AppState>, model: &str) -> Result<String, String
         None
     };
     let speed = state.strata.benchmarks.runs_of(model);
-    let code = state.code_bench.runs_of(model);
+    let code = state
+        .code_bench
+        .runs_of(crate::code_bench::Suite::Code, model);
+    let extended = state
+        .code_bench
+        .runs_of(crate::code_bench::Suite::Extended, model);
     let learned = info
         .models
         .iter()
@@ -42,18 +47,20 @@ pub async fn prompt(state: &Arc<AppState>, model: &str) -> Result<String, String
         .and_then(|m| m.expert_profiles.as_ref())
         .and_then(|p| p.active.as_deref())
         .and_then(|name| state.expert_learning.learned_tokens(model, name));
-    build(&info, model, &speed, &code, read_at, learned)
+    build(&info, model, &speed, &code, &extended, read_at, learned)
 }
 
-/// The prompt for installed model `id` from `info` and the model's speed
-/// and code benchmark runs, newest first; `read_at` is when `info` was
-/// read, if not just now; `learned` the tokens the model's active learned
-/// expert profile learned from, as the proxy counted them.
+/// The prompt for installed model `id` from `info` and the model's speed,
+/// code benchmark and extended code benchmark runs, newest first; `read_at`
+/// is when `info` was read, if not just now; `learned` the tokens the
+/// model's active learned expert profile learned from, as the proxy counted
+/// them.
 pub fn build(
     info: &StrataInfo,
     id: &str,
     speed: &[SpeedRun],
     code: &[CodeBenchRun],
+    extended: &[CodeBenchRun],
     read_at: Option<u64>,
     learned: Option<u64>,
 ) -> Result<String, String> {
@@ -196,6 +203,8 @@ pub fn build(
     runs_lines(out, speed.iter().map(speed_line));
     let _ = writeln!(out, "\n### Code benchmark\n");
     runs_lines(out, code.iter().map(code_line));
+    let _ = writeln!(out, "\n### Extended code benchmark\n");
+    runs_lines(out, extended.iter().map(code_line));
     answer_lines(out, model);
     Ok(text)
 }
@@ -878,10 +887,11 @@ fn code_line(run: &CodeBenchRun) -> String {
             1 => ", 1 earlier test broken".into(),
             n => format!(", {n} earlier tests broken"),
         };
-        format!(
-            "{score} of {total} hidden tests passed over {} programming tasks with opencode{broken}",
-            run.tasks.len()
-        )
+        let tasks = match run.tasks.len() {
+            1 => "1 programming task".to_string(),
+            n => format!("{n} programming tasks"),
+        };
+        format!("{score} of {total} hidden tests passed over {tasks} with opencode{broken}")
     } else {
         failed_text(run.error.as_deref())
     };

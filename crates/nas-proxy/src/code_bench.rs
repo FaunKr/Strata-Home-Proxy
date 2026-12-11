@@ -80,8 +80,8 @@ impl Suite {
         }
     }
 
-    /// How the start refuses another run: "the code benchmark", "the extended
-    /// code benchmark".
+    /// The suite's name without an article: "code benchmark", "extended code
+    /// benchmark".
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Code => "code benchmark",
@@ -1316,8 +1316,9 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
 }
 
 /// A run the proxy lost, e.g. by a restart, goes on: follow it again as the
-/// suite it was started with (`last_suite`, from the key's time), not as the
-/// suite whose start arrives now. Answers why the start stops there.
+/// suite it was started with (`last_suite`, from the run the proxy followed
+/// last), not as the suite whose start arrives now. Answers why the start
+/// stops there.
 async fn follow_lost(state: &Arc<AppState>, url: &str) -> Option<String> {
     let run = current(state, url).await?;
     if run.state != CodeBenchState::Running {

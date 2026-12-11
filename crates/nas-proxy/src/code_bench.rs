@@ -161,6 +161,8 @@ struct Task {
     /// `typescript`, which picks the linters the runner runs.
     language: &'static str,
     kind: Kind,
+    /// Package names the registry relay refuses, such as the project's own.
+    refused_packages: &'static [&'static str],
     /// Its time limit, in multiples of the per-task limit.
     limit_factor: u32,
 }
@@ -199,6 +201,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/roman/reference/roman.py"),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     Task {
@@ -216,6 +219,7 @@ const TASKS: [Task; 4] = [
                 ),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     Task {
@@ -231,6 +235,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/lru-cache/reference/lru-cache.py"),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     // A change in Rust in a large codebase takes a local model far longer.
@@ -240,6 +245,7 @@ const TASKS: [Task; 4] = [
         task: include_str!("../../../tools/code-bench/tasks/pc-force-endpoints/TASK.md"),
         language: "rust",
         kind: Kind::Repo,
+        refused_packages: &[],
         limit_factor: 2,
     },
 ];
@@ -256,6 +262,7 @@ const EXTENDED_TASKS: [Task; 1] = [Task {
             include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
         )],
     },
+    refused_packages: &[],
     limit_factor: 1,
 }];
 
@@ -1341,6 +1348,12 @@ async fn post_run(
                     task["files"] = json!({"TASK.md": t.task});
                     task["reference"] = reference_json(reference);
                 }
+            }
+            if suite == Suite::Extended {
+                // Only extended tasks may use the registry relay, and each
+                // names the packages it refuses.
+                task["registry"] = json!(true);
+                task["refused_packages"] = json!(t.refused_packages);
             }
             task
         })

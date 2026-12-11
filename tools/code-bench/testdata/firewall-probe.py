@@ -27,10 +27,12 @@ def listener():
 
 
 relay, relay_port = listener()
+registry, registry_port = listener()
 other, other_port = listener()
 api, api_port = listener()
 runner.AGENT_USER = "nobody"
 runner.RELAY_ADDR = f"127.0.0.1:{relay_port}"
+runner.REGISTRY_ADDR = f"127.0.0.1:{registry_port}"
 runner.LISTEN = f"0.0.0.0:{api_port}"
 problem = runner.set_firewall()
 
@@ -104,6 +106,7 @@ print(
         {
             "problem": problem,
             "agent_relay": reaches(relay_port, "nobody"),
+            "agent_registry": reaches(registry_port, "nobody"),
             "agent_other": reaches(other_port, "nobody"),
             "agent_api": reaches(api_port, "nobody"),
             "agent_own_server": serves_itself("nobody"),

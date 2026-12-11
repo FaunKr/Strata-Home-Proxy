@@ -42,7 +42,7 @@ import time
 from collections import Counter
 from difflib import unified_diff
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 LISTEN = os.environ.get("LISTEN_ADDR", "0.0.0.0:8096")
 # Where opencode reaches the proxy, e.g. http://host.docker.internal:8080.
@@ -95,10 +95,63 @@ FIREWALL_CHAIN = "CODEBENCH_AGENT"
 # Where opencode reaches the proxy: a relay in the runner that passes on the
 # OpenAI endpoint (/v1) only, so the agent cannot reach the proxy's web UI.
 RELAY_ADDR = os.environ.get("RELAY_ADDR", "127.0.0.1:8097")
+# Where an extended task's pip, npm and cargo reach the registry relay. The
+# relay fetches from the registries below over HTTPS; every address is fixed
+# here, never taken from a request. A test points them at its fake registry.
+REGISTRY_ADDR = os.environ.get("REGISTRY_ADDR", "127.0.0.1:8098")
+PYPI_URL = os.environ.get("PYPI_URL", "https://pypi.org").rstrip("/")
+PYPI_FILES_URL = os.environ.get("PYPI_FILES_URL", "https://files.pythonhosted.org").rstrip("/")
+NPM_URL = os.environ.get("NPM_URL", "https://registry.npmjs.org").rstrip("/")
+CRATES_INDEX_URL = os.environ.get("CRATES_INDEX_URL", "https://index.crates.io").rstrip("/")
+CRATES_DOWNLOAD_URL = os.environ.get("CRATES_DOWNLOAD_URL", "https://static.crates.io/crates").rstrip("/")
+# The registry relay's own limits: an upstream that does not answer, and an
+# answer too large for a task's package.
+REGISTRY_TIMEOUT = int(os.environ.get("REGISTRY_TIMEOUT_SECS", "30"))
+REGISTRY_MAX_BYTES = int(os.environ.get("REGISTRY_MAX_BYTES", str(64 * 1024 * 1024)))
 # Docker's own DNS in a user-defined network.
 DOCKER_DNS = "127.0.0.11"
 # Why runs are refused, e.g. the firewall could not be set.
 PROBLEM = None
+
+
+def package_key(name):
+    """A package name as registries compare it: PyPI and crates.io treat
+    hyphens, underscores and dots alike, and none of them is case-sensitive."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+class RegistryState:
+    """Whether the registry relay may answer now, and which package names the
+    running task refuses. Only one task runs at a time, so the running task
+    sets it; without one, or for a task the run body did not mark, the relay
+    answers 403 and fetches nothing."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._allowed = False
+        self._refused = set()
+
+    def begin(self, allowed, refused):
+        with self._lock:
+            self._allowed = allowed
+            self._refused = {package_key(name) for name in refused}
+
+    def end(self):
+        with self._lock:
+            self._allowed = False
+            self._refused = set()
+
+    def allowed(self):
+        with self._lock:
+            return self._allowed
+
+    def refuses(self, name):
+        with self._lock:
+            return self._allowed and package_key(name) in self._refused
+
+
+REGISTRY = RegistryState()
+
 
 # Runs the hidden tests and prints how many passed on a line of its own, so
 # whatever the tested code prints does not count. Started isolated (`-I`),
@@ -281,6 +334,35 @@ def config(model, api_key, context):
     }
 
 
+def registry_env(folder):
+    """What points pip, npm and cargo in `folder` at the registry relay. Only
+    a task the run body marked gets it; the code benchmark's tasks keep their
+    own environment."""
+    host, _, _ = REGISTRY_ADDR.rpartition(":")
+    base = f"http://{REGISTRY_ADDR}"
+    return {
+        "PIP_INDEX_URL": f"{base}/simple/",
+        "PIP_TRUSTED_HOST": host,
+        "NPM_CONFIG_REGISTRY": f"{base}/npm/",
+        "CARGO_HOME": os.path.join(folder, "target", "cargo-home"),
+    }
+
+
+def configure_registry(folder):
+    """Cargo's source replacement for the relay, in the CARGO_HOME of its own
+    that `registry_env` names. pip and npm read their relay from the
+    environment alone."""
+    write(
+        folder,
+        "target/cargo-home/config.toml",
+        "[source.crates-io]\n"
+        'replace-with = "registry-relay"\n'
+        "\n"
+        "[source.registry-relay]\n"
+        f'registry = "sparse+http://{REGISTRY_ADDR}/index/"\n',
+    )
+
+
 class Stats:
     """What opencode's JSON events tell about the model's work."""
 
@@ -425,14 +507,19 @@ class Run:
         self.update(i, state="running")
         spec = self.specs[name]
         folder = tempfile.mkdtemp(prefix=f"code-bench-{name}-", dir=WORK_DIR)
+        REGISTRY.begin(spec["registry"], spec["refused_packages"])
         try:
             if spec["kind"] == "repo":
                 copy_checkout(spec["repo"], folder)
             for path, text in spec["files"].items():
                 write(folder, path, text)
             write(folder, "opencode.json", json.dumps(config(self.model, self.api_key, self.context)))
+            if spec["registry"]:
+                configure_registry(folder)
             give_to_agent(folder)
             env = cargo_env(folder) if spec["kind"] == "repo" else {}
+            if spec["registry"]:
+                env.update(registry_env(folder))
             stats, secs, timed_out, error = self.opencode(i, folder, spec["timeout"], env)
             if self.cancelled:
                 self.update(i, state="cancelled")
@@ -491,6 +578,7 @@ class Run:
                 error=error,
             )
         finally:
+            REGISTRY.end()
             shutil.rmtree(folder, ignore_errors=True)
 
     def opencode(self, i, folder, timeout, task_env):
@@ -615,12 +703,12 @@ def give_to_agent(folder):
             os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid, follow_symlinks=False)
 
 
-def firewall_rules(uid, relay_ip, relay_port, api_port):
+def firewall_rules(uid, relay_ip, relay_port, registry_ip, registry_port, api_port):
     """iptables commands that let the agent reach the relay to the proxy's
-    /v1, Docker's DNS and servers on loopback (a task's own tests start
-    them), and nothing else: not the runner's API, the proxy, the NAS, the
-    home network or the internet, from which a public task's solution could
-    be fetched."""
+    /v1, the registry relay, Docker's DNS and servers on loopback (a task's
+    own tests start them), and nothing else: not the runner's API, the proxy,
+    the NAS, the home network or the internet, from which a public task's
+    solution could be fetched."""
     chain = ["iptables", "-w"]
     return [
         chain + ["-N", FIREWALL_CHAIN],
@@ -628,6 +716,10 @@ def firewall_rules(uid, relay_ip, relay_port, api_port):
         chain + ["-A", FIREWALL_CHAIN, "-d", DOCKER_DNS, "-p", "udp", "--dport", "53", "-j", "ACCEPT"],
         chain + ["-A", FIREWALL_CHAIN, "-d", DOCKER_DNS, "-p", "tcp", "--dport", "53", "-j", "ACCEPT"],
         chain + ["-A", FIREWALL_CHAIN, "-d", relay_ip, "-p", "tcp", "--dport", str(relay_port), "-j", "ACCEPT"],
+        chain + [
+            "-A", FIREWALL_CHAIN, "-d", registry_ip, "-p", "tcp",
+            "--dport", str(registry_port), "-j", "ACCEPT",
+        ],
         # The runner's API listens on every address, the container's own
         # included, which loopback carries too.
         chain + ["-A", FIREWALL_CHAIN, "-p", "tcp", "--dport", str(api_port), "-j", "REJECT"],
@@ -643,6 +735,12 @@ def relay_address():
     return socket.gethostbyname(host), int(port)
 
 
+def registry_address():
+    """The registry relay's IP and port, from REGISTRY_ADDR."""
+    host, _, port = REGISTRY_ADDR.rpartition(":")
+    return socket.gethostbyname(host), int(port)
+
+
 def set_firewall():
     """Sets the agent's firewall; why it failed, or None."""
     user = agent()
@@ -650,11 +748,18 @@ def set_firewall():
         return None
     try:
         relay_ip, relay_port = relay_address()
+        registry_ip, registry_port = registry_address()
         ipaddress.ip_address(relay_ip)
+        ipaddress.ip_address(registry_ip)
     except (OSError, ValueError) as e:
-        return f"The relay address in RELAY_ADDR ({RELAY_ADDR}) does not resolve: {e}"
+        return (
+            f"The relay addresses in RELAY_ADDR ({RELAY_ADDR}) and REGISTRY_ADDR "
+            f"({REGISTRY_ADDR}) do not resolve: {e}"
+        )
     api_port = int(LISTEN.rpartition(":")[2])
-    for rule in firewall_rules(user.pw_uid, relay_ip, relay_port, api_port):
+    for rule in firewall_rules(
+        user.pw_uid, relay_ip, relay_port, registry_ip, registry_port, api_port
+    ):
         # A restarted container may have the chain already.
         if rule[2] == "-N" and run_quietly(rule[:2] + ["-L", FIREWALL_CHAIN]):
             continue
@@ -1212,10 +1317,13 @@ def cargo_env(folder):
 def run_as_agent(args, folder, timeout, env=None):
     """Runs a command in the task folder as the agent, in a process group of
     its own; its output, its exit code (None when it ran out of time)."""
+    merged = dict(os.environ, **(env or {}))
+    if REGISTRY.allowed():
+        merged.update(registry_env(folder))
     process = subprocess.Popen(
         args,
         cwd=folder,
-        env=agent_env(dict(os.environ, **(env or {}))),
+        env=agent_env(merged),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -1342,9 +1450,27 @@ def files_map(value):
     return files
 
 
+def refused_packages(value):
+    """The package names a task's registry relay refuses, checked: a list of
+    non-empty names."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"bad refused_packages {value!r}")
+    names = []
+    for name in value:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"bad refused package {name!r}")
+        names.append(name.strip())
+    return names
+
+
 def task_spec(t, timeout):
     """A task of the proxy's run body, checked."""
     kind = str(t.get("kind") or "files")
+    registry = t.get("registry", False)
+    if not isinstance(registry, bool):
+        raise ValueError(f"bad registry marker {registry!r}")
     spec = {
         "name": str(t["name"]),
         "title": str(t.get("title") or t["name"]),
@@ -1354,6 +1480,10 @@ def task_spec(t, timeout):
         # The task's language picks its linters; without one, every language
         # found in the folder counts. A repo task's own file names it.
         "language": t.get("language"),
+        # Only a task the run body marks may use the registry relay, and it
+        # names the packages the relay refuses.
+        "registry": registry,
+        "refused_packages": refused_packages(t.get("refused_packages")),
     }
     if spec["language"] is not None:
         spec["language"] = str(spec["language"])
@@ -1430,6 +1560,155 @@ class Runner:
 RUNNER = Runner()
 
 
+def registry_route(path):
+    """The fixed upstream URL for a registry relay path and its kind, or
+    (None, None). The upstream comes from the configuration above, never from
+    the request."""
+    routes = (
+        ("/simple", PYPI_URL, "pypi"),
+        ("/files", PYPI_FILES_URL, "pypi-file"),
+        ("/npm", NPM_URL, "npm"),
+        ("/index", CRATES_INDEX_URL, "crates-index"),
+        ("/crates", CRATES_DOWNLOAD_URL, "crates-download"),
+    )
+    for prefix, base, kind in routes:
+        if path == prefix or path.startswith(prefix + "/"):
+            # PyPI's index lives under /simple on its own host; the other
+            # upstreams are a host (or a folder) plus the path after the
+            # relay's prefix.
+            rest = path if prefix == "/simple" else path[len(prefix):]
+            return base + rest, kind
+    return None, None
+
+
+def registry_package(kind, path):
+    """The package a registry relay path names, for the task's refused names."""
+    if kind == "pypi":
+        rest = path[len("/simple"):] if path.startswith("/simple") else path
+        return unquote(rest.strip("/").split("/", 1)[0])
+    if kind == "pypi-file":
+        name = unquote(path.rsplit("/", 1)[-1])
+        found = re.match(r"^(.+?)-\d", name)
+        return found.group(1) if found else name.split("-", 1)[0]
+    if kind == "npm":
+        rest = path[len("/npm"):] if path.startswith("/npm") else path
+        return unquote(rest.strip("/").split("/-/", 1)[0])
+    if kind == "crates-index":
+        return unquote(path.rstrip("/").rsplit("/", 1)[-1])
+    if kind == "crates-download":
+        rest = path[len("/crates"):] if path.startswith("/crates") else path
+        return unquote(rest.strip("/").split("/", 1)[0])
+    return ""
+
+
+def rewrite_registry(kind, text):
+    """`text` with the registries' file and tarball URLs pointing back at the
+    relay. The public URLs are rewritten too, since a test's fake registry
+    answers with the real ones."""
+    base = f"http://{REGISTRY_ADDR}"
+    if kind == "pypi":
+        pairs = [(PYPI_FILES_URL, base + "/files"), ("https://files.pythonhosted.org", base + "/files")]
+    elif kind == "npm":
+        pairs = [(NPM_URL, base + "/npm"), ("https://registry.npmjs.org", base + "/npm")]
+    elif kind == "crates-index":
+        pairs = [
+            (CRATES_DOWNLOAD_URL, base + "/crates"),
+            ("https://static.crates.io/crates", base + "/crates"),
+        ]
+    else:
+        return text
+    for old, new in pairs:
+        if old and old != new:
+            text = text.replace(old, new)
+    return text
+
+
+def textual(content_type):
+    """Whether an answer may carry registry URLs to rewrite."""
+    content_type = (content_type or "").lower()
+    return any(word in content_type for word in ("text/", "json", "html", "xml"))
+
+
+class RegistryRelay(BaseHTTPRequestHandler):
+    """Mirrors PyPI, npm and crates.io over plain HTTP for an extended task's
+    pip, npm and cargo. It fetches from the fixed registries above over HTTPS
+    and rewrites their file and tarball URLs to itself. A task the run body did
+    not mark, and a package its task refuses, get 403 and no upstream call."""
+
+    def registry(self):
+        if not REGISTRY.allowed():
+            self.plain(
+                403,
+                "The registry relay is only available in extended code benchmark tasks.\n",
+            )
+            return
+        split = urlsplit(self.path)
+        target, kind = registry_route(split.path)
+        if kind is None:
+            self.plain(404, "not found\n")
+            return
+        package = registry_package(kind, split.path)
+        if package and REGISTRY.refuses(package):
+            self.plain(
+                403, f'The package "{package}" is not available in this benchmark.\n'
+            )
+            return
+        if split.query:
+            target += "?" + split.query
+        url = urlsplit(target)
+        conn_class = (
+            http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        )
+        conn = conn_class(url.hostname, url.port, timeout=REGISTRY_TIMEOUT)
+        headers = {"Accept": self.headers.get("accept") or "*/*"}
+        if self.headers.get("range"):
+            headers["Range"] = self.headers["range"]
+        try:
+            path = url.path or "/"
+            if url.query:
+                path += "?" + url.query
+            conn.request(self.command, path, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read(REGISTRY_MAX_BYTES + 1)
+        except OSError as e:
+            self.plain(502, f"The registry upstream does not answer: {e}\n")
+            return
+        finally:
+            conn.close()
+        if len(data) > REGISTRY_MAX_BYTES:
+            self.plain(
+                502, f"The registry answer is larger than {REGISTRY_MAX_BYTES} bytes.\n"
+            )
+            return
+        content_type = resp.getheader("content-type") or "application/octet-stream"
+        if kind in ("pypi", "npm", "crates-index") and textual(content_type):
+            data = rewrite_registry(kind, data.decode("utf-8", "replace")).encode()
+        self.send_response(resp.status, resp.reason)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(data)))
+        for name in ("etag", "last-modified"):
+            value = resp.getheader(name)
+            if value:
+                self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def plain(self, code, text):
+        data = text.encode()
+        self.send_response(code)
+        self.send_header("content-type", "text/plain; charset=utf-8")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    do_GET = do_HEAD = registry
+
+    def log_message(self, fmt, *args):
+        pass
+
+
 class Relay(BaseHTTPRequestHandler):
     """Passes opencode's requests to the proxy's OpenAI endpoint (/v1) and
     nothing else, streaming the answer."""
@@ -1477,6 +1756,13 @@ class Relay(BaseHTTPRequestHandler):
 def serve_relay():
     host, _, port = RELAY_ADDR.rpartition(":")
     server = ThreadingHTTPServer((host, int(port)), Relay)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def serve_registry():
+    host, _, port = REGISTRY_ADDR.rpartition(":")
+    server = ThreadingHTTPServer((host, int(port)), RegistryRelay)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -1532,6 +1818,7 @@ def main():
     if PROBLEM:
         sys.stderr.write(f"code-bench: {PROBLEM}\n")
     serve_relay()
+    serve_registry()
     host, _, port = LISTEN.rpartition(":")
     server = ThreadingHTTPServer((host or "0.0.0.0", int(port)), Handler)
     sys.stderr.write(f"code-bench: listening on {LISTEN}, proxy at {PROXY_URL}\n")

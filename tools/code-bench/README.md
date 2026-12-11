@@ -30,12 +30,23 @@ For this a second container, `code-bench`, runs on the NAS next to the proxy:
   opencode and the hidden tests run as user `agent` in this container, not on
   the NAS. At start the runner (root) sets up a firewall for `agent` only:
   allowed are a relay in the runner (`RELAY_ADDR`, 127.0.0.1:8097) that
-  forwards only `/v1` to the proxy (`PROXY_URL`), not its web UI, Docker's
-  DNS, and loopback except the runner's API port, so the tests' own servers
-  work. Everything else is rejected, the internet included: the repo is
-  public, so with internet the repo task could be solved by fetching the real
-  commit. For this the container needs `NET_ADMIN`; without it the runner
+  forwards only `/v1` to the proxy (`PROXY_URL`), not its web UI, the
+  **registry relay** (`REGISTRY_ADDR`, 127.0.0.1:8098, extended tasks only),
+  Docker's DNS, and loopback except the runner's API port, so the tests' own
+  servers work. Everything else is rejected, the internet included: the repo
+  is public, so with internet the repo task could be solved by fetching the
+  real commit. For this the container needs `NET_ADMIN`; without it the runner
   refuses runs and the card names the reason.
+- The registry relay is a plain HTTP mirror for an extended task's pip, npm
+  and cargo: PyPI's simple index and files, npm's metadata and tarballs and
+  crates.io's sparse index and downloads. It fetches only from the fixed
+  registries in the runner's configuration over HTTPS, with the timeouts and
+  answer size it bounds, and rewrites their file and tarball URLs to itself.
+  pip, npm and cargo in the task folder point at it. Only a task the run body
+  marks may use it; the code benchmark's tasks are not marked and get no such
+  environment. A task may name packages the relay refuses; a request for one
+  answers 403 with a body naming the package as not available in this
+  benchmark.
 - Before each run and on each request to `/health` the runner checks that it
   really is the proxy that answers under `PROXY_URL` (its login page, which
   never wakes the PC). If another service answers there, or none, it refuses
@@ -193,8 +204,9 @@ untrusted code. It does not reach:
 | What | Protected by |
 | --- | --- |
 | the runner's API (cancelling or starting runs) | user `agent`, the firewall rejects the API port |
-| the NAS, the home network, the internet, the proxy's web UI | the firewall rejects everything but the relay, Docker's DNS and loopback; the relay forwards only `/v1/*` |
+| the NAS, the home network, the internet, the proxy's web UI | the firewall rejects everything but the two relays, Docker's DNS and loopback; the `/v1` relay forwards only `/v1/*`, the registry relay only its fixed registries |
 | the repo task's real commit | no internet; the checkout has no history |
+| the repo task's real fix on a registry | the registry relay refuses the task's package names (403, naming the package); the firewall opens only the relay's port |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |

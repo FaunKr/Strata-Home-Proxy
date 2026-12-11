@@ -270,6 +270,10 @@ _Avoid_: Rust task (except as a title), real task, bug task
 A task that builds a project from a written spec: TASK.md names the build and start commands, and hidden tests check the result black-box through them, whatever structure the model chose.
 _Avoid_: greenfield task, from-scratch task
 
+**Registry relay**:
+The plain HTTP mirror in the code-bench container that an extended task's pip, npm and cargo install from: it fetches PyPI's simple index and files, npm's metadata and tarballs and crates.io's sparse index and downloads over HTTPS and rewrites their file and tarball URLs to itself. A task may name packages it refuses; a request for one answers 403 with a body naming the package as not available in this benchmark. Only extended tasks may use it, so the code benchmark's tasks stay offline.
+_Avoid_: package proxy, registry cache, mirror (alone)
+
 **Judge**:
 The OpenAI-compatible model set under Strata → Connection (`CODE_BENCH_JUDGE_URL`, `CODE_BENCH_JUDGE_KEY`, `CODE_BENCH_JUDGE_MODEL`; the "OpenCode Go" preset fills its base URL) that grades each task's change on a fixed rubric. After a task ends, the proxy asks it once, at temperature 0, with the brief, the reference (one possible solution, for orientation) and the change; the judge's key never reaches the runner. None set, a network or HTTP error or an unreadable answer leaves the task without a score and the run goes on.
 _Avoid_: grader, critic

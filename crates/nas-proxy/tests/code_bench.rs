@@ -2421,6 +2421,37 @@ async fn a_new_repo_task_sends_its_reference_solution() {
 }
 
 #[tokio::test]
+async fn the_extended_benchmark_marks_its_tasks_for_the_registry_relay() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let extended = runner.started.lock().unwrap().last().cloned().unwrap();
+    let tasks = extended["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty(), "{extended}");
+    for task in tasks {
+        assert_eq!(task["registry"], true, "{task}");
+        assert!(task["refused_packages"].is_array(), "{task}");
+    }
+    assert_eq!(
+        b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+    // The code benchmark's tasks stay offline: no marker, no refused list.
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    let code = runner.started.lock().unwrap().last().cloned().unwrap();
+    let tasks = code["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty(), "{code}");
+    for task in tasks {
+        assert!(task.get("registry").is_none(), "{task}");
+        assert!(task.get("refused_packages").is_none(), "{task}");
+    }
+}
+
+#[tokio::test]
 async fn the_extended_prompt_asks_for_code_that_fits_the_codebase() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;

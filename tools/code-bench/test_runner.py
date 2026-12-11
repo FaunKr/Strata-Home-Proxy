@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -159,11 +160,31 @@ class RunnerTest(unittest.TestCase):
         Thread(target=cls.server.serve_forever, daemon=True).start()
         # The proxy's sign-in page, as the runner checks PROXY_URL with it.
         cls.proxy, runner.PROXY_URL = fake_server(200, b"<html><title>Strata Proxy</title></html>")
+        # The upstream registries, in one fake server, and the relay in front.
+        cls.fake_registry = subprocess.Popen(
+            [sys.executable, "-I", str(HERE / "testdata" / "fake-registry")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        fake = f"http://127.0.0.1:{int(cls.fake_registry.stdout.readline().strip())}"
+        runner.PYPI_URL = fake + "/pypi"
+        runner.PYPI_FILES_URL = fake + "/pypi-files"
+        runner.NPM_URL = fake + "/npm"
+        runner.CRATES_INDEX_URL = fake + "/crates-index"
+        runner.CRATES_DOWNLOAD_URL = fake + "/crates-download"
+        cls.registry = ThreadingHTTPServer(("127.0.0.1", 0), runner.RegistryRelay)
+        cls.registry_url = f"http://127.0.0.1:{cls.registry.server_port}"
+        runner.REGISTRY_ADDR = f"127.0.0.1:{cls.registry.server_port}"
+        Thread(target=cls.registry.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.proxy.shutdown()
+        cls.registry.shutdown()
+        cls.fake_registry.terminate()
+        cls.fake_registry.wait(timeout=10)
 
     def setUp(self):
         os.environ.pop("FAKE_MODE", None)
@@ -180,6 +201,13 @@ class RunnerTest(unittest.TestCase):
                 return resp.status, json.load(resp)
         except urllib.error.HTTPError as e:
             return e.code, json.load(e)
+
+    def registry_get(self, path):
+        try:
+            with urllib.request.urlopen(self.registry_url + path) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
 
     def run_tasks(self, tasks, timeout=60, **extra):
         code, run = self.call(
@@ -236,14 +264,19 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("does not answer", problem)
 
     def test_the_firewall_lets_the_agent_reach_the_relay_dns_and_loopback_only(self):
-        rules = [" ".join(r) for r in runner.firewall_rules(1001, "127.0.0.1", 8097, 8096)]
+        rules = [
+            " ".join(r)
+            for r in runner.firewall_rules(1001, "127.0.0.1", 8097, "127.0.0.1", 8098, 8096)
+        ]
         chain = runner.FIREWALL_CHAIN
         allow_relay = f"iptables -w -A {chain} -d 127.0.0.1 -p tcp --dport 8097 -j ACCEPT"
+        allow_registry = f"iptables -w -A {chain} -d 127.0.0.1 -p tcp --dport 8098 -j ACCEPT"
         block_api = f"iptables -w -A {chain} -p tcp --dport 8096 -j REJECT"
         allow_lo = f"iptables -w -A {chain} -o lo -j ACCEPT"
         block_rest = f"iptables -w -A {chain} -j REJECT"
         # In this order: the API's port before loopback, everything else last.
-        self.assertLess(rules.index(allow_relay), rules.index(block_api))
+        self.assertLess(rules.index(allow_relay), rules.index(allow_registry))
+        self.assertLess(rules.index(allow_registry), rules.index(block_api))
         self.assertLess(rules.index(block_api), rules.index(allow_lo))
         self.assertLess(rules.index(allow_lo), rules.index(block_rest))
         self.assertEqual(rules[-1], f"iptables -w -A OUTPUT -m owner --uid-owner 1001 -j {chain}")
@@ -269,6 +302,7 @@ class RunnerTest(unittest.TestCase):
             {
                 "problem": None,
                 "agent_relay": True,
+                "agent_registry": True,
                 # Loopback is open to the agent, for a task's own servers;
                 # the runner's API is not.
                 "agent_other": True,
@@ -278,6 +312,20 @@ class RunnerTest(unittest.TestCase):
                 "root_other": True,
             },
         )
+
+    @unittest.skipUnless(
+        os.geteuid() == 0 and shutil.which("unshare") and shutil.which("iptables") and shutil.which("ip"),
+        "needs root, unshare, iptables and ip for a network namespace",
+    )
+    def test_the_agent_reaches_the_registry_relay_through_the_firewall(self):
+        out = subprocess.run(
+            ["unshare", "--net", sys.executable, "-I", str(HERE / "testdata" / "firewall-probe.py")],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(json.loads(out.stdout)["agent_registry"], out.stdout)
 
     def test_links_the_agent_leaves_are_not_followed(self):
         target = Path(os.environ["WORK_DIR"], "outside.py")
@@ -336,6 +384,98 @@ class RunnerTest(unittest.TestCase):
             runner.PROXY_URL = proxy_url
             upstream.shutdown()
             relay_server.shutdown()
+
+    def test_the_registry_relay_serves_an_allowed_package(self):
+        runner.REGISTRY.begin(True, [])
+        try:
+            code, body = self.registry_get("/simple/double/")
+            self.assertEqual(code, 200)
+            self.assertIn(b"double-1.0.tar.gz", body)
+            code, body = self.registry_get("/files/packages/double-1.0.tar.gz")
+            self.assertEqual((code, body), (200, b"double sdist\n"))
+            code, body = self.registry_get("/npm/double")
+            self.assertEqual((code, json.loads(body)["name"]), (200, "double"))
+            code, body = self.registry_get("/npm/double/-/double-1.0.0.tgz")
+            self.assertEqual((code, body), (200, b"double tarball\n"))
+            code, body = self.registry_get("/index/do/ub/double")
+            self.assertEqual((code, json.loads(body)["vers"]), (200, "1.0.0"))
+            code, body = self.registry_get("/crates/double/double-1.0.0.crate")
+            self.assertEqual((code, body), (200, b"double crate\n"))
+        finally:
+            runner.REGISTRY.end()
+
+    def test_the_registry_relay_rewrites_file_urls_to_itself(self):
+        runner.REGISTRY.begin(True, [])
+        try:
+            code, body = self.registry_get("/simple/double/")
+            html = body.decode()
+            self.assertEqual(code, 200, html)
+            self.assertIn(
+                f'href="{self.registry_url}/files/packages/double-1.0.tar.gz"', html
+            )
+            self.assertNotIn("files.pythonhosted.org", html)
+            code, body = self.registry_get("/npm/double")
+            metadata = json.loads(body)
+            self.assertEqual(
+                metadata["versions"]["1.0.0"]["dist"]["tarball"],
+                f"{self.registry_url}/npm/double/-/double-1.0.0.tgz",
+            )
+            code, body = self.registry_get("/index/config.json")
+            self.assertEqual(json.loads(body)["dl"], f"{self.registry_url}/crates")
+        finally:
+            runner.REGISTRY.end()
+
+    def test_the_registry_relay_refuses_a_tasks_own_package_with_a_reason(self):
+        runner.REGISTRY.begin(True, ["double"])
+        try:
+            for path in (
+                "/simple/double/",
+                "/files/packages/double-1.0.tar.gz",
+                "/npm/double",
+                "/npm/double/-/double-1.0.0.tgz",
+                "/index/do/ub/double",
+                "/crates/double/double-1.0.0.crate",
+            ):
+                with self.subTest(path=path):
+                    code, body = self.registry_get(path)
+                    text = body.decode()
+                    self.assertEqual(code, 403, path)
+                    self.assertIn('"double"', text, path)
+                    self.assertIn("not available in this benchmark", text, path)
+        finally:
+            runner.REGISTRY.end()
+
+    def test_the_registry_relay_is_off_for_a_task_not_marked_for_it(self):
+        runner.REGISTRY.begin(False, [])
+        try:
+            code, body = self.registry_get("/simple/double/")
+        finally:
+            runner.REGISTRY.end()
+        self.assertEqual(code, 403)
+        self.assertIn("extended code benchmark", body.decode())
+
+    def test_a_task_marked_for_the_registry_relay_points_its_tools_at_it(self):
+        seen = {}
+        original = runner.score
+
+        def keep(folder, hidden):
+            seen.update(json.loads(Path(folder, "target", "fake-args.json").read_text()))
+            return original(folder, hidden)
+
+        runner.score = keep
+        try:
+            self.run_tasks([dict(TASK, registry=True, refused_packages=["double"])])
+        finally:
+            runner.score = original
+        env = seen["env"]
+        relay = f"http://{runner.REGISTRY_ADDR}"
+        self.assertEqual(env["PIP_INDEX_URL"], relay + "/simple/", env)
+        self.assertEqual(env["PIP_TRUSTED_HOST"], "127.0.0.1", env)
+        self.assertEqual(env["NPM_CONFIG_REGISTRY"], relay + "/npm/", env)
+        self.assertTrue(
+            seen["cargo_home"].endswith(os.path.join("target", "cargo-home")), seen
+        )
+        self.assertIn(f"sparse+{relay}/index/", seen["cargo_config"], seen)
 
     @unittest.skipUnless(os.geteuid() == 0, "needs root to switch users")
     def test_opencode_and_the_tests_run_as_the_agent(self):

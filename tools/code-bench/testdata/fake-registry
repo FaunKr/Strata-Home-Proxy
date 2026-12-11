@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Stands in for PyPI, npm and crates.io in the runner's tests.
+
+It prints the port it listens on and serves one package from each registry,
+with the public file and tarball URLs a real registry would answer, so the
+relay has URLs to rewrite. Paths carry the upstream base the test configures:
+`/pypi`, `/pypi-files`, `/npm`, `/crates-index` and `/crates-download`.
+"""
+
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PACKAGE = "double"
+VERSION = "1.0.0"
+CRATE = "double-1.0.0.crate"
+
+ROUTES = {
+    f"/pypi/simple/{PACKAGE}/": (
+        "text/html; charset=utf-8",
+        f'<!DOCTYPE html>\n<html><body>\n'
+        f'<a href="https://files.pythonhosted.org/packages/{PACKAGE}-1.0.tar.gz">'
+        f"{PACKAGE}-1.0.tar.gz</a>\n"
+        f"</body></html>\n",
+    ),
+    f"/pypi-files/packages/{PACKAGE}-1.0.tar.gz": (
+        "application/octet-stream",
+        "double sdist\n",
+    ),
+    f"/npm/{PACKAGE}": (
+        "application/json",
+        json.dumps(
+            {
+                "name": PACKAGE,
+                "dist-tags": {"latest": VERSION},
+                "versions": {
+                    VERSION: {
+                        "name": PACKAGE,
+                        "version": VERSION,
+                        "dist": {
+                            "tarball": f"https://registry.npmjs.org/{PACKAGE}/-/{PACKAGE}-{VERSION}.tgz"
+                        },
+                    }
+                },
+            }
+        ),
+    ),
+    f"/npm/{PACKAGE}/-/{PACKAGE}-{VERSION}.tgz": (
+        "application/octet-stream",
+        "double tarball\n",
+    ),
+    "/crates-index/config.json": (
+        "application/json",
+        json.dumps({"dl": "https://static.crates.io/crates", "api": "https://crates.io"}),
+    ),
+    f"/crates-index/do/ub/{PACKAGE}": (
+        "text/plain",
+        json.dumps(
+            {
+                "name": PACKAGE,
+                "vers": VERSION,
+                "deps": [],
+                "cksum": "0" * 64,
+                "features": {},
+                "yanked": False,
+            }
+        )
+        + "\n",
+    ),
+    f"/crates-download/{PACKAGE}/{CRATE}": (
+        "application/octet-stream",
+        "double crate\n",
+    ),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        route = ROUTES.get(self.path)
+        if route is None:
+            self.send_error(404, f"fake registry has no {self.path}")
+            return
+        content_type, text = route
+        data = text.encode()
+        self.send_response(200)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    print(server.server_port, flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

@@ -25,7 +25,40 @@
     "error": null,
     "warnings_added": [],
     "lines_changed": 3,
-    "reference_lines_changed": 2
+    "reference_lines_changed": 2,
+    "quality": {
+     "grade": 9.5,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 9.5,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 9.5,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 9.5,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 9.5,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 9.5,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [],
+     "size_ratio": 1.5,
+     "score": 9.5
+    }
    },
    {
     "name": "csv-summary",
@@ -49,7 +82,42 @@
     ],
     "lines_changed": 27,
     "reference_lines_changed": 15,
-    "reference_diff": "diff --git a/summary.py b/summary.py\nnew file mode 100644\n--- /dev/null\n+++ b/summary.py\n@@ -0,0 +1,6 @@\n+import csv\n+line 0\n+line 1\n+line 2\n+line 3\n+line 4\n"
+    "reference_diff": "diff --git a/summary.py b/summary.py\nnew file mode 100644\n--- /dev/null\n+++ b/summary.py\n@@ -0,0 +1,6 @@\n+import csv\n+line 0\n+line 1\n+line 2\n+line 3\n+line 4\n",
+    "quality": {
+     "grade": 8.0,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 8.0,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 8.0,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 8.0,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 8.0,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 8.0,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [
+      "summary.py: F841 local variable `rows` is assigned to but never used"
+     ],
+     "size_ratio": 1.8,
+     "score": 7.5
+    }
    },
    {
     "name": "lru-cache",
@@ -70,7 +138,40 @@
     "error": "stopped after 30 min",
     "warnings_added": [],
     "lines_changed": 18,
-    "reference_lines_changed": 0
+    "reference_lines_changed": 0,
+    "quality": {
+     "grade": 7.5,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 7.5,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 7.5,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 7.5,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 7.5,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 7.5,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [],
+     "size_ratio": null,
+     "score": 7.5
+    }
    },
    {
     "name": "pc-force-endpoints",
@@ -97,9 +198,45 @@
     ],
     "lines_changed": 42,
     "reference_lines_changed": 30,
-    "reference_diff": "diff --git a/crates/pc-agent/src/server.rs b/crates/pc-agent/src/server.rs\n--- a/crates/pc-agent/src/server.rs\n+++ b/crates/pc-agent/src/server.rs\n@@ -88,6 +88,8 @@ pub fn router(state: AppState) -> Router {\n         .route(\"/sleep\", post(sleep))\n+        .route(\"/sleep/force\", post(sleep_force))\n+        .route(\"/strata/kill\", post(strata_kill))\n"
+    "reference_diff": "diff --git a/crates/pc-agent/src/server.rs b/crates/pc-agent/src/server.rs\n--- a/crates/pc-agent/src/server.rs\n+++ b/crates/pc-agent/src/server.rs\n@@ -88,6 +88,8 @@ pub fn router(state: AppState) -> Router {\n         .route(\"/sleep\", post(sleep))\n+        .route(\"/sleep/force\", post(sleep_force))\n+        .route(\"/strata/kill\", post(strata_kill))\n",
+    "quality": {
+     "grade": 8.0,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 8.0,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 8.0,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 8.0,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 8.0,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 8.0,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [
+      "crates/pc-agent/src/server.rs: clippy::needless_return unneeded `return` statement"
+     ],
+     "size_ratio": 1.4,
+     "score": 7.5
+    }
    }
-  ]
+  ],
+  "judge_model": "opencode-go/glm-5.3"
  },
  {
   "model": "coder-IQ1_M",

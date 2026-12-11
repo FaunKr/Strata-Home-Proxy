@@ -403,6 +403,11 @@ impl Backend for UiBackend {
         async move { crate::code_bench::cancel(&state, suite.into()).await }.boxed()
     }
 
+    fn judge_models(&self) -> BoxFuture<'static, Result<Vec<String>, String>> {
+        let state = Arc::clone(&self.0);
+        async move { crate::code_bench::judge::models(&state).await }.boxed()
+    }
+
     fn delete_benchmark_run(&self, benchmark: BenchmarkKind, id: u64) -> Result<(), String> {
         let deleted = match benchmark {
             BenchmarkKind::Speed => self.0.strata.benchmarks.delete(id),

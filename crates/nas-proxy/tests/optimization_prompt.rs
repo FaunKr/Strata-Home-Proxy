@@ -252,6 +252,63 @@ async fn carries_the_extended_runs_of_the_model() {
 }
 
 #[tokio::test]
+async fn a_code_benchmark_line_names_its_quality() {
+    let dir = data_dir("prompt-code-quality");
+    std::fs::create_dir_all(&dir).unwrap();
+    let task = json!({"name": "a", "title": "a", "state": "done", "passed": 5, "total": 8,
+                      "quality": {"grade": 8.0, "reasons": [], "warnings_added": [],
+                                  "size_ratio": 1.0, "score": 6.4}});
+    let runs = json!([
+        {"model": "IQ3_XXS", "state": "done", "started": 1_760_000_000u64,
+         "ended": 1_760_000_600u64, "tasks": [task], "judge_model": "judge-a"}
+    ]);
+    std::fs::write(dir.join("code-bench.json"), runs.to_string()).unwrap();
+    let s = setup(true, |c| c.data_dir = Some(dir.clone())).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    let mut b = logged_in(&s.url).await;
+    let text = prompt(&mut b, "IQ3_XXS").await;
+    assert!(
+        text.contains(
+            ": 5 of 8 hidden tests passed over 1 programming task with opencode, \
+             quality 6.4/10 (judge judge-a). Settings not recorded\n"
+        ),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn carries_the_extended_runs_with_quality_and_judge() {
+    let dir = data_dir("prompt-extended-quality");
+    std::fs::create_dir_all(&dir).unwrap();
+    let task = json!({"name": "bookmarks", "title": "Bookmarks", "state": "done",
+                      "passed": 7, "total": 8, "kind": "new-repo",
+                      "quality": {"grade": 8.1, "reasons": [], "warnings_added": [],
+                                  "size_ratio": 1.0, "score": 7.2}});
+    let runs = json!([
+        {"model": "IQ3_XXS", "state": "done", "started": 1_760_000_000u64,
+         "ended": 1_760_000_600u64, "tasks": [task], "judge_model": "glm-5.3"}
+    ]);
+    std::fs::write(dir.join("code-bench-extended.json"), runs.to_string()).unwrap();
+    let s = setup(true, |c| c.data_dir = Some(dir.clone())).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    let mut b = logged_in(&s.url).await;
+    let text = prompt(&mut b, "IQ3_XXS").await;
+    let extended = text
+        .split("### Extended code benchmark\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no extended section:\n{text}"));
+    assert!(
+        extended.contains(
+            ": 7 of 8 hidden tests passed over 1 programming task with opencode, \
+             quality 7.2/10 (judge glm-5.3). Settings not recorded\n"
+        ),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
 async fn takes_broken_earlier_tests_off_the_code_benchmark() {
     let dir = data_dir("prompt-broken");
     std::fs::create_dir_all(&dir).unwrap();

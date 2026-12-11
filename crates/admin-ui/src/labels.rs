@@ -54,6 +54,18 @@ pub fn label(key: &str) -> Label {
             "Code benchmark address",
             "Optional: where the proxy reaches the code-bench container, e.g. http://127.0.0.1:8096. Without it there is no code benchmark.",
         ),
+        "CODE_BENCH_JUDGE_URL" => (
+            "Judge address",
+            "Optional: base URL of an OpenAI-compatible judge, without /v1, e.g. https://opencode.ai/inference/go. The proxy grades each task's change there after the task ends. Without it the tables show no quality score.",
+        ),
+        "CODE_BENCH_JUDGE_KEY" => (
+            "Judge key",
+            "The judge's API key. It stays in the proxy and is never sent to the code-bench container. Never shown.",
+        ),
+        "CODE_BENCH_JUDGE_MODEL" => (
+            "Judge model",
+            "The judge model as the service lists it. The field offers the service's models once the address and key are saved; typing a name stays possible.",
+        ),
         "HIDE_MODEL" => (
             "Hide model name",
             "Apps see the public model name instead of the model Strata runs, so switching models never breaks them. Each API key under Access can follow this or override it.",
@@ -196,6 +208,18 @@ pub const STRATA_CONNECTION: SectionDef = SectionDef {
         "CODE_BENCH_URL",
         "HIDE_MODEL",
         "PUBLIC_MODEL_NAME",
+    ],
+    advanced: &[],
+};
+
+pub const STRATA_JUDGE: SectionDef = SectionDef {
+    id: "strata-judge",
+    title: "Code benchmark judge",
+    help: "Any OpenAI-compatible model can grade each task's change next to its test score. It sees the brief, the reference and the change, and never reaches the code-bench container.",
+    keys: &[
+        "CODE_BENCH_JUDGE_URL",
+        "CODE_BENCH_JUDGE_KEY",
+        "CODE_BENCH_JUDGE_MODEL",
     ],
     advanced: &[],
 };

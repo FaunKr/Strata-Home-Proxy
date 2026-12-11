@@ -27,11 +27,11 @@ use crate::{
     copy::CopyText,
     energy::TokenUnit,
     labels::{
-        STRATA_CONNECTION, STRATA_DOWNLOADS, STRATA_TIMEOUTS, TOO_OLD_FOR_DOWNLOADS,
+        STRATA_CONNECTION, STRATA_DOWNLOADS, STRATA_JUDGE, STRATA_TIMEOUTS, TOO_OLD_FOR_DOWNLOADS,
         TOO_OLD_FOR_KEY, strata_badge, strata_job_label,
     },
     overview::{Live, strata_sentence},
-    settings::SettingsSections,
+    settings::{JudgeModels, SettingsSections},
 };
 
 /// What the experimental speed projection does, for whoever switches it on.
@@ -807,7 +807,13 @@ pub fn ConnectionTab() -> impl IntoView {
                 {downloads}
             }
         })}
-        <SettingsSections sections=&[&STRATA_CONNECTION, &STRATA_TIMEOUTS, &STRATA_DOWNLOADS] />
+        <JudgeModels />
+        <SettingsSections sections=&[
+            &STRATA_CONNECTION,
+            &STRATA_JUDGE,
+            &STRATA_TIMEOUTS,
+            &STRATA_DOWNLOADS,
+        ] />
     }
 }
 
@@ -3326,6 +3332,17 @@ fn latest_code(model: &CodeBenchModelRuns) -> Option<&CodeBenchRun> {
     model.runs.iter().find(|r| r.state == CodeBenchState::Done)
 }
 
+/// The judge model of the newest graded run of the table, so a run another
+/// judge graded is marked as not comparable with it.
+fn newest_judge(history: &[CodeBenchModelRuns]) -> Option<String> {
+    history
+        .iter()
+        .flat_map(|m| m.runs.iter())
+        .filter(|r| r.quality().is_some())
+        .max_by_key(|r| r.ended.unwrap_or(r.started))
+        .and_then(|r| r.judge_model.clone())
+}
+
 /// The code benchmark as a table: each model's latest result, best first,
 /// and its other runs once opened.
 fn code_table(
@@ -3345,10 +3362,15 @@ fn code_table(
         .iter()
         .map(|t| view! { <th scope="col" class="task-col">{t.title.clone()}</th> })
         .collect_view();
-    // Sorted by the proxy: tests passed, then time.
+    // Sorted by the proxy: tests passed, then quality, then time.
+    let judge = newest_judge(&history);
     let rows = history
         .into_iter()
-        .map(|m| view! { <CodeModel runs=m tasks=tasks.clone() actions suite /> })
+        .map(|m| {
+            view! {
+                <CodeModel runs=m tasks=tasks.clone() actions suite newest_judge=judge.clone() />
+            }
+        })
         .collect_view();
     view! {
         <div class="table-scroll bench-table">
@@ -3357,6 +3379,7 @@ fn code_table(
                     <tr>
                         <th scope="col">"Model"</th>
                         <th scope="col">"Tests"</th>
+                        <th scope="col">"Quality"</th>
                         {heads}
                         <th scope="col">"Time"</th>
                         <th scope="col">"Output tokens"</th>
@@ -3382,6 +3405,7 @@ fn CodeModel(
     tasks: Vec<CodeBenchTaskInfo>,
     actions: Actions,
     suite: CodeBenchSuite,
+    newest_judge: Option<String>,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
     let shown = latest_code(&runs).cloned();
@@ -3425,14 +3449,34 @@ fn CodeModel(
     }
     .into_any();
     let head = head_run.map(|run| {
-        view! { <CodeCells run tasks=tasks.clone() actions suite head=Some((name, badges)) /> }
+        view! {
+            <CodeCells
+                run
+                tasks=tasks.clone()
+                actions
+                suite
+                head=Some((name, badges))
+                newest_judge=newest_judge.clone()
+            />
+        }
     });
     let rest = move || {
         open.get().then(|| {
             others
                 .iter()
                 .cloned()
-                .map(|run| view! { <CodeCells run tasks=tasks.clone() actions suite head=None /> })
+                .map(|run| {
+                    view! {
+                        <CodeCells
+                            run
+                            tasks=tasks.clone()
+                            actions
+                            suite
+                            head=None
+                            newest_judge=newest_judge.clone()
+                        />
+                    }
+                })
                 .collect_view()
         })
     };
@@ -3454,6 +3498,7 @@ fn CodeCells(
     actions: Actions,
     suite: CodeBenchSuite,
     head: Option<(AnyView, AnyView)>,
+    newest_judge: Option<String>,
 ) -> impl IntoView {
     let details_open = RwSignal::new(false);
     let is_head = head.is_some();
@@ -3465,8 +3510,17 @@ fn CodeCells(
     });
     let delete =
         actions.delete_run_button(BenchmarkKind::from(suite), run.id, &run.model, &run.at_text);
-    // Tests, a column per task, time, output tokens and tok/s.
-    let columns = tasks.len() + 4;
+    // Tests, quality, a column per task, time, output tokens and tok/s.
+    let columns = tasks.len() + 5;
+    let quality = run.quality();
+    let quality_text = quality.map_or_else(|| "–".to_string(), |q| format!("{q:.1}"));
+    let other_judge = quality.is_some()
+        && (run.judge_mixed
+            || run
+                .judge_model
+                .as_ref()
+                .zip(newest_judge.as_ref())
+                .is_some_and(|(judge, newest)| judge != newest));
     let figures = if run.state != CodeBenchState::Done {
         let error = run
             .error
@@ -3515,6 +3569,13 @@ fn CodeCells(
             .collect_view();
         view! {
             <td>{format!("{passed}/{total}")}</td>
+            <td class="quality-cell">
+                {quality_text}
+                {other_judge
+                    .then(|| {
+                        view! { <span class="muted small">"other judge, not comparable"</span> }
+                    })}
+            </td>
             {per_task}
             <td>{duration_text(secs)}</td>
             <td>{output.to_string()}</td>
@@ -3708,7 +3769,47 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
             <pre class="lines">{task.broken.join("\n")}</pre>
         }
     });
-    // The quality line waits for the judge; until then it says so.
+    // The judge's grade, with one sentence per criterion; until the judge
+    // runs, the line says why there is no score.
+    let (quality_class, quality_text) = match (&task.quality, &task.quality_error) {
+        (Some(q), _) => ("small strong", format!("Quality: {:.1}/10", q.score)),
+        (None, Some(error)) => ("muted small", format!("Quality: –, {error}")),
+        (None, None) => ("muted small", "Quality: –".to_string()),
+    };
+    let quality_section = match &task.quality {
+        Some(q) => {
+            let reasons = q
+                .reasons
+                .iter()
+                .map(|r| {
+                    view! {
+                        <li>{format!("{} {}: {}", r.criterion, r.grade, r.reason)}</li>
+                    }
+                })
+                .collect_view();
+            let warnings = match q.warnings_added.len() {
+                0 => "no warnings added".to_string(),
+                1 => "1 warning added".to_string(),
+                n => format!("{n} warnings added"),
+            };
+            let size = size_text(&task).unwrap_or_else(|| "no reference size".to_string());
+            view! {
+                <p class="small strong">"Quality"</p>
+                <p class="small">{format!(
+                    "Score {:.1}/10 · grade {:.1}/10 · {warnings} · {size}",
+                    q.score,
+                    q.grade,
+                )}</p>
+                <ul class="list">{reasons}</ul>
+            }
+            .into_any()
+        }
+        None => view! {
+            <p class="small strong">"Quality"</p>
+            <p class="muted small">"No judge graded this task."</p>
+        }
+        .into_any(),
+    };
     view! {
         <li>
             <div class="grow">
@@ -3717,7 +3818,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                 {task.error.clone().map(|e| view! { <p class="error small">{e}</p> })}
                 {broken}
                 {warnings_view}
-                <p class="muted small">"Quality: –, no judge set"</p>
+                <p class=quality_class>{quality_text}</p>
                 <details class="advanced">
                     <summary>"Code and test output"</summary>
                     {files}
@@ -3725,6 +3826,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                     {diff}
                     {reference}
                     {broken_list}
+                    {quality_section}
                     <p class="small strong">"Hidden tests"</p>
                     <pre class="lines">{task.test_output.clone()}</pre>
                 </details>

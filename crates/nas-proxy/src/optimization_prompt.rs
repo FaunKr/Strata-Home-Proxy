@@ -877,7 +877,7 @@ fn speed_line(run: &SpeedRun) -> String {
 }
 
 /// A code benchmark run: when, its score with the earlier tests it broke
-/// or why it gave none, and its settings.
+/// or why it gave none, its quality when a judge graded it, and its settings.
 fn code_line(run: &CodeBenchRun) -> String {
     let result = if run.state == CodeBenchState::Done {
         let score = run.score();
@@ -891,7 +891,16 @@ fn code_line(run: &CodeBenchRun) -> String {
             1 => "1 programming task".to_string(),
             n => format!("{n} programming tasks"),
         };
-        format!("{score} of {total} hidden tests passed over {tasks} with opencode{broken}")
+        let quality = match (run.quality(), run.judge_model.as_deref()) {
+            (Some(quality), Some(judge)) => {
+                format!(", quality {quality:.1}/10 (judge {})", plain(judge))
+            }
+            (Some(quality), None) => format!(", quality {quality:.1}/10"),
+            _ => String::new(),
+        };
+        format!(
+            "{score} of {total} hidden tests passed over {tasks} with opencode{broken}{quality}"
+        )
     } else {
         failed_text(run.error.as_deref())
     };

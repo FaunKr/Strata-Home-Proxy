@@ -28,7 +28,7 @@ const expected = {
     'Speeds by model', 'All keys', 'Qwen3-30B-A3B', '1600.0', 'Generation tok/s over time', 'Generation tok/s by prompt tokens'],
   // The cut body sendRequests sent, which the proxy refused.
   '/admin/strata/transport': ['Save broken bodies', 'prompts included', 'Broken request bodies', 'Arrival', 'byte 25 of 25', 'Chat app'],
-  '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections'],
+  '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections', 'Code benchmark judge', 'OpenCode Go'],
   '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Remove old Strata folder'],
 };
 // After the areas, scripts/fake-pc.js moves upstream on and holds or refuses
@@ -579,10 +579,10 @@ async function benchHistory(page, errors, name) {
     await repoTask.getByText('5/9', { exact: true }).waitFor(wait);
     // A task shows the warnings its change added, its size against the
     // reference and that no judge has graded it.
-    await page.getByText('1.8× reference').waitFor(wait);
+    await page.getByText('1.8× reference').first().waitFor(wait);
     // The size is rounded to one decimal, and a reference with no counted
     // line shows no size at all.
-    await page.getByText('1.5× reference').waitFor(wait);
+    await page.getByText('1.5× reference').first().waitFor(wait);
     const noSize = page.locator('li').filter({ hasText: 'LRU cache' });
     if (await noSize.getByText(/× reference/).count()) {
       throw new Error('a task without reference lines shows a size');
@@ -590,12 +590,22 @@ async function benchHistory(page, errors, name) {
     await page
       .getByText('summary.py: F841 local variable `rows` is assigned to but never used')
       .waitFor(wait);
-    await page.getByText('Quality: –, no judge set').first().waitFor(wait);
+    // The table has a Quality column; a judge graded this run.
+    const codeCard = page.locator('section[data-bench=code]');
+    await codeCard.getByRole('columnheader', { name: 'Quality' }).waitFor(wait);
+    await page.getByText('Quality: 9.5/10').first().waitFor(wait);
+    // A run from before the judge reads as "–".
+    await codeCard
+      .locator('tr.bench-head').filter({ hasText: 'coder-IQ1_M' })
+      .locator('td.quality-cell').getByText('–', { exact: true }).waitFor(wait);
     // The task's details show the reference change after its own change.
     const csvTask = page.locator('li').filter({ hasText: 'CSV summary' });
     await csvTask.locator('summary').filter({ hasText: 'Code and test output' }).click(wait);
     await csvTask.getByText('Reference change').waitFor(wait);
     await csvTask.getByText('+import csv').waitFor(wait);
+    // The expanded task has the judge's grade and one sentence per criterion.
+    await csvTask.getByText('Quality', { exact: true }).waitFor(wait);
+    await csvTask.getByText(/readability 8/).waitFor(wait);
     await page.getByRole('button', { name: /^▸ coder-IQ1_M/ }).last().click(wait);
     await page.getByText('No result: the model did not load').waitFor(wait);
     if (process.env.SHOTS === '1') {
@@ -609,11 +619,14 @@ async function benchHistory(page, errors, name) {
     await extended.getByText('Bookmarks HTTP service (Python, new repo)', { exact: true }).first().waitFor(wait);
     // Every warning of a new-repo task counts, and its change is measured
     // against the reference solution.
-    await extended.getByText('1.3× reference').waitFor(wait);
+    await extended.getByText('1.3× reference').first().waitFor(wait);
     await extended.getByText('server.py: F401 `os` imported but unused').waitFor(wait);
     const bookmarks = extended.locator('li').filter({ hasText: 'Bookmarks HTTP service' });
     await bookmarks.locator('summary').filter({ hasText: 'Code and test output' }).click(wait);
     await bookmarks.getByText('Reference change').waitFor(wait);
+    await extended.getByText('Quality: 7.5/10').first().waitFor(wait);
+    // A run graded by another judge than the newest of the table says so.
+    await extended.getByText('other judge, not comparable').waitFor(wait);
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_extended-code-benchmark.jpg`, type: 'jpeg', quality: 60, fullPage: true });
     }
@@ -663,6 +676,30 @@ async function oldFolder(page, errors, name) {
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
   console.log(`${issue ? 'FAIL' : 'ok  '} ${name} remove old Strata folder${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
+// Clicks the OpenCode Go link under the judge's address: the URL field takes
+// its preset, without saving it.
+async function judgePreset(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await page.goto(base + '/admin/strata/connection', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1500);
+    const input = page.locator('#setting-CODE_BENCH_JUDGE_URL');
+    await input.waitFor(wait);
+    await page.getByRole('button', { name: 'OpenCode Go' }).click(wait);
+    const value = await input.inputValue();
+    if (value !== 'https://opencode.ai/inference/go') {
+      throw new Error(`the preset filled "${value}"`);
+    }
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} OpenCode Go preset${issue ? '\n     ' + issue : ''}`);
   return issue ? 1 : 0;
 }
 
@@ -1030,6 +1067,7 @@ async function codeBench(page, errors) {
     findings += await pcServiceUpdate(page, errors, name);
     findings += await sameVersion(page, errors, name);
     findings += await publicName(page, errors, name);
+    findings += await judgePreset(page, errors, name);
     if (name === 'desk') {
       for (const [state, mode, texts] of summaryStates) {
         const upstream = state.padEnd(40, '0');

@@ -593,7 +593,7 @@ async function benchHistory(page, errors, name) {
     // The table has a Quality column; a judge graded this run.
     const codeCard = page.locator('section[data-bench=code]');
     await codeCard.getByRole('columnheader', { name: 'Quality' }).waitFor(wait);
-    await page.getByText('Quality: 9.0/10').first().waitFor(wait);
+    await page.getByText('Quality: 9.5/10').first().waitFor(wait);
     // A run from before the judge reads as "–".
     await codeCard
       .locator('tr.bench-head').filter({ hasText: 'coder-IQ1_M' })
@@ -676,6 +676,30 @@ async function oldFolder(page, errors, name) {
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
   console.log(`${issue ? 'FAIL' : 'ok  '} ${name} remove old Strata folder${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
+// Clicks the OpenCode Go link under the judge's address: the URL field takes
+// its preset, without saving it.
+async function judgePreset(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await page.goto(base + '/admin/strata/connection', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1500);
+    const input = page.locator('#setting-CODE_BENCH_JUDGE_URL');
+    await input.waitFor(wait);
+    await page.getByRole('button', { name: 'OpenCode Go' }).click(wait);
+    const value = await input.inputValue();
+    if (value !== 'https://opencode.ai/inference/go') {
+      throw new Error(`the preset filled "${value}"`);
+    }
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} OpenCode Go preset${issue ? '\n     ' + issue : ''}`);
   return issue ? 1 : 0;
 }
 
@@ -1043,6 +1067,7 @@ async function codeBench(page, errors) {
     findings += await pcServiceUpdate(page, errors, name);
     findings += await sameVersion(page, errors, name);
     findings += await publicName(page, errors, name);
+    findings += await judgePreset(page, errors, name);
     if (name === 'desk') {
       for (const [state, mode, texts] of summaryStates) {
         const upstream = state.padEnd(40, '0');

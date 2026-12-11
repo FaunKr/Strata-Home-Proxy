@@ -94,7 +94,17 @@ against a fixed rubric; the judge sees the brief, the reference (labelled as
 one possible solution) and the change. The quality score takes half a point
 off per warning the change added, at most 3, and 1 or 2 points for a change
 over twice or three times the reference's size; it never goes below 0. The
-proxy calls the judge, and the judge's key is never part of the run body.
+size penalty uses the ratio the card shows, rounded to one decimal. The proxy
+calls the judge, and the judge's key is never part of the run body.
+
+Every judge request sends `User-Agent: strata-home-proxy/<version>` and a chat
+call also sends `x-opencode-session`, an id stable for its run and task.
+OpenCode Go's docs (<https://opencode.ai/docs/go/>) name
+`https://opencode.ai/inference/go` as its base, `{base}/v1/models` for the
+model list and OpenAI-format endpoints under `{base}/openai/v1/...`: with that
+base the chat completions go to `{base}/openai/v1/chat/completions`, every
+other base keeps `{base}/v1/chat/completions`. These routes come from the docs;
+no live call to OpenCode Go was made while building this.
 
 A run body names its tasks; the runner has no notion of a suite. Only one run
 goes at a time over both suites: the proxy refuses a start while the other

@@ -6,10 +6,9 @@
 //! larger than the reference. The judge's key stays in the proxy; the runner
 //! is never told about the judge.
 
-use std::time::Duration;
-
+use reqwest::header::USER_AGENT;
 use serde_json::{Value, json};
-use strata_admin_ui::api::{CodeBenchQuality, CodeBenchReason, CodeBenchRun, CodeBenchTask};
+use strata_admin_ui::api::{CodeBenchQuality, CodeBenchReason, CodeBenchTask};
 
 use super::{Kind, Suite, Task};
 use crate::state::AppState;
@@ -23,11 +22,16 @@ const CRITERIA: [&str; 5] = [
     "scope",
 ];
 
-/// A judge that takes longer than this is given up on; the run goes on.
-const TIMEOUT: Duration = Duration::from_secs(120);
-
 /// Why a task has no quality score.
-const NO_JUDGE: &str = "No judge is set. Set its address, key and model under Strata → Connection.";
+pub(super) const NO_JUDGE: &str =
+    "No judge is set. Set its address, key and model under Strata → Connection.";
+
+/// Every judge request names the proxy and its version.
+const AGENT: &str = concat!("strata-home-proxy/", env!("CARGO_PKG_VERSION"));
+
+/// The end of OpenCode Go's base URL; its chat completions sit under the
+/// OpenAI format, as its docs name them.
+const OPENCODE_GO_PATH: &str = "/inference/go";
 
 const RUBRIC: &str = "\
 You grade the change a model made for a programming task. Judge only what the \
@@ -50,61 +54,69 @@ Answer with JSON only, exactly in this shape, with one entry per criterion:
 \"error handling\": {\"grade\": 0, \"reason\": \"one sentence\"}, \
 \"scope\": {\"grade\": 0, \"reason\": \"one sentence\"}}";
 
-/// Grades every finished task of `run` that has no grade yet, with the judge
-/// the settings name; `run.judge_model` records who graded. A task the judge
-/// cannot grade keeps the reason and the run goes on.
-pub async fn grade(state: &AppState, suite: Suite, run: &mut CodeBenchRun) {
+/// Grades one finished task with the judge the settings name; the model that
+/// answered, even when it failed. A task the judge cannot grade keeps the
+/// reason and the run goes on.
+pub async fn grade_task(
+    state: &AppState,
+    suite: Suite,
+    started: u64,
+    task: &CodeBenchTask,
+) -> (Option<String>, Result<CodeBenchQuality, String>) {
     let cfg = state.cfg();
     let model = cfg.code_bench_judge_model.clone();
     let url = cfg.code_bench_judge_url.clone();
     let (Some(model), Some(url)) = (model, url) else {
-        for task in finished(run) {
-            task.quality_error
-                .get_or_insert_with(|| NO_JUDGE.to_string());
-        }
-        return;
+        return (None, Err(NO_JUDGE.to_string()));
     };
-    run.judge_model = Some(model.clone());
+    let timeouts = state.code_bench.judge_timeouts();
     let client = match reqwest::Client::builder()
-        .connect_timeout(TIMEOUT)
-        .timeout(TIMEOUT)
+        .connect_timeout(timeouts.chat)
+        .timeout(timeouts.chat)
         .build()
     {
         Ok(client) => client,
         Err(e) => {
-            let why = format!("The judge could not be called: {e}");
-            for task in finished(run) {
-                task.quality_error.get_or_insert(why.clone());
-            }
-            return;
+            return (
+                Some(model),
+                Err(format!("The judge could not be called: {e}")),
+            );
         }
     };
-    for task in finished(run) {
-        if task.quality.is_some() || task.quality_error.is_some() {
-            continue;
-        }
-        match ask(
-            &client,
-            &url,
-            cfg.code_bench_judge_key.as_deref(),
-            &model,
-            suite,
-            task,
-        )
-        .await
-        {
-            Ok(quality) => task.quality = Some(quality),
-            Err(why) => task.quality_error = Some(why),
-        }
-    }
+    let answer = ask(
+        &client,
+        &url,
+        cfg.code_bench_judge_key.as_deref(),
+        &model,
+        suite,
+        started,
+        task,
+    )
+    .await;
+    (Some(model), answer)
 }
 
 /// The tasks whose work ended, also at the time limit; a cancelled task
 /// keeps no grade.
-fn finished(run: &mut CodeBenchRun) -> impl Iterator<Item = &mut CodeBenchTask> {
-    run.tasks
-        .iter_mut()
-        .filter(|t| t.state == "done" || t.timed_out)
+pub(super) fn finished(task: &CodeBenchTask) -> bool {
+    task.state == "done" || task.timed_out
+}
+
+/// Where a chat completion goes: OpenCode Go nests its OpenAI-format
+/// endpoints under `/openai/v1`, every other service keeps `/v1`.
+fn chat_url(base: &str) -> String {
+    let base = base.trim_end_matches('/');
+    if base.ends_with(OPENCODE_GO_PATH) {
+        format!("{base}/openai/v1/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    }
+}
+
+/// The id a chat call carries, the same for every ask about one task of one
+/// run.
+fn session_id(suite: Suite, started: u64, task: &str) -> String {
+    format!("strata-code-bench-{}-{started}-{task}", suite.text())
 }
 
 /// One chat completion for `task`, turned into its quality block.
@@ -114,9 +126,13 @@ async fn ask(
     key: Option<&str>,
     model: &str,
     suite: Suite,
+    started: u64,
     task: &CodeBenchTask,
 ) -> Result<CodeBenchQuality, String> {
-    let request = client.post(format!("{url}/v1/chat/completions"));
+    let request = client
+        .post(chat_url(url))
+        .header(USER_AGENT, AGENT)
+        .header("x-opencode-session", session_id(suite, started, &task.name));
     let request = match key {
         Some(key) => request.bearer_auth(key),
         None => request,
@@ -239,17 +255,18 @@ fn parse_answer(content: &str) -> Result<(f64, Vec<CodeBenchReason>), String> {
 /// The quality score and the change's size against the reference: half a
 /// point off per warning, at most 3; one point off over twice the reference's
 /// size, two over three times; never below 0. The size part is skipped while
-/// the reference has no counted line.
+/// the reference has no counted line. The penalty uses the ratio the card
+/// shows, rounded to one decimal.
 pub fn score(grade: f64, warnings: usize, lines: u64, reference_lines: u64) -> (f64, Option<f64>) {
     let warnings = (0.5 * warnings as f64).min(3.0);
-    let ratio = (reference_lines > 0).then(|| lines as f64 / reference_lines as f64);
+    let ratio = (reference_lines > 0).then(|| tenth(lines as f64 / reference_lines as f64));
     let size = match ratio {
         Some(ratio) if ratio > 3.0 => 2.0,
         Some(ratio) if ratio > 2.0 => 1.0,
         _ => 0.0,
     };
     let score = (grade - warnings - size).max(0.0);
-    (tenth(score), ratio.map(tenth))
+    (tenth(score), ratio)
 }
 
 /// A number as the tables show it.
@@ -264,12 +281,15 @@ pub async fn models(state: &AppState) -> Result<Vec<String>, String> {
         .code_bench_judge_url
         .clone()
         .ok_or_else(|| "No judge address is set.".to_string())?;
+    let timeouts = state.code_bench.judge_timeouts();
     let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(timeouts.models_connect)
+        .timeout(timeouts.models)
         .build()
         .map_err(|e| e.to_string())?;
-    let request = client.get(format!("{url}/v1/models"));
+    let request = client
+        .get(format!("{}/v1/models", url.trim_end_matches('/')))
+        .header(USER_AGENT, AGENT);
     let request = match cfg.code_bench_judge_key.as_deref() {
         Some(key) => request.bearer_auth(key),
         None => request,
@@ -316,6 +336,12 @@ mod tests {
     }
 
     #[test]
+    fn the_grade_mean_is_rounded_to_one_decimal() {
+        let answer = judge_answer([8.0, 8.0, 8.0, 8.0, 8.1]);
+        assert_eq!(parse_answer(&answer).unwrap().0, 8.0);
+    }
+
+    #[test]
     fn a_fenced_answer_is_read() {
         let answer = "```json\n{\"readability\": {\"grade\": 6, \"reason\": \"ok\"}, \
              \"structure\": {\"grade\": 6, \"reason\": \"ok\"}, \
@@ -357,7 +383,53 @@ mod tests {
     }
 
     #[test]
+    fn a_ratio_of_eleven_eighths_is_shown_as_one_point_four() {
+        assert_eq!(score(8.0, 0, 11, 8), (8.0, Some(1.4)));
+    }
+
+    #[test]
+    fn a_ratio_of_two_point_zero_four_shows_two_and_costs_nothing() {
+        assert_eq!(score(8.0, 0, 102, 50), (8.0, Some(2.0)));
+    }
+
+    #[test]
+    fn a_change_exactly_three_times_the_reference_costs_one_point() {
+        assert_eq!(score(8.0, 0, 30, 10), (7.0, Some(3.0)));
+    }
+
+    #[test]
+    fn a_change_exactly_twice_the_reference_costs_nothing() {
+        assert_eq!(score(8.0, 0, 20, 10), (8.0, Some(2.0)));
+    }
+
+    #[test]
     fn the_quality_score_never_goes_below_zero() {
         assert_eq!(score(1.0, 10, 31, 10), (0.0, Some(3.1)));
+    }
+
+    #[test]
+    fn an_opencode_go_base_sends_chat_to_the_openai_path() {
+        assert_eq!(
+            chat_url("https://opencode.ai/inference/go"),
+            "https://opencode.ai/inference/go/openai/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("https://example.test"),
+            "https://example.test/v1/chat/completions"
+        );
+    }
+
+    fn judge_answer(grades: [f64; 5]) -> String {
+        let entries: serde_json::Map<String, Value> = CRITERIA
+            .iter()
+            .zip(grades)
+            .map(|(criterion, grade)| {
+                (
+                    criterion.to_string(),
+                    json!({"grade": grade, "reason": format!("{criterion} is clear")}),
+                )
+            })
+            .collect();
+        Value::Object(entries).to_string()
     }
 }

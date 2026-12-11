@@ -6,6 +6,7 @@
 //! proxy like any client's requests, and keeps each model's last result.
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -14,10 +15,11 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use strata_admin_ui::api::{
-    CodeBenchAll, CodeBenchModelRuns, CodeBenchPage, CodeBenchRun, CodeBenchState, CodeBenchSuite,
-    CodeBenchTaskInfo, RunSettings,
+    CodeBenchAll, CodeBenchModelRuns, CodeBenchPage, CodeBenchQuality, CodeBenchRun,
+    CodeBenchState, CodeBenchSuite, CodeBenchTaskInfo, RunSettings,
 };
 use strata_pc_protocol::{StrataInfo, StrataJobRequest, StrataJobState};
 use tokio::sync::watch;
@@ -37,6 +39,8 @@ pub(crate) mod judge;
 const RESULTS_FILE: &str = "code-bench.json";
 /// The extended suite keeps its runs apart from the code benchmark's.
 const EXTENDED_RESULTS_FILE: &str = "code-bench-extended.json";
+/// The grades a running run already has, so a restart does not ask again.
+const GRADES_FILE: &str = "code-bench-grades.json";
 /// Runs kept per model; the oldest go first.
 const KEPT: usize = 20;
 /// The prefix of the run's key, so a restarted proxy still knows which key
@@ -282,6 +286,37 @@ struct All {
     suite: Suite,
 }
 
+/// How long a judge request may take; a test sets shorter ones.
+#[derive(Clone, Copy)]
+struct JudgeTimeouts {
+    chat: Duration,
+    models_connect: Duration,
+    models: Duration,
+}
+
+impl Default for JudgeTimeouts {
+    fn default() -> Self {
+        Self {
+            chat: Duration::from_secs(120),
+            models_connect: Duration::from_secs(10),
+            models: Duration::from_secs(30),
+        }
+    }
+}
+
+/// One task's grade, kept so a restart does not ask the judge again; the
+/// run it belongs to is `model` and `started` from the runner.
+#[derive(Clone, Serialize, Deserialize)]
+struct GradeRecord {
+    suite: String,
+    model: String,
+    started: u64,
+    task: String,
+    judge_model: Option<String>,
+    quality: Option<CodeBenchQuality>,
+    error: Option<String>,
+}
+
 pub struct CodeBench {
     /// The two suites, in `Suite::index` order.
     suites: [SuiteState; 2],
@@ -300,6 +335,12 @@ pub struct CodeBench {
     restore: Mutex<Option<String>>,
     /// How long the proxy waits between asks of the runner.
     poll: Mutex<Duration>,
+    /// How long the judge may take.
+    judge_timeouts: Mutex<JudgeTimeouts>,
+    /// The grades already noted, by run and task, also across a restart.
+    grades: Mutex<Vec<GradeRecord>>,
+    /// The tasks the judge was asked about and has not answered yet.
+    grading: Mutex<HashSet<String>>,
     /// A run over all models holds the requests of other keys: true while
     /// it goes. Not kept over a restart, so a restarted proxy holds no one.
     holding: watch::Sender<bool>,
@@ -347,6 +388,11 @@ impl CodeBench {
             .and_then(|dir| std::fs::read_to_string(dir.join(RESTORE_FILE)).ok())
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty());
+        let grades = data_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read(dir.join(GRADES_FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         let bench = Self {
             suites: [code, extended],
             starting: Mutex::new(None),
@@ -356,6 +402,9 @@ impl CodeBench {
             cancelled: AtomicBool::new(false),
             restore: Mutex::new(restore),
             poll: Mutex::new(POLL),
+            judge_timeouts: Mutex::new(JudgeTimeouts::default()),
+            grades: Mutex::new(grades),
+            grading: Mutex::new(HashSet::new()),
             holding: watch::Sender::new(false),
         };
         for (suite, changed) in [
@@ -399,6 +448,20 @@ impl CodeBench {
     /// through `POLL`.
     pub fn set_poll(&self, poll: Duration) {
         *self.poll.lock().unwrap() = poll;
+    }
+
+    /// Shortens how long a judge request may take, so a test need not sit
+    /// through the real timeouts.
+    pub fn set_judge_timeouts(&self, chat: Duration, models_connect: Duration, models: Duration) {
+        *self.judge_timeouts.lock().unwrap() = JudgeTimeouts {
+            chat,
+            models_connect,
+            models,
+        };
+    }
+
+    fn judge_timeouts(&self) -> JudgeTimeouts {
+        *self.judge_timeouts.lock().unwrap()
     }
 
     /// Whether a run is on its way or going, single or over all models, in
@@ -463,8 +526,80 @@ impl CodeBench {
         self.suite(suite).run.lock().unwrap().clone()
     }
 
-    fn set_run(&self, suite: Suite, run: Option<CodeBenchRun>) {
+    fn set_run(&self, suite: Suite, mut run: Option<CodeBenchRun>) {
+        if let Some(run) = run.as_mut() {
+            self.apply_grades(suite, run);
+        }
         *self.suite(suite).run.lock().unwrap() = run;
+    }
+
+    /// Fills in the grades already noted for this run, so a snapshot from
+    /// the runner, which holds none, keeps them.
+    fn apply_grades(&self, suite: Suite, run: &mut CodeBenchRun) {
+        let records: Vec<GradeRecord> = self
+            .grades
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.suite == suite.text() && same_run(run, r))
+            .cloned()
+            .collect();
+        for record in &records {
+            apply_record(run, record);
+        }
+    }
+
+    /// Keeps one grade on disk; a task is graded once, so an earlier result
+    /// is not replaced.
+    fn remember_grade(&self, record: &GradeRecord) {
+        let mut grades = self.grades.lock().unwrap();
+        match grades.iter_mut().find(|r| same_grade(r, record)) {
+            Some(existing) if existing.quality.is_none() && existing.error.is_none() => {
+                *existing = record.clone();
+            }
+            Some(_) => {}
+            None => grades.push(record.clone()),
+        }
+        if let Some(dir) = &self.dir {
+            let bytes = serde_json::to_vec_pretty(&*grades).expect("grades serialize");
+            if let Err(e) = write_private(dir, GRADES_FILE, &bytes) {
+                tracing::error!("{GRADES_FILE} not saved: {e}");
+            }
+        }
+    }
+
+    /// Merges a grade into the run the proxy follows and the one it kept, so
+    /// the page shows it as soon as the judge answers.
+    fn merge_grade(&self, suite: Suite, record: GradeRecord) {
+        self.remember_grade(&record);
+        {
+            let mut run = self.suite(suite).run.lock().unwrap();
+            if let Some(run) = run.as_mut()
+                && same_run(run, &record)
+            {
+                apply_record(run, &record);
+            }
+        }
+        let mut results = self.suite(suite).kept.lock().unwrap();
+        let mut changed = false;
+        for run in results.iter_mut() {
+            if same_run(run, &record) {
+                apply_record(run, &record);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save(suite, &results);
+        }
+    }
+
+    /// Marks a task as being graded; false when it already is.
+    fn start_grading(&self, key: &str) -> bool {
+        self.grading.lock().unwrap().insert(key.to_string())
+    }
+
+    fn finish_grading(&self, key: &str) {
+        self.grading.lock().unwrap().remove(key);
     }
 
     fn set_key(&self, prefix: Option<String>) {
@@ -498,6 +633,7 @@ impl CodeBench {
     /// Keeps a run with what the model ran with; a model's oldest runs go
     /// beyond `KEPT`.
     fn keep(&self, suite: Suite, mut run: CodeBenchRun, settings: Option<RunSettings>) {
+        self.apply_grades(suite, &mut run);
         run.id = self.suite(suite).next_id.fetch_add(1, Ordering::SeqCst);
         run.settings = settings;
         let mut results = self.suite(suite).kept.lock().unwrap();
@@ -640,6 +776,40 @@ impl CodeBench {
     }
 }
 
+/// Whether `run` is the run `record` graded.
+fn same_run(run: &CodeBenchRun, record: &GradeRecord) -> bool {
+    run.model == record.model && run.started == record.started
+}
+
+/// Whether both records are about the same task of the same run.
+fn same_grade(a: &GradeRecord, b: &GradeRecord) -> bool {
+    a.suite == b.suite && a.model == b.model && a.started == b.started && a.task == b.task
+}
+
+/// The key that keeps one task of one run from being graded twice at once.
+fn grade_key(suite: Suite, model: &str, started: u64, task: &str) -> String {
+    format!("{}:{model}:{started}:{task}", suite.text())
+}
+
+/// Puts one grade on a run, pinning the judge model of its first grade and
+/// noting a later grade another model made.
+fn apply_record(run: &mut CodeBenchRun, record: &GradeRecord) {
+    if let Some(task) = run.tasks.iter_mut().find(|t| t.name == record.task)
+        && task.quality.is_none()
+        && task.quality_error.is_none()
+    {
+        task.quality = record.quality.clone();
+        task.quality_error = record.error.clone();
+    }
+    if let Some(judge) = &record.judge_model {
+        match &run.judge_model {
+            None => run.judge_model = Some(judge.clone()),
+            Some(current) if current != judge => run.judge_mixed = true,
+            _ => {}
+        }
+    }
+}
+
 /// When a run ended, or started if it has no end.
 pub fn ended_or_started(run: &CodeBenchRun) -> u64 {
     run.ended.unwrap_or(run.started)
@@ -660,6 +830,7 @@ fn failed_run(model: &str, error: &str, at: u64) -> CodeBenchRun {
         failed_later: None,
         failed_at: None,
         judge_model: None,
+        judge_mixed: false,
     }
 }
 
@@ -1343,10 +1514,11 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
         };
         missed = 0;
         // The runner's snapshot has no grades; the tasks that ended get theirs
-        // now, one request each, also before the run itself ends.
+        // from the grades noted so far, and the judge is asked for the rest
+        // beside this poll, so a grade never holds up the run's end.
         if matches!(run.state, CodeBenchState::Running | CodeBenchState::Done) {
             carry_grades(&mut run, state.code_bench.run_of(suite).as_ref());
-            judge::grade(state, suite, &mut run).await;
+            state.code_bench.apply_grades(suite, &mut run);
         }
         match run.state {
             CodeBenchState::Running => {
@@ -1360,12 +1532,14 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
                             + 1,
                     );
                 }
-                state.code_bench.set_run(suite, Some(run));
+                state.code_bench.set_run(suite, Some(run.clone()));
+                schedule_grades(state, suite, &run);
             }
             CodeBenchState::Done => {
                 let settings = settings_now(state, &run.model).await;
-                state.code_bench.keep(suite, run, settings);
+                state.code_bench.keep(suite, run.clone(), settings);
                 state.code_bench.set_run(suite, None);
+                schedule_grades(state, suite, &run);
                 break;
             }
             CodeBenchState::Cancelled | CodeBenchState::Failed => {
@@ -1400,6 +1574,65 @@ fn carry_grades(run: &mut CodeBenchRun, earlier: Option<&CodeBenchRun>) {
     }
     if run.judge_model.is_none() {
         run.judge_model = earlier.judge_model.clone();
+    }
+    if earlier.judge_mixed {
+        run.judge_mixed = true;
+    }
+}
+
+/// Asks the judge about every finished task that has no grade yet, each in a
+/// task of its own; the run's end, its key and the next model do not wait for
+/// them.
+fn schedule_grades(state: &Arc<AppState>, suite: Suite, run: &CodeBenchRun) {
+    let cfg = state.cfg();
+    if cfg.code_bench_judge_model.is_none() || cfg.code_bench_judge_url.is_none() {
+        for task in run
+            .tasks
+            .iter()
+            .filter(|t| judge::finished(t) && t.quality.is_none() && t.quality_error.is_none())
+        {
+            state.code_bench.merge_grade(
+                suite,
+                GradeRecord {
+                    suite: suite.text().to_string(),
+                    model: run.model.clone(),
+                    started: run.started,
+                    task: task.name.clone(),
+                    judge_model: None,
+                    quality: None,
+                    error: Some(judge::NO_JUDGE.to_string()),
+                },
+            );
+        }
+        return;
+    }
+    for task in run
+        .tasks
+        .iter()
+        .filter(|t| judge::finished(t) && t.quality.is_none() && t.quality_error.is_none())
+    {
+        let key = grade_key(suite, &run.model, run.started, &task.name);
+        if !state.code_bench.start_grading(&key) {
+            continue;
+        }
+        let state = Arc::clone(state);
+        let model = run.model.clone();
+        let started = run.started;
+        let task = task.clone();
+        tokio::spawn(async move {
+            let (judge_model, result) = judge::grade_task(&state, suite, started, &task).await;
+            state.code_bench.finish_grading(&key);
+            let record = GradeRecord {
+                suite: suite.text().to_string(),
+                model,
+                started,
+                task: task.name.clone(),
+                judge_model,
+                quality: result.as_ref().ok().cloned(),
+                error: result.err(),
+            };
+            state.code_bench.merge_grade(suite, record);
+        });
     }
 }
 

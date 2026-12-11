@@ -1403,6 +1403,10 @@ pub struct CodeBenchRun {
     /// graded them or the run comes from before the judge.
     #[serde(default)]
     pub judge_model: Option<String>,
+    /// A later grade came from another judge model, so the run's quality is
+    /// not comparable with runs one judge graded.
+    #[serde(default)]
+    pub judge_mixed: bool,
 }
 
 impl CodeBenchRun {

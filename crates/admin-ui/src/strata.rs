@@ -3515,11 +3515,12 @@ fn CodeCells(
     let quality = run.quality();
     let quality_text = quality.map_or_else(|| "–".to_string(), |q| format!("{q:.1}"));
     let other_judge = quality.is_some()
-        && run
-            .judge_model
-            .as_ref()
-            .zip(newest_judge.as_ref())
-            .is_some_and(|(judge, newest)| judge != newest);
+        && (run.judge_mixed
+            || run
+                .judge_model
+                .as_ref()
+                .zip(newest_judge.as_ref())
+                .is_some_and(|(judge, newest)| judge != newest));
     let figures = if run.state != CodeBenchState::Done {
         let error = run
             .error

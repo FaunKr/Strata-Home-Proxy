@@ -11,7 +11,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -43,6 +43,118 @@ struct Runner {
     cancel_refused: Arc<Mutex<bool>>,
     /// Why the runner refuses runs, as its `/health` names it.
     problem: Arc<Mutex<Option<String>>>,
+}
+
+/// The judge model the fake's requests name.
+const JUDGE_MODEL: &str = "judge-a";
+/// The judge's key, which must never reach the runner.
+const JUDGE_KEY: &str = "judge-secret";
+
+/// One request the fake judge got.
+#[derive(Clone, Debug)]
+struct JudgeRequest {
+    body: Value,
+    authorization: Option<String>,
+}
+
+/// The judge as the proxy sees it: an OpenAI-compatible service that answers
+/// `/v1/models` and `/v1/chat/completions` with a set grade or a set failure
+/// and records each request.
+#[derive(Clone)]
+struct Judge {
+    requests: Arc<Mutex<Vec<JudgeRequest>>>,
+    /// The grade the answer gives each criterion.
+    grades: Arc<Mutex<[f64; 5]>>,
+    /// Answer every chat request with this status.
+    failure: Arc<Mutex<Option<StatusCode>>>,
+    /// Answer this text instead of the grades' JSON.
+    answer: Arc<Mutex<Option<String>>>,
+    /// The ids `/v1/models` lists.
+    models: Arc<Mutex<Vec<String>>>,
+    /// The authorization headers the `/v1/models` requests carried.
+    model_auth: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Default for Judge {
+    fn default() -> Self {
+        Self {
+            requests: Arc::default(),
+            grades: Arc::new(Mutex::new([8.0; 5])),
+            failure: Arc::default(),
+            answer: Arc::default(),
+            models: Arc::new(Mutex::new(vec![JUDGE_MODEL.into(), "judge-b".into()])),
+            model_auth: Arc::default(),
+        }
+    }
+}
+
+/// The criteria's names, in the order the fake answers them.
+const JUDGE_CRITERIA: [&str; 5] = [
+    "readability",
+    "structure",
+    "conventions",
+    "error handling",
+    "scope",
+];
+
+/// An answer with `grades` per criterion, as the judge is asked for it.
+fn judge_answer(grades: [f64; 5]) -> String {
+    let entries: serde_json::Map<String, Value> = JUDGE_CRITERIA
+        .iter()
+        .zip(grades)
+        .map(|(criterion, grade)| {
+            (
+                criterion.to_string(),
+                json!({"grade": grade, "reason": format!("{criterion} is clear")}),
+            )
+        })
+        .collect();
+    Value::Object(entries).to_string()
+}
+
+fn authorization(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+async fn judge_models_route(State(j): State<Judge>, headers: HeaderMap) -> Json<Value> {
+    j.model_auth.lock().unwrap().push(authorization(&headers));
+    let data: Vec<Value> = j
+        .models
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|id| json!({"id": id, "object": "model"}))
+        .collect();
+    Json(json!({"object": "list", "data": data}))
+}
+
+async fn judge_chat(
+    State(j): State<Judge>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    j.requests.lock().unwrap().push(JudgeRequest {
+        body,
+        authorization: authorization(&headers),
+    });
+    if let Some(status) = *j.failure.lock().unwrap() {
+        return (
+            status,
+            Json(json!({"error": {"message": "no grading today"}})),
+        )
+            .into_response();
+    }
+    let content = j
+        .answer
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| judge_answer(*j.grades.lock().unwrap()));
+    Json(json!({"choices": [{"message": {"role": "assistant", "content": content}}]}))
+        .into_response()
 }
 
 fn task(name: &str, passed: u32) -> Value {
@@ -98,6 +210,20 @@ async fn cancel(State(r): State<Runner>) -> Response {
     (StatusCode::ACCEPTED, Json(run(&model, "cancelled"))).into_response()
 }
 
+/// The simulated runner on the net.
+async fn runner_server(runner: &Runner) -> String {
+    let addr = serve(
+        Router::new()
+            .route("/health", get(health))
+            .route("/runs", post(start))
+            .route("/runs/current", get(current))
+            .route("/runs/current/cancel", post(cancel))
+            .with_state(runner.clone()),
+    )
+    .await;
+    format!("http://{addr}")
+}
+
 async fn with_runner() -> (Setup, Runner) {
     // A DATA_DIR per test: tests run side by side in one process.
     let n = NEXT_DIR.fetch_add(1, Ordering::SeqCst);
@@ -124,17 +250,9 @@ async fn with_runner_seeded(
         std::fs::write(dir.join(file), value.to_string()).unwrap();
     }
     let runner = Runner::default();
-    let addr = serve(
-        Router::new()
-            .route("/health", get(health))
-            .route("/runs", post(start))
-            .route("/runs/current", get(current))
-            .route("/runs/current/cancel", post(cancel))
-            .with_state(runner.clone()),
-    )
-    .await;
+    let addr = runner_server(&runner).await;
     let s = setup(true, |c| {
-        c.code_bench_url = Some(format!("http://{addr}"));
+        c.code_bench_url = Some(addr);
         c.data_dir = Some(dir.clone());
     })
     .await;
@@ -156,6 +274,58 @@ async fn with_models(ids: &[&str]) -> (Setup, Runner) {
         .collect();
     *s.pc.strata_info.lock().unwrap() = Some(info);
     (s, runner)
+}
+
+/// A proxy with a runner, a judge and a DATA_DIR of its own; the directory,
+/// for the files it writes.
+async fn with_judge(name: &str) -> (Setup, Runner, Judge, std::path::PathBuf) {
+    with_judge_seeded(name, &[]).await
+}
+
+/// [`with_judge`], with `files` as the kept results before it starts.
+async fn with_judge_seeded(
+    name: &str,
+    files: &[(&str, &Value)],
+) -> (Setup, Runner, Judge, std::path::PathBuf) {
+    let dir = data_dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, value) in files {
+        std::fs::write(dir.join(file), value.to_string()).unwrap();
+    }
+    let runner = Runner::default();
+    let runner_url = runner_server(&runner).await;
+    let judge = Judge::default();
+    let judge_addr = serve(
+        Router::new()
+            .route("/v1/models", get(judge_models_route))
+            .route("/v1/chat/completions", post(judge_chat))
+            .with_state(judge.clone()),
+    )
+    .await;
+    let s = setup(true, |c| {
+        c.code_bench_url = Some(runner_url);
+        c.data_dir = Some(dir.clone());
+        c.code_bench_judge_url = Some(format!("http://{judge_addr}"));
+        c.code_bench_judge_key = Some(JUDGE_KEY.into());
+        c.code_bench_judge_model = Some(JUDGE_MODEL.into());
+    })
+    .await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    s.state.code_bench.set_poll(Duration::from_millis(20));
+    (s, runner, judge, dir)
+}
+
+/// [`with_judge`] with `ids` installed, the second active.
+async fn with_judge_models(name: &str, ids: &[&str]) -> (Setup, Runner, Judge, std::path::PathBuf) {
+    let (s, runner, judge, dir) = with_judge_seeded(name, &[]).await;
+    let mut info = strata_info(true);
+    info.info.models = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| model(id, Some("qwen"), 81_000_000_000, i == 1))
+        .collect();
+    *s.pc.strata_info.lock().unwrap() = Some(info);
+    (s, runner, judge, dir)
 }
 
 /// A run as the runner would report one for `model`, with `passed` per task
@@ -1379,17 +1549,9 @@ async fn with_models_kept_from(
         std::fs::write(dir.join("code-bench.json"), results.to_string()).unwrap();
     }
     let runner = Runner::default();
-    let addr = serve(
-        Router::new()
-            .route("/health", get(health))
-            .route("/runs", post(start))
-            .route("/runs/current", get(current))
-            .route("/runs/current/cancel", post(cancel))
-            .with_state(runner.clone()),
-    )
-    .await;
+    let addr = runner_server(&runner).await;
     let s = setup(true, |c| {
-        c.code_bench_url = Some(format!("http://{addr}"));
+        c.code_bench_url = Some(addr);
         c.data_dir = Some(dir.clone());
     })
     .await;
@@ -2479,5 +2641,351 @@ async fn after_a_restart_an_extended_run_is_kept_in_its_own_suite() {
         !has_result_in(&restarted.code_bench, Suite::Code, "IQ3_XXS"),
         "the followed extended run landed in the code benchmark"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// --- #460 the judge and the quality score ---
+
+/// Starts a code benchmark run with the active model, ends it with `end` and
+/// waits until the proxy kept it and revoked the run's key.
+async fn run_to_end(s: &Setup, runner: &Runner, b: &mut Browser, end: Value) {
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    drive_end(s, runner, "IQ3_XXS", end).await;
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(s)).await;
+}
+
+/// A finished run of the active model, graded with `grades`, with `change`
+/// applied to its first task; that task as the card shows it.
+async fn graded_first_task(name: &str, grades: [f64; 5], change: impl FnOnce(&mut Value)) -> Value {
+    let (s, runner, judge, dir) = with_judge(name).await;
+    *judge.grades.lock().unwrap() = grades;
+    let mut b = logged_in(&s.url).await;
+    let mut end = run("IQ3_XXS", "done");
+    change(&mut end["tasks"][0]);
+    run_to_end(&s, &runner, &mut b, end).await;
+    let v = page(&mut b).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+    v["history"][0]["runs"][0]["tasks"][0].clone()
+}
+
+#[tokio::test]
+async fn the_judge_grades_each_task_after_it_ends() {
+    let (s, runner, judge, dir) = with_judge("judge-each-task").await;
+    let mut b = logged_in(&s.url).await;
+    let mut end = run("IQ3_XXS", "done");
+    // A task stopped at the limit ended too, so it is graded as well.
+    end["tasks"][2]["timed_out"] = json!(true);
+    run_to_end(&s, &runner, &mut b, end).await;
+    assert_eq!(judge.requests.lock().unwrap().len(), 3);
+    let v = page(&mut b).await;
+    let tasks = &v["history"][0]["runs"][0]["tasks"];
+    for task in tasks.as_array().unwrap() {
+        assert_eq!(task["quality"]["grade"], 8.0, "{v}");
+        assert_eq!(task["quality"]["score"], 8.0, "{v}");
+        assert!(task["quality_error"].is_null(), "{v}");
+    }
+    assert_eq!(tasks[2]["timed_out"], true, "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_grade_is_the_mean_of_the_five_criteria() {
+    let task = graded_first_task("judge-grade-mean", [8.0, 9.0, 7.0, 8.0, 9.0], |_| {}).await;
+    // 41 / 5 = 8.2, one decimal.
+    assert_eq!(task["quality"]["grade"], 8.2, "{task}");
+    assert_eq!(
+        task["quality"]["reasons"].as_array().unwrap().len(),
+        5,
+        "{task}"
+    );
+}
+
+#[tokio::test]
+async fn the_judge_gets_the_brief_the_change_and_the_reference() {
+    let (s, runner, judge, dir) = with_judge("judge-sees-everything").await;
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let requests = judge.requests.lock().unwrap().clone();
+    assert!(!requests.is_empty());
+    let content = requests[0].body["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(content.contains("subtractive form"), "{content}");
+    assert!(content.contains("one possible solution"), "{content}");
+    assert!(
+        content.contains("_T={to_roman(i):i for i in range(1,4000)}"),
+        "{content}"
+    );
+    assert!(
+        content.contains("diff --git a/roman.py b/roman.py"),
+        "{content}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_judge_is_asked_at_temperature_zero() {
+    let (s, runner, judge, dir) = with_judge("judge-temperature").await;
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let requests = judge.requests.lock().unwrap().clone();
+    let body = &requests[0].body;
+    assert_eq!(body["temperature"], 0, "{body}");
+    assert_eq!(body["model"], JUDGE_MODEL, "{body}");
+    assert_eq!(body["messages"][0]["role"], "system", "{body}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_judge_key_is_not_sent_to_the_runner() {
+    let (s, runner, judge, dir) = with_judge("judge-key-stays").await;
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let sent = serde_json::to_string(&*runner.started.lock().unwrap()).unwrap();
+    assert!(!sent.contains(JUDGE_KEY), "{sent}");
+    let requests = judge.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer judge-secret")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn each_added_warning_takes_half_a_point_off() {
+    let task = graded_first_task("judge-two-warnings", [8.0; 5], |task| {
+        task["warnings_added"] = json!(["a.py: F401 unused", "a.py: F841 unused"]);
+        task["lines_changed"] = json!(9);
+        task["reference_lines_changed"] = json!(5);
+    })
+    .await;
+    assert_eq!(task["quality"]["score"], 7.0, "{task}");
+}
+
+#[tokio::test]
+async fn added_warnings_take_at_most_three_points_off() {
+    let warnings: Vec<String> = (0..8).map(|i| format!("a.py: E{i:03} warning")).collect();
+    let task = graded_first_task("judge-many-warnings", [8.0; 5], |task| {
+        task["warnings_added"] = json!(warnings);
+        task["lines_changed"] = json!(9);
+        task["reference_lines_changed"] = json!(5);
+    })
+    .await;
+    assert_eq!(task["quality"]["score"], 5.0, "{task}");
+}
+
+#[tokio::test]
+async fn a_change_over_twice_the_reference_takes_one_point_off() {
+    let task = graded_first_task("judge-size-two", [8.0; 5], |task| {
+        task["lines_changed"] = json!(21);
+        task["reference_lines_changed"] = json!(10);
+    })
+    .await;
+    assert_eq!(task["quality"]["size_ratio"], 2.1, "{task}");
+    assert_eq!(task["quality"]["score"], 7.0, "{task}");
+}
+
+#[tokio::test]
+async fn a_change_over_three_times_the_reference_takes_two_points_off() {
+    let task = graded_first_task("judge-size-three", [8.0; 5], |task| {
+        task["lines_changed"] = json!(31);
+        task["reference_lines_changed"] = json!(10);
+    })
+    .await;
+    assert_eq!(task["quality"]["size_ratio"], 3.1, "{task}");
+    assert_eq!(task["quality"]["score"], 6.0, "{task}");
+}
+
+#[tokio::test]
+async fn a_change_smaller_than_the_reference_costs_nothing() {
+    let task = graded_first_task("judge-size-small", [8.0; 5], |task| {
+        task["lines_changed"] = json!(5);
+        task["reference_lines_changed"] = json!(10);
+    })
+    .await;
+    assert_eq!(task["quality"]["size_ratio"], 0.5, "{task}");
+    assert_eq!(task["quality"]["score"], 8.0, "{task}");
+}
+
+#[tokio::test]
+async fn the_quality_score_never_goes_below_zero() {
+    let warnings: Vec<String> = (0..10).map(|i| format!("a.py: E{i:03} warning")).collect();
+    let task = graded_first_task("judge-floor", [1.0; 5], |task| {
+        task["warnings_added"] = json!(warnings);
+        task["lines_changed"] = json!(31);
+        task["reference_lines_changed"] = json!(10);
+    })
+    .await;
+    assert_eq!(task["quality"]["score"], 0.0, "{task}");
+}
+
+#[tokio::test]
+async fn without_a_judge_quality_shows_no_score_and_the_run_goes_on() {
+    let (s, runner, dir) = with_runner_kept("judge-not-set").await;
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let v = page(&mut b).await;
+    let task = &v["history"][0]["runs"][0]["tasks"][0];
+    assert!(task["quality"].is_null(), "{v}");
+    assert!(
+        task["quality_error"]
+            .as_str()
+            .unwrap()
+            .contains("No judge is set"),
+        "{v}"
+    );
+    assert!(v["history"][0]["runs"][0]["judge_model"].is_null(), "{v}");
+    let html = b.page("/admin/strata/version").await;
+    assert!(html.contains("<th scope=\"col\">Quality</th>"), "{html}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_failing_judge_leaves_its_error_on_the_task() {
+    let (s, runner, judge, dir) = with_judge("judge-fails").await;
+    *judge.failure.lock().unwrap() = Some(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let v = page(&mut b).await;
+    let run = &v["history"][0]["runs"][0];
+    assert_eq!(run["state"], "done", "{v}");
+    let error = run["tasks"][0]["quality_error"].as_str().unwrap();
+    assert!(error.contains("500"), "{v}");
+    assert!(run["tasks"][0]["quality"].is_null(), "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn an_unreadable_judge_answer_leaves_an_error_on_the_task() {
+    let (s, runner, judge, dir) = with_judge("judge-unreadable").await;
+    *judge.answer.lock().unwrap() = Some("It looks good to me.".into());
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let v = page(&mut b).await;
+    let error = v["history"][0]["runs"][0]["tasks"][0]["quality_error"]
+        .as_str()
+        .unwrap();
+    assert!(error.contains("could not be read"), "{v}");
+    assert_eq!(v["history"][0]["runs"][0]["state"], "done", "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_run_keeps_its_judge_model() {
+    let (s, runner, _judge, dir) = with_judge("judge-model-kept").await;
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let v = page(&mut b).await;
+    assert_eq!(
+        v["history"][0]["runs"][0]["judge_model"], JUDGE_MODEL,
+        "{v}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn equal_tests_rank_by_quality_before_time() {
+    let ids = ["IQ3_XXS", "coder-IQ1_M"];
+    let (s, runner, judge, dir) = with_judge_models("judge-rank-quality", &ids).await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start-all", &SUITE_CODE).await.status(),
+        200
+    );
+    // The model active at the start runs first: fewer quality points but much
+    // faster.
+    *judge.grades.lock().unwrap() = [6.0; 5];
+    drive_model(
+        &s,
+        &runner,
+        ids[1],
+        done_run(ids[1], [3, 3, 0], [30.0, 30.0, 30.0]),
+    )
+    .await;
+    *judge.grades.lock().unwrap() = [8.0; 5];
+    drive_model(
+        &s,
+        &runner,
+        ids[0],
+        done_run(ids[0], [3, 3, 0], [100.0, 100.0, 100.0]),
+    )
+    .await;
+    end_activate(&s, ids[1]).await;
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+    let v = page(&mut b).await;
+    let models: Vec<&str> = v["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["model"].as_str().unwrap())
+        .collect();
+    // Same tests passed: the better quality comes first, though it was slower.
+    assert_eq!(models, vec![ids[0], ids[1]], "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_run_without_quality_ranks_below_a_graded_one_with_equal_tests() {
+    let ids = ["IQ3_XXS", "coder-IQ1_M"];
+    let mut graded = done_run(ids[0], [3, 3, 0], [300.0, 300.0, 300.0]);
+    for task in graded["tasks"].as_array_mut().unwrap() {
+        task["quality"] = json!({
+            "grade": 7.0,
+            "reasons": [],
+            "warnings_added": [],
+            "size_ratio": 1.0,
+            "score": 7.0,
+        });
+    }
+    graded["judge_model"] = json!(JUDGE_MODEL);
+    let ungraded = done_run(ids[1], [3, 3, 0], [30.0, 30.0, 30.0]);
+    let kept = json!([graded, ungraded]);
+    let (s, _runner, dir) = with_models_kept_from(&ids, "judge-rank-missing", Some(&kept)).await;
+    let mut b = logged_in(&s.url).await;
+    let v = page(&mut b).await;
+    let models: Vec<&str> = v["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["model"].as_str().unwrap())
+        .collect();
+    // The graded run comes first, though it was slower.
+    assert_eq!(models, vec![ids[0], ids[1]], "{v}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn older_runs_read_without_quality() {
+    let ids = ["IQ3_XXS", "coder-IQ1_M"];
+    let kept = json!(older_runs(ids[0], 1));
+    let (s, _runner, dir) = with_models_kept_from(&ids, "judge-older-runs", Some(&kept)).await;
+    let mut b = logged_in(&s.url).await;
+    let v = page(&mut b).await;
+    let run = &v["history"][0]["runs"][0];
+    assert!(run["quality"].is_null(), "{v}");
+    assert!(run["judge_model"].is_null(), "{v}");
+    let html = b.page("/admin/strata/version").await;
+    assert!(html.contains("quality-cell"), "{html}");
+    assert!(!html.contains("other judge, not comparable"), "{html}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_settings_page_offers_the_judges_models() {
+    let (s, _runner, judge, dir) = with_judge("judge-models-offered").await;
+    let mut b = logged_in(&s.url).await;
+    let resp = b.call("judge-models", &[]).await;
+    assert_eq!(resp.status(), 200);
+    let models: Vec<String> = resp.json().await.unwrap();
+    assert_eq!(models, [JUDGE_MODEL, "judge-b"]);
+    // The list was asked for with the judge's key.
+    assert_eq!(
+        judge.model_auth.lock().unwrap().last().unwrap().as_deref(),
+        Some("Bearer judge-secret")
+    );
+    let html = b.page("/admin/strata/connection").await;
+    assert!(html.contains("id=\"judge-models\""), "{html}");
+    assert!(html.contains("value=\"judge-a\""), "{html}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

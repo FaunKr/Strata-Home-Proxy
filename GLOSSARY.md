@@ -270,6 +270,14 @@ _Avoid_: Rust task (except as a title), real task, bug task
 A task that builds a project from a written spec: TASK.md names the build and start commands, and hidden tests check the result black-box through them, whatever structure the model chose.
 _Avoid_: greenfield task, from-scratch task
 
+**Judge**:
+The OpenAI-compatible model set under Strata → Connection (`CODE_BENCH_JUDGE_URL`, `CODE_BENCH_JUDGE_KEY`, `CODE_BENCH_JUDGE_MODEL`; the "OpenCode Go" preset fills its base URL) that grades each task's change on a fixed rubric. After a task ends, the proxy asks it once, at temperature 0, with the brief, the reference (one possible solution, for orientation) and the change; the judge's key never reaches the runner. None set, a network or HTTP error or an unreadable answer leaves the task without a score and the run goes on.
+_Avoid_: grader, critic
+
+**Quality score**:
+The number from 0 to 10 next to a task's test score, never mixed into it: the judge's grade (the mean of its criteria, one decimal) minus half a point per warning the change adds, at most 3, and 1 point for a change over twice the reference's size or 2 over three times; never below 0. A run's quality is the mean over its graded tasks. Both code benchmark tables rank by tests, then quality, then time, and mark runs another judge graded as not comparable.
+_Avoid_: grade (that is the judge's own number), score (alone)
+
 **Run over all models**:
 What *Benchmark all models* starts: each installed model in turn solves the tasks, the one active at the start first, so it needs no load; other keys' requests wait meanwhile, and the model active before comes back at the end.
 _Avoid_: batch run, all-models run

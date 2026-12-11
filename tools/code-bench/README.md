@@ -88,6 +88,14 @@ change against an empty folder. A files or new-repo task's reference solution
 comes with the run, so the image holds no copy of it; a repo task's is
 `reference.diff` in the image, root's only.
 
+With a judge set under Strata → Connection, the proxy grades each task's
+change after the task ended, one chat completion per task at temperature 0
+against a fixed rubric; the judge sees the brief, the reference (labelled as
+one possible solution) and the change. The quality score takes half a point
+off per warning the change added, at most 3, and 1 or 2 points for a change
+over twice or three times the reference's size; it never goes below 0. The
+proxy calls the judge, and the judge's key is never part of the run body.
+
 A run body names its tasks; the runner has no notion of a suite. Only one run
 goes at a time over both suites: the proxy refuses a start while the other
 suite runs and names it.
@@ -186,6 +194,7 @@ untrusted code. It does not reach:
 | the scoring | hidden tests only after opencode, `python -I`, a process group of their own; writing without following symlinks (`O_NOFOLLOW`); marker only from stdout |
 | processes outliving the task | opencode's process group ends with opencode, the tests' after scoring |
 | a task's config reaching root's files or another task's folder | the linters run as `agent`, in a process group of their own, on the task folder; their versions come from `lint-versions` |
+| the judge's key | the proxy calls the judge itself and never tells the runner about it: no judge field in the run body, and the relay forwards only `/v1` with the run's own key |
 
 Known gap: the code under test runs in the test run's process and can print a
 marker itself on exit. That cannot be prevented in this process; the score is

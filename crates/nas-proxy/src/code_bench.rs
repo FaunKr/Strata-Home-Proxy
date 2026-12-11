@@ -32,6 +32,8 @@ use crate::{
     timeouts,
 };
 
+pub(crate) mod judge;
+
 const RESULTS_FILE: &str = "code-bench.json";
 /// The extended suite keeps its runs apart from the code benchmark's.
 const EXTENDED_RESULTS_FILE: &str = "code-bench-extended.json";
@@ -657,6 +659,7 @@ fn failed_run(model: &str, error: &str, at: u64) -> CodeBenchRun {
         settings: None,
         failed_later: None,
         failed_at: None,
+        judge_model: None,
     }
 }
 
@@ -716,20 +719,28 @@ pub async fn page(state: &AppState, suite: Suite) -> CodeBenchPage {
     for m in &mut history {
         m.runs = m.runs.drain(..).map(with_time).collect();
     }
-    // By the latest finished run: its score, then the time it took;
-    // models with none last.
+    // By the latest finished run: its score, then its quality (none lowest),
+    // then the time it took; models with none last.
     let key = |m: &CodeBenchModelRuns| {
         m.runs
             .iter()
             .find(|r| r.state == CodeBenchState::Done)
             .map(|r| {
                 let secs: f64 = r.tasks.iter().filter_map(|t| t.total_secs).sum();
-                (std::cmp::Reverse(r.score()), secs)
+                (r.score(), r.quality(), secs)
             })
     };
     history.sort_by(|a, b| {
         match (key(a), key(b)) {
-            (Some(a), Some(b)) => a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)),
+            (Some((a_tests, a_quality, a_secs)), Some((b_tests, b_quality, b_secs))) => b_tests
+                .cmp(&a_tests)
+                .then_with(|| match (a_quality, b_quality) {
+                    (Some(a), Some(b)) => b.total_cmp(&a),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                })
+                .then_with(|| a_secs.total_cmp(&b_secs)),
             (a, b) => b.is_some().cmp(&a.is_some()),
         }
         .then_with(|| a.model.cmp(&b.model))
@@ -1347,6 +1358,10 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
             }
             CodeBenchState::Done => {
                 let settings = settings_now(state, &run.model).await;
+                let mut run = run;
+                // One request per task, after it ended; a task the judge
+                // cannot grade keeps the reason and the run goes on.
+                judge::grade(state, suite, &mut run).await;
                 state.code_bench.keep(suite, run, settings);
                 state.code_bench.set_run(suite, None);
                 break;

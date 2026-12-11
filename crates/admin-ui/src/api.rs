@@ -1321,6 +1321,40 @@ pub struct CodeBenchTask {
     /// or `new-repo` task), against an empty folder.
     #[serde(default)]
     pub reference_diff: Option<String>,
+    /// The judge's grade of the change; none when no judge graded it, also in
+    /// runs from before the judge.
+    #[serde(default)]
+    pub quality: Option<CodeBenchQuality>,
+    /// Why there is no quality score, e.g. that no judge is set or the judge
+    /// failed; kept next to the task, so the run goes on.
+    #[serde(default)]
+    pub quality_error: Option<String>,
+}
+
+/// The judge's grade of a task's change, criterion by criterion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CodeBenchQuality {
+    /// The mean of the criteria's grades, 0 to 10, one decimal.
+    pub grade: f64,
+    /// One sentence per criterion, with that criterion's grade.
+    pub reasons: Vec<CodeBenchReason>,
+    /// The warnings the change added, as the linter printed them.
+    pub warnings_added: Vec<String>,
+    /// The change's counted lines over the reference's, one decimal; none
+    /// while the reference has no counted line.
+    #[serde(default)]
+    pub size_ratio: Option<f64>,
+    /// The quality score: the grade minus the warnings and the size, never
+    /// below 0, one decimal.
+    pub score: f64,
+}
+
+/// One criterion of the judge's rubric, with its grade and sentence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CodeBenchReason {
+    pub criterion: String,
+    pub grade: f64,
+    pub reason: String,
 }
 
 impl CodeBenchTask {
@@ -1365,12 +1399,31 @@ pub struct CodeBenchRun {
     pub failed_later: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_at: Option<u64>,
+    /// The judge model that graded the run's tasks; none when no judge
+    /// graded them or the run comes from before the judge.
+    #[serde(default)]
+    pub judge_model: Option<String>,
 }
 
 impl CodeBenchRun {
     /// The tasks' scores together.
     pub fn score(&self) -> u32 {
         self.tasks.iter().map(CodeBenchTask::score).sum()
+    }
+
+    /// The mean quality of the graded tasks, one decimal; none when no task
+    /// was graded.
+    pub fn quality(&self) -> Option<f64> {
+        let scores: Vec<f64> = self
+            .tasks
+            .iter()
+            .filter_map(|t| t.quality.as_ref().map(|q| q.score))
+            .collect();
+        if scores.is_empty() {
+            return None;
+        }
+        let mean = scores.iter().sum::<f64>() / scores.len() as f64;
+        Some((mean * 10.0).round() / 10.0)
     }
 }
 
@@ -1490,6 +1543,14 @@ pub async fn cancel_code_bench(suite: CodeBenchSuite) -> Result<(), ServerFnErro
         .cancel_code_bench(suite)
         .await
         .map_err(bad_request)
+}
+
+/// The model ids the code benchmark's judge lists, for the model field; an
+/// error says why there are none.
+#[server(prefix = "/admin/api", endpoint = "judge-models")]
+pub async fn get_judge_models() -> Result<Vec<String>, ServerFnError> {
+    require_login(false).await?;
+    backend()?.judge_models().await.map_err(bad_request)
 }
 
 /// Which benchmark a run is of: the speed benchmark, the code benchmark or

@@ -32,12 +32,48 @@
     ],
     "lines_changed": 39,
     "reference_lines_changed": 30,
-    "reference_diff": "diff --git a/server.py b/server.py\nnew file mode 100644\n--- /dev/null\n+++ b/server.py\n@@ -0,0 +1,5 @@\n+import sqlite3\n+from http.server import BaseHTTPRequestHandler\n+\n+def main():\n+    ...\n"
+    "reference_diff": "diff --git a/server.py b/server.py\nnew file mode 100644\n--- /dev/null\n+++ b/server.py\n@@ -0,0 +1,5 @@\n+import sqlite3\n+from http.server import BaseHTTPRequestHandler\n+\n+def main():\n+    ...\n",
+    "quality": {
+     "grade": 8.0,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 8.0,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 8.0,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 8.0,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 8.0,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 8.0,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [
+      "server.py: F401 `os` imported but unused"
+     ],
+     "size_ratio": 1.3,
+     "score": 7.5
+    }
    }
   ],
   "at_text": "7.12.2026, 22:13",
   "id": 1,
-  "settings": null
+  "settings": null,
+  "judge_model": "opencode-go/glm-5.3"
  },
  {
   "model": "coder-IQ1_M",
@@ -65,11 +101,45 @@
     "error": null,
     "kind": "new-repo",
     "diff": null,
-    "broken": []
+    "broken": [],
+    "quality": {
+     "grade": 6.5,
+     "reasons": [
+      {
+       "criterion": "readability",
+       "grade": 6.5,
+       "reason": "Readability is clear and fits the task."
+      },
+      {
+       "criterion": "structure",
+       "grade": 6.5,
+       "reason": "Structure is clear and fits the task."
+      },
+      {
+       "criterion": "conventions",
+       "grade": 6.5,
+       "reason": "Conventions is clear and fits the task."
+      },
+      {
+       "criterion": "error handling",
+       "grade": 6.5,
+       "reason": "Error handling is clear and fits the task."
+      },
+      {
+       "criterion": "scope",
+       "grade": 6.5,
+       "reason": "Scope is clear and fits the task."
+      }
+     ],
+     "warnings_added": [],
+     "size_ratio": 1.1,
+     "score": 6.0
+    }
    }
   ],
   "at_text": "7.12.2026, 19:50",
   "id": 2,
-  "settings": null
+  "settings": null,
+  "judge_model": "other-judge"
  }
 ]

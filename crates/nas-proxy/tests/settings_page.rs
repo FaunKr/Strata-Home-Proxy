@@ -122,6 +122,9 @@ async fn each_area_shows_its_own_settings() {
             &[
                 "STRATA_URL",
                 "CODE_BENCH_URL",
+                "CODE_BENCH_JUDGE_URL",
+                "CODE_BENCH_JUDGE_KEY",
+                "CODE_BENCH_JUDGE_MODEL",
                 "HIDE_MODEL",
                 "PUBLIC_MODEL_NAME",
                 "UPDATE_SUMMARY_TIMEOUT_SECS",
@@ -614,4 +617,44 @@ async fn a_timeout_under_ten_seconds_is_refused() {
         200
     );
     assert_eq!(s.state.cfg().code_bench_task_timeout.unwrap().as_secs(), 10);
+}
+
+#[tokio::test]
+async fn the_opencode_go_preset_fills_the_base_url() {
+    let s = setup(true, |_| {}).await;
+    let b = logged_in(&s.url).await;
+    let html = b.page("/admin/strata/connection").await;
+    assert!(html.contains("OpenCode Go"), "{html}");
+    assert!(
+        html.contains("data-preset-url=\"https://opencode.ai/inference/go\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("id=\"setting-CODE_BENCH_JUDGE_URL\""),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn the_judge_key_is_kept_secret() {
+    let s = setup(true, |_| {}).await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        save(&mut b, "CODE_BENCH_JUDGE_KEY", "judge-secret")
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        s.state.cfg().code_bench_judge_key.as_deref(),
+        Some("judge-secret")
+    );
+    let view = settings(&mut b).await;
+    let entry = entry(&view, "CODE_BENCH_JUDGE_KEY");
+    assert_eq!(entry["value"], "set", "{entry}");
+    assert_eq!(entry["source"], "Saved", "{entry}");
+    assert!(entry["saved"].is_null(), "{entry}");
+    assert!(!view.to_string().contains("judge-secret"), "{view}");
+    let html = b.page("/admin/strata/connection").await;
+    assert!(!html.contains("judge-secret"), "{html}");
 }

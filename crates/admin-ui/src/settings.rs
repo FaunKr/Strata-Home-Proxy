@@ -6,8 +6,8 @@ use leptos::{html::Details, prelude::*};
 
 use crate::{
     api::{
-        ResetSetting, SaveSettings, SettingEntry, SettingValue, Source, error_text, get_settings,
-        setting_error,
+        ResetSetting, SaveSettings, SettingEntry, SettingValue, Source, error_text,
+        get_judge_models, get_settings, setting_error,
     },
     labels::{ENERGY, SYSTEM, SectionDef, label, unit},
 };
@@ -72,6 +72,32 @@ pub fn SettingsSections(sections: &'static [&'static SectionDef]) -> impl IntoVi
         .iter()
         .map(|def| view! { <LoadedSection def /> })
         .collect_view()
+}
+
+/// The judge's base URL the preset fills in: OpenCode Go's OpenAI-compatible
+/// service, as its docs name it.
+pub const OPENCODE_GO_URL: &str = "https://opencode.ai/inference/go";
+
+/// The model ids the judge's service lists, as the choices of the model
+/// field; typing another name stays possible.
+#[component]
+pub fn JudgeModels() -> impl IntoView {
+    let models = OnceResource::new(get_judge_models());
+    view! {
+        <Transition fallback=|| ()>
+            {move || Suspend::new(async move {
+                let models = models.await.ok().unwrap_or_default();
+                view! {
+                    <datalist id="judge-models">
+                        {models
+                            .into_iter()
+                            .map(|model| view! { <option value=model></option> })
+                            .collect_view()}
+                    </datalist>
+                }
+            })}
+        </Transition>
+    }
 }
 
 #[component]
@@ -331,6 +357,21 @@ fn SettingRow(
     let text = label(&entry.key);
     let id = format!("setting-{}", entry.key);
     let unit = unit(&entry.key);
+    // The judge's model field offers the service's ids; typing stays possible.
+    let choices = (entry.key == "CODE_BENCH_JUDGE_MODEL").then_some("judge-models");
+    let preset = (entry.key == "CODE_BENCH_JUDGE_URL").then(|| {
+        let url = OPENCODE_GO_URL;
+        view! {
+            <button
+                type="button"
+                class="link small"
+                data-preset-url=url
+                on:click=move |_| draft.set(url.to_string())
+            >
+                "OpenCode Go"
+            </button>
+        }
+    });
     let placeholder = if entry.secret {
         if entry.value.is_some() {
             "Set · leave empty to keep"
@@ -433,6 +474,7 @@ fn SettingRow(
                             <input
                                 id=id
                                 type=if entry.secret { "password" } else { "text" }
+                                list=choices
                                 value=initial
                                 prop:value=move || draft.get()
                                 on:input=move |ev| draft.set(event_target_value(&ev))
@@ -444,6 +486,7 @@ fn SettingRow(
                     }
                         .into_any()
                 }}
+                {preset}
                 <div class="row-meta">
                     <span class=source_class>{source}</span>
                     {reset_button}

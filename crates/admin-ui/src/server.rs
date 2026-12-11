@@ -132,6 +132,9 @@ pub trait Backend: Send + Sync + 'static {
     fn start_code_bench_all(&self, suite: CodeBenchSuite)
     -> BoxFuture<'static, Result<(), String>>;
     fn cancel_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>>;
+    /// The model ids the code benchmark's judge lists, for the model field;
+    /// why not if it cannot be asked. Never wakes the PC.
+    fn judge_models(&self) -> BoxFuture<'static, Result<Vec<String>, String>>;
     /// Deletes one run of `benchmark`; a message if there is no such run.
     /// Never wakes the PC.
     fn delete_benchmark_run(&self, benchmark: BenchmarkKind, id: u64) -> Result<(), String>;

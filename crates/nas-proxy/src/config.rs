@@ -29,6 +29,14 @@ pub struct Config {
     /// (`CODE_BENCH_URL`), e.g. `http://127.0.0.1:8096`. Without it there is
     /// no code benchmark.
     pub code_bench_url: Option<String>,
+    /// Base URL of the code benchmark's judge, an OpenAI-compatible service
+    /// without `/v1` (`CODE_BENCH_JUDGE_URL`). Without it no task is graded.
+    pub code_bench_judge_url: Option<String>,
+    /// Bearer key for the judge (`CODE_BENCH_JUDGE_KEY`), never sent to the
+    /// runner.
+    pub code_bench_judge_key: Option<String>,
+    /// The judge model as the service lists it (`CODE_BENCH_JUDGE_MODEL`).
+    pub code_bench_judge_model: Option<String>,
     /// Apps see the public model name instead of the model Strata runs
     /// (`HIDE_MODEL`), unless their API key says otherwise.
     pub hide_model: bool,
@@ -143,6 +151,12 @@ pub const FIELDS: &[Field] = &[
     },
     optional("SHELLY_URL"),
     optional("CODE_BENCH_URL"),
+    optional("CODE_BENCH_JUDGE_URL"),
+    Field {
+        secret: true,
+        ..optional("CODE_BENCH_JUDGE_KEY")
+    },
+    optional("CODE_BENCH_JUDGE_MODEL"),
     Field {
         switch: true,
         ..field("HIDE_MODEL")
@@ -192,6 +206,9 @@ impl Default for Config {
             pc_agent_token: None,
             shelly_url: None,
             code_bench_url: None,
+            code_bench_judge_url: None,
+            code_bench_judge_key: None,
+            code_bench_judge_model: None,
             hide_model: false,
             save_broken_bodies: false,
             public_model_name: "strata".to_string(),
@@ -267,6 +284,11 @@ impl Config {
             "PC_AGENT_TOKEN" => self.pc_agent_token = text,
             "SHELLY_URL" => self.shelly_url = text.map(|u| plug_url(&u)).transpose()?,
             "CODE_BENCH_URL" => self.code_bench_url = text.map(|u| url(&u)).transpose()?,
+            "CODE_BENCH_JUDGE_URL" => {
+                self.code_bench_judge_url = text.map(|u| url(&u)).transpose()?
+            }
+            "CODE_BENCH_JUDGE_KEY" => self.code_bench_judge_key = text,
+            "CODE_BENCH_JUDGE_MODEL" => self.code_bench_judge_model = text,
             "HIDE_MODEL" => self.hide_model = switch(raw)?,
             "PUBLIC_MODEL_NAME" => self.public_model_name = public_model_name(raw)?,
             "DOWNLOAD_CONNECTIONS" => self.download_connections = download_connections(raw)?,
@@ -313,6 +335,9 @@ impl Config {
             "PC_AGENT_TOKEN" => self.pc_agent_token.clone(),
             "SHELLY_URL" => self.shelly_url.clone(),
             "CODE_BENCH_URL" => self.code_bench_url.clone(),
+            "CODE_BENCH_JUDGE_URL" => self.code_bench_judge_url.clone(),
+            "CODE_BENCH_JUDGE_KEY" => self.code_bench_judge_key.clone(),
+            "CODE_BENCH_JUDGE_MODEL" => self.code_bench_judge_model.clone(),
             "HIDE_MODEL" => Some(self.hide_model.to_string()),
             "PUBLIC_MODEL_NAME" => Some(self.public_model_name.clone()),
             "DOWNLOAD_CONNECTIONS" => Some(self.download_connections.to_string()),
@@ -496,6 +521,10 @@ mod tests {
         cfg.apply("SHELLY_URL", "192.168.1.228").unwrap();
         cfg.apply("CODE_BENCH_URL", "http://127.0.0.1:8096")
             .unwrap();
+        cfg.apply("CODE_BENCH_JUDGE_URL", "https://opencode.ai/inference/go")
+            .unwrap();
+        cfg.apply("CODE_BENCH_JUDGE_KEY", "judge-secret").unwrap();
+        cfg.apply("CODE_BENCH_JUDGE_MODEL", "glm-5.3").unwrap();
         cfg.apply("UPDATE_SUMMARY_TIMEOUT_SECS", "300").unwrap();
         cfg.apply("CODE_BENCH_TASK_TIMEOUT_SECS", "10").unwrap();
         cfg.apply("CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "5400")

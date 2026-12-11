@@ -43,6 +43,9 @@ struct Runner {
     cancel_refused: Arc<Mutex<bool>>,
     /// Why the runner refuses runs, as its `/health` names it.
     problem: Arc<Mutex<Option<String>>>,
+    /// The run `POST /runs` starts and answers; a running run with all tasks
+    /// done if unset.
+    first: Arc<Mutex<Option<Value>>>,
 }
 
 /// The judge model the fake's requests name.
@@ -182,8 +185,14 @@ async fn start(State(r): State<Runner>, Json(body): Json<Value>) -> Response {
     *r.starts.lock().unwrap() += 1;
     let model = body["model"].as_str().unwrap_or("IQ3_XXS").to_string();
     r.started.lock().unwrap().push(body);
-    *r.current.lock().unwrap() = Some(run(&model, "running"));
-    (StatusCode::ACCEPTED, Json(run(&model, "running"))).into_response()
+    let running = r
+        .first
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| run(&model, "running"));
+    *r.current.lock().unwrap() = Some(running.clone());
+    (StatusCode::ACCEPTED, Json(running)).into_response()
 }
 
 async fn current(State(r): State<Runner>) -> Response {
@@ -2672,10 +2681,29 @@ async fn graded_first_task(name: &str, grades: [f64; 5], change: impl FnOnce(&mu
 async fn the_judge_grades_each_task_after_it_ends() {
     let (s, runner, judge, dir) = with_judge("judge-each-task").await;
     let mut b = logged_in(&s.url).await;
+    // The run starts with one task finished, one running and one waiting:
+    // only the finished one is graded while the run still goes.
+    let mut running = run("IQ3_XXS", "running");
+    running["tasks"][0]["state"] = json!("done");
+    running["tasks"][1]["state"] = json!("running");
+    running["tasks"][2]["state"] = json!("pending");
+    *runner.first.lock().unwrap() = Some(running);
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    eventually_for(Duration::from_secs(10), "the finished task graded", || {
+        judge.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    let v = page(&mut b).await;
+    assert_eq!(v["run"]["state"], "running", "{v}");
+    assert_eq!(v["run"]["tasks"][0]["quality"]["grade"], 8.0, "{v}");
+    assert!(v["run"]["tasks"][1]["quality"].is_null(), "{v}");
+    assert!(v["run"]["tasks"][2]["quality"].is_null(), "{v}");
+
+    // The rest end, one of them at the time limit; each is graded once.
     let mut end = run("IQ3_XXS", "done");
-    // A task stopped at the limit ended too, so it is graded as well.
     end["tasks"][2]["timed_out"] = json!(true);
-    run_to_end(&s, &runner, &mut b, end).await;
+    drive_end(&s, &runner, "IQ3_XXS", end).await;
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
     assert_eq!(judge.requests.lock().unwrap().len(), 3);
     let v = page(&mut b).await;
     let tasks = &v["history"][0]["runs"][0]["tasks"];

@@ -1317,7 +1317,7 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
     loop {
         let poll = *state.code_bench.poll.lock().unwrap();
         tokio::time::sleep(poll).await;
-        let Some(run) = current(state, url).await else {
+        let Some(mut run) = current(state, url).await else {
             missed += 1;
             if missed < LOST_AFTER {
                 continue;
@@ -1342,6 +1342,12 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
             break;
         };
         missed = 0;
+        // The runner's snapshot has no grades; the tasks that ended get theirs
+        // now, one request each, also before the run itself ends.
+        if matches!(run.state, CodeBenchState::Running | CodeBenchState::Done) {
+            carry_grades(&mut run, state.code_bench.run_of(suite).as_ref());
+            judge::grade(state, suite, &mut run).await;
+        }
         match run.state {
             CodeBenchState::Running => {
                 if in_all {
@@ -1358,10 +1364,6 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
             }
             CodeBenchState::Done => {
                 let settings = settings_now(state, &run.model).await;
-                let mut run = run;
-                // One request per task, after it ended; a task the judge
-                // cannot grade keeps the reason and the run goes on.
-                judge::grade(state, suite, &mut run).await;
                 state.code_bench.keep(suite, run, settings);
                 state.code_bench.set_run(suite, None);
                 break;
@@ -1380,6 +1382,24 @@ async fn follow_run(state: &Arc<AppState>, url: &str, suite: Suite, in_all: bool
                 break;
             }
         }
+    }
+}
+
+/// Carries the grades and errors an earlier poll of the same run noted onto
+/// the runner's snapshot, which holds neither: a task is graded once, however
+/// often the proxy asks.
+fn carry_grades(run: &mut CodeBenchRun, earlier: Option<&CodeBenchRun>) {
+    let Some(earlier) = earlier else {
+        return;
+    };
+    for task in &mut run.tasks {
+        if let Some(previous) = earlier.tasks.iter().find(|t| t.name == task.name) {
+            task.quality = previous.quality.clone();
+            task.quality_error = previous.quality_error.clone();
+        }
+    }
+    if run.judge_model.is_none() {
+        run.judge_model = earlier.judge_model.clone();
     }
 }
 

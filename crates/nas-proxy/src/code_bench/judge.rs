@@ -80,7 +80,7 @@ pub async fn grade(state: &AppState, suite: Suite, run: &mut CodeBenchRun) {
         }
     };
     for task in finished(run) {
-        if task.quality.is_some() {
+        if task.quality.is_some() || task.quality_error.is_some() {
             continue;
         }
         match ask(

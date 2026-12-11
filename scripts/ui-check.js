@@ -21,15 +21,15 @@ const expected = {
   // The program and changelog from scripts/ui-check.sh.
   '/admin/pc': ['Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
-  // Benchmarks from scripts/fake-pc.js, the code benchmark from
-  // scripts/ui-check-code-bench.json.
+  // Benchmarks from scripts/fake-pc.js, the code benchmarks from
+  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
   // The requests sendRequests made through the proxy.
   '/admin/strata/requests': ['Request log', 'Chat app', 'prompt → tool call', 'Gen. tok/s', '40.0', 'embedding', 'Strata error 404',
     'Speeds by model', 'All keys', 'Qwen3-30B-A3B', '1600.0', 'Generation tok/s over time', 'Generation tok/s by prompt tokens'],
   // The cut body sendRequests sent, which the proxy refused.
   '/admin/strata/transport': ['Save broken bodies', 'prompts included', 'Broken request bodies', 'Arrival', 'byte 25 of 25', 'Chat app'],
   '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections'],
-  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Benchmark all models', 'No result: model did not load', 'Remove old Strata folder'],
+  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Remove old Strata folder'],
 };
 // After the areas, scripts/fake-pc.js moves upstream on and holds or refuses
 // the summary, so the Version tab shows the other two summary states.
@@ -582,6 +582,15 @@ async function benchHistory(page, errors, name) {
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_code-history.jpg`, type: 'jpeg', quality: 60, fullPage: true });
     }
+    // The extended card: its own row and an expanded task with its files.
+    const extended = page.locator('section[data-bench=extended]');
+    const run = extended.locator('tr.bench-head').filter({ hasText: '7/10' });
+    await run.getByRole('button', { name: 'Details' }).click(wait);
+    await extended.getByText('7/10 hidden tests pass').waitFor(wait);
+    await extended.getByText('Bookmarks HTTP service (Python, new repo)', { exact: true }).first().waitFor(wait);
+    if (process.env.SHOTS === '1') {
+      await page.screenshot({ path: `${process.env.OUT}/${name}_extended-code-benchmark.jpg`, type: 'jpeg', quality: 60, fullPage: true });
+    }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (overflow > 0) throw new Error(`scrolls sideways by ${overflow}px`);
     // Deleting asks first; cancelled, the runs stay for the steps after.
@@ -921,12 +930,28 @@ async function codeBench(page, errors) {
     return 0;
   };
 
+  const code = page.locator('section[data-bench=code]');
+  const extended = page.locator('section[data-bench=extended]');
+
+  findings += await step('the extended card runs with the active model', 'extended', async () => {
+    await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(2000);
+    await extended.getByRole('button', { name: 'Run extended benchmark' }).click(wait);
+    const dialog = page.locator('dialog.confirm');
+    await dialog.getByText('Run the extended benchmark?').waitFor(wait);
+    await dialog.getByRole('button', { name: 'Run extended benchmark' }).click();
+    await sees('Running with IQ3_XXS');
+    await extended.getByRole('button', { name: 'Cancel extended benchmark' }).click(wait);
+    await page.locator('dialog.confirm').locator('button.danger').click();
+    await extended.getByText(/The last run with .* was cancelled\./).waitFor(wait);
+  });
+
   findings += await step('the dialog and a run over all models', 'all', async () => {
     await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
     // The model count comes from the Strata answer the area visit above left;
     // give the card time to read it before opening the dialog.
     await page.waitForTimeout(2000);
-    await page.getByRole('button', { name: 'Benchmark all models' }).click(wait);
+    await code.getByRole('button', { name: 'Benchmark all models' }).click(wait);
     const dialog = page.locator('dialog.confirm');
     await dialog.getByText('3 models').waitFor(wait);
     await dialog.getByText('4 tasks each').waitFor(wait);
@@ -939,7 +964,7 @@ async function codeBench(page, errors) {
     await page.getByRole('button', { name: 'Cancel code benchmark' }).click(wait);
     const cancelDialog = page.locator('dialog.confirm');
     await cancelDialog.locator('button.danger').click();
-    await page.getByText(/The last run with .* was cancelled\./).waitFor(wait);
+    await code.getByText(/The last run with .* was cancelled\./).waitFor(wait);
   });
   return findings;
 }

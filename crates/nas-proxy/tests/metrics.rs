@@ -942,7 +942,7 @@ async fn the_code_benchmarks_requests_count_under_its_key_name() {
     let s = with_model(true, |c| c.code_bench_url = Some(runner)).await;
     answers(&s, 500, 0, 40, Duration::ZERO);
     let mut b = logged_in_again(&s.url).await;
-    let resp = b.call("code-bench-start", &[]).await;
+    let resp = b.call("code-bench-start", &[("suite", "code")]).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     let run_key = started.lock().unwrap()[0]["api_key"]
         .as_str()

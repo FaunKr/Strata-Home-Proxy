@@ -31,8 +31,9 @@ fi
 
 data="$(mktemp -d)"
 trap 'rm -rf "$data"' EXIT
-# A finished code benchmark, as the proxy keeps it.
+# A finished code benchmark, as the proxy keeps it, and an extended one.
 cp scripts/ui-check-code-bench.json "$data/code-bench.json"
+cp scripts/ui-check-extended-code-bench.json "$data/code-bench-extended.json"
 # An earlier speed benchmark of an installed model, and one of a model no
 # longer installed.
 cp scripts/ui-check-speed-benchmarks.json "$data/speed-benchmarks.json"

@@ -22,6 +22,8 @@ const SUMMARY_ANSWER_TOKENS: f64 = 2000.0;
 const TASK_TOKENS: f64 = 50_000.0;
 /// Room on top of the estimate.
 const MARGIN: f64 = 2.0;
+/// Each task of the extended code benchmark, when no limit is set.
+const EXTENDED_TASK_FALLBACK: Duration = Duration::from_secs(45 * 60);
 
 /// A suggested limit and what it comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,15 @@ pub fn code_bench_task(state: &AppState) -> Duration {
         state.cfg().code_bench_task_timeout,
         Speeds::code_bench_task,
     )
+}
+
+/// The limit for each task of the extended code benchmark: 45 min unless set,
+/// the same for every task, so the worst case is easy to work out.
+pub fn code_bench_extended_task(state: &AppState) -> Duration {
+    state
+        .cfg()
+        .code_bench_extended_task_timeout
+        .unwrap_or(EXTENDED_TASK_FALLBACK)
 }
 
 /// The saved or environment value, else the suggestion.

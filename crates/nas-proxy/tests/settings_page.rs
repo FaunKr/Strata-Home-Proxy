@@ -126,6 +126,7 @@ async fn each_area_shows_its_own_settings() {
                 "PUBLIC_MODEL_NAME",
                 "UPDATE_SUMMARY_TIMEOUT_SECS",
                 "CODE_BENCH_TASK_TIMEOUT_SECS",
+                "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS",
                 "DOWNLOAD_CONNECTIONS",
             ][..],
         ),
@@ -518,6 +519,76 @@ async fn a_saved_timeout_overrides_the_suggestion_until_reset() {
     assert_eq!(
         strata_nas_proxy::timeouts::update_summary(&s.state).as_secs(),
         180
+    );
+}
+
+#[tokio::test]
+async fn the_extended_task_limit_reads_and_saves_like_the_other_timeouts() {
+    let s = setup(true, |_| {}).await;
+    let mut b = logged_in(&s.url).await;
+    let view = settings(&mut b).await;
+    let e = entry(&view, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS");
+    // Empty like the other timeouts; the 45 minutes are the fallback.
+    assert_eq!(e["source"], "Default", "{e}");
+    assert!(e["value"].is_null(), "{e}");
+    assert!(e["suggestion"].is_null(), "{e}");
+    assert_eq!(
+        strata_nas_proxy::timeouts::code_bench_extended_task(&s.state).as_secs(),
+        2700
+    );
+    let html = b.page("/admin/strata/connection").await;
+    assert!(
+        html.contains("id=\"setting-CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("Extended code benchmark limit per task"),
+        "{html}"
+    );
+    assert!(html.contains("Empty uses 45 minutes"), "{html}");
+    for value in ["9", "lang"] {
+        let resp = save(&mut b, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", value).await;
+        assert_eq!(resp.status(), 400, "{value}");
+    }
+    assert_eq!(
+        save(&mut b, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "5400")
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        strata_nas_proxy::timeouts::code_bench_extended_task(&s.state).as_secs(),
+        5400
+    );
+}
+
+#[tokio::test]
+async fn an_empty_extended_task_limit_falls_back_to_45_minutes() {
+    let s = setup(true, |_| {}).await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        save(&mut b, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "5400")
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        strata_nas_proxy::timeouts::code_bench_extended_task(&s.state).as_secs(),
+        5400
+    );
+    // Empty saves like the other timeouts and uses 45 minutes again.
+    assert_eq!(
+        save(&mut b, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS", "")
+            .await
+            .status(),
+        200
+    );
+    let view = settings(&mut b).await;
+    let e = entry(&view, "CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS");
+    assert!(e["value"].is_null(), "{e}");
+    assert_eq!(
+        strata_nas_proxy::timeouts::code_bench_extended_task(&s.state).as_secs(),
+        2700
     );
 }
 

@@ -6,11 +6,14 @@ null) and the tasks with their hidden tests. For each task opencode works in a f
 the proxy's OpenAI endpoint; afterwards the hidden tests score what it left.
 The proxy asks for the state until the run has ended.
 
-A task is of one of two kinds. A *files* task brings its files and its
+A task is of one of three kinds. A *files* task brings its files and its
 hidden Python tests along. A *repo* task names a checkout baked into the
 image (REPO_TASKS_DIR, see prepare_repo_task.py): opencode works in a fresh
 copy of it, then the real feature's test files are laid over the copy and
-cargo's test run scores the tests the feature added.
+cargo's test run scores the tests the feature added. A *new-repo* task
+builds a project from TASK.md: its hidden pytest tests (NEW_REPO_TASKS_DIR,
+see prepare_new_repo_task.py) drive the build and start commands TASK.md
+names, black-box over the interface.
 
   GET  /health               {"opencode": "<version>", "problem": <why runs can't start, or null>}
   POST /runs                 starts a run; 409 while one runs
@@ -47,6 +50,8 @@ PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
 CARGO = os.environ.get("CARGO_BIN", "cargo")
 # The repo tasks' checkouts, hidden tests and test lists, made at build time.
 REPO_TASKS_DIR = os.environ.get("REPO_TASKS_DIR", "/opt/code-bench/repos")
+# The new-repo tasks' hidden tests, made at build time.
+NEW_REPO_TASKS_DIR = os.environ.get("NEW_REPO_TASKS_DIR", "/opt/code-bench/new-repos")
 WORK_DIR = os.environ.get("WORK_DIR") or tempfile.gettempdir()
 # The hidden tests' own limit, after opencode.
 TEST_TIMEOUT = int(os.environ.get("TEST_TIMEOUT_SECS", "120"))
@@ -104,6 +109,44 @@ PROMPT = (
     "Work on your own until the task is done."
 )
 
+# Runs a new-repo task's hidden pytest tests and prints how many passed on a
+# line of its own. Same isolation as SCORE_SCRIPT: only the standard library
+# and pytest, the task folder added by hand.
+PYTEST_SCRIPT = """
+import json, os, sys
+# pytest first, from its own folder: the task folder joins the path only after
+# it, so a file the agent named pytest.py is not the one that scores.
+if len(sys.argv) > 1 and sys.argv[1]:
+    sys.path.append(sys.argv[1])
+import pytest
+
+sys.path.append(os.getcwd())
+
+results = {}
+collected = []
+
+
+class Recorder:
+    def pytest_collection_modifyitems(self, session, config, items):
+        collected.extend(items)
+
+    def pytest_runtest_logreport(self, report):
+        # A skipped test did not pass; a failure in teardown counts too.
+        if report.failed or report.skipped:
+            results[report.nodeid] = report.outcome
+        elif report.when == "call" and report.passed:
+            results[report.nodeid] = "passed"
+
+
+pytest.main(
+    ["-q", "-rA", "--no-header", "-p", "no:cacheprovider",
+     "-c", "hidden/pytest.ini", "hidden"],
+    plugins=[Recorder()],
+)
+passed = sum(1 for outcome in results.values() if outcome == "passed")
+print("%s" + json.dumps({"passed": passed, "total": len(collected)}))
+""" % SCORE_MARK
+
 
 _version = None
 _version_lock = threading.Lock()
@@ -126,6 +169,33 @@ def _ask_version():
         return out.stdout.strip() or None
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+_pytest_path = None
+_pytest_lock = threading.Lock()
+
+
+def pytest_path():
+    """Where pytest lives, asked once: the hidden tests' interpreter runs
+    isolated (`-I`), which leaves the user site out, so it gets the path."""
+    global _pytest_path
+    with _pytest_lock:
+        if _pytest_path is None:
+            try:
+                out = subprocess.run(
+                    [
+                        PYTHON,
+                        "-c",
+                        "import os, pytest; print(os.path.dirname(os.path.dirname(pytest.__file__)))",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                _pytest_path = out.stdout.strip() if out.returncode == 0 else ""
+            except (OSError, subprocess.TimeoutExpired):
+                _pytest_path = ""
+        return _pytest_path
 
 
 # What the proxy's own page carries; a page without it is someone else's.
@@ -243,13 +313,15 @@ def limit_text(secs):
 
 
 class Run:
-    def __init__(self, run_id, model, api_key, tasks, context):
+    def __init__(self, run_id, model, api_key, tasks, context, extra_prompt=""):
         self.lock = threading.Lock()
         self.id = run_id
         self.model = model
         self.api_key = api_key
         self.context = context
         self.specs = {t["name"]: t for t in tasks}
+        # The extended suite's own instruction, after the shared prompt.
+        self.prompt = f"{PROMPT} {extra_prompt}".strip() if extra_prompt else PROMPT
         self.state = "running"
         self.error = None
         self.started = int(time.time())
@@ -343,6 +415,9 @@ class Run:
             if spec["kind"] == "repo":
                 files, diff = {}, repo_diff(spec["repo"], folder)
                 passed, total, output, broken = score_repo(spec["repo"], folder)
+            elif spec["kind"] == "new-repo":
+                files, diff, broken = solution_files(folder, set(spec["files"])), None, []
+                passed, total, output = score_new_repo(spec["repo"], folder)
             else:
                 files, diff, broken = solution_files(folder, set(spec["files"])), None, []
                 passed, total, output = score(folder, spec["hidden_test"])
@@ -386,7 +461,7 @@ class Run:
             OPENCODE, "run", "--pure", "--format", "json",
             "--model", f"strata/{self.model}",
             "--title", f"code bench {self.tasks[i]['name']}",
-            PROMPT,
+            self.prompt,
         ]
         stats = Stats()
         started = time.monotonic()
@@ -608,6 +683,16 @@ def _open_dir(parent, name):
     return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
 
 
+def clear_folder(folder, name):
+    """Removes what the agent left under `name` in the task folder, links
+    never followed: the hidden tests go into a folder of our own."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        _remove(fd, name)
+    finally:
+        os.close(fd)
+
+
 def _remove(parent, name):
     """Removes whatever is at `name` in `parent`, without following links."""
     try:
@@ -692,6 +777,64 @@ def score(folder, hidden_test):
 def total_tests(hidden_test):
     """The number of tests, for code that does not even import."""
     return sum(1 for l in hidden_test.splitlines() if l.strip().startswith("def test_"))
+
+
+def new_repo_hidden(name):
+    """A new-repo task's hidden test files, by path under `hidden/`."""
+    root = os.path.join(NEW_REPO_TASKS_DIR, name, "hidden")
+    files = {}
+    for dirpath, _, names in os.walk(root):
+        for file in names:
+            full = os.path.join(dirpath, file)
+            if file.endswith(".pyc"):
+                continue
+            with open(full, encoding="utf-8") as f:
+                files[os.path.relpath(full, root).replace(os.sep, "/")] = f.read()
+    return files
+
+
+def score_new_repo(name, folder):
+    """How many of a new-repo task's hidden pytest tests pass, out of how
+    many, and their output."""
+    hidden = new_repo_hidden(name)
+    try:
+        # A folder of our own: nothing the agent left there, no config of its
+        # own, so pytest reads only the hidden tests.
+        clear_folder(folder, "hidden")
+        for path, text in hidden.items():
+            write(folder, "hidden/" + path, text)
+        write(folder, "hidden/pytest.ini", "[pytest]\n")
+        write(folder, "_codebench_pytest.py", PYTEST_SCRIPT)
+        give_to_agent(folder)
+    except OSError as e:
+        return 0, pytest_count(hidden), f"The hidden tests could not be put in place: {e}"
+    output, code = run_as_agent(
+        [PYTHON, "-I", "_codebench_pytest.py", pytest_path()], folder, TEST_TIMEOUT
+    )
+    if code is None:
+        output += f"\nThe tests took longer than {limit_text(TEST_TIMEOUT)}."
+    passed, total = 0, pytest_count(hidden)
+    # Only the score line counts, printed last; the tests print their own.
+    for line in output.splitlines():
+        if line.startswith(SCORE_MARK):
+            try:
+                result = json.loads(line[len(SCORE_MARK):])
+                passed = int(result["passed"])
+                total = max(int(result["total"]), total)
+            except (ValueError, KeyError, TypeError):
+                pass
+    shown = "\n".join(l for l in output.splitlines() if not l.startswith(SCORE_MARK))
+    return passed, total, shown[-MAX_OUTPUT_CHARS:]
+
+
+def pytest_count(hidden):
+    """The number of tests, for code that does not even import."""
+    return sum(
+        1
+        for text in hidden.values()
+        for line in text.splitlines()
+        if line.startswith("def test_")
+    )
 
 
 def repo_task(repo):
@@ -853,6 +996,12 @@ def task_spec(t, timeout):
             raise ValueError(f"bad repo task name {spec['repo']!r}")
         if not os.path.isfile(os.path.join(REPO_TASKS_DIR, spec["repo"], "task.json")):
             raise ValueError(f"this image has no repo task {spec['repo']!r}")
+    elif kind == "new-repo":
+        spec["repo"] = str(t["repo"])
+        if not spec["repo"] or "/" in spec["repo"] or spec["repo"].startswith("."):
+            raise ValueError(f"bad new-repo task name {spec['repo']!r}")
+        if not os.path.isdir(os.path.join(NEW_REPO_TASKS_DIR, spec["repo"], "hidden")):
+            raise ValueError(f"this image has no new-repo task {spec['repo']!r}")
     else:
         raise ValueError(f"unknown kind of task {kind!r}")
     return spec
@@ -882,6 +1031,10 @@ class Runner:
             timeout = int(body.get("timeout_secs") or DEFAULT_TIMEOUT)
             tasks = [task_spec(t, timeout) for t in body["tasks"]]
             context = run_context(body.get("context"))
+            # The extended suite's own instruction for the model, if any.
+            extra_prompt = str(body.get("prompt") or "").strip()
+            if len(extra_prompt) > 2000:
+                raise ValueError("the prompt is too long")
         except (KeyError, TypeError, ValueError, AttributeError) as e:
             return 400, {"reason": f"bad run: {e}"}
         if not tasks or not model or "/" in model:
@@ -892,7 +1045,7 @@ class Runner:
         with self.lock:
             if self.run is not None and self.run.view()["state"] == "running":
                 return 409, {"reason": "A code benchmark is running already."}
-            run = Run(self.next_id, model, api_key, tasks, context)
+            run = Run(self.next_id, model, api_key, tasks, context, extra_prompt)
             self.next_id += 1
             self.run = run
         threading.Thread(target=run.work, daemon=True).start()

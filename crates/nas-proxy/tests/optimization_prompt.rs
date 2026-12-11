@@ -214,6 +214,44 @@ async fn carries_both_benchmarks_of_the_model() {
 }
 
 #[tokio::test]
+async fn carries_the_extended_runs_of_the_model() {
+    let dir = data_dir("prompt-extended");
+    std::fs::create_dir_all(&dir).unwrap();
+    let task = json!({"name": "bookmarks", "title": "Bookmarks", "state": "done",
+                      "passed": 7, "total": 8, "kind": "new-repo"});
+    let runs = json!([
+        {"model": "IQ3_XXS", "state": "done", "started": 1_760_000_000u64,
+         "ended": 1_760_000_600u64, "tasks": [task]}
+    ]);
+    std::fs::write(dir.join("code-bench-extended.json"), runs.to_string()).unwrap();
+    let s = setup(true, |c| c.data_dir = Some(dir.clone())).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    let mut b = logged_in(&s.url).await;
+    let text = prompt(&mut b, "IQ3_XXS").await;
+    let extended = text
+        .split("### Extended code benchmark\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no extended section:\n{text}"));
+    assert!(
+        extended.contains(
+            ": 7 of 8 hidden tests passed over 1 programming task with opencode. \
+             Settings not recorded\n"
+        ),
+        "{text}"
+    );
+    // The extended runs stay out of the code benchmark's section.
+    let code = text
+        .split("### Code benchmark\n")
+        .nth(1)
+        .unwrap()
+        .split("### Extended code benchmark")
+        .next()
+        .unwrap();
+    assert!(code.contains("- not run yet"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
 async fn takes_broken_earlier_tests_off_the_code_benchmark() {
     let dir = data_dir("prompt-broken");
     std::fs::create_dir_all(&dir).unwrap();

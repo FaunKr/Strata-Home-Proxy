@@ -79,8 +79,11 @@ while IFS= read -r path; do
     # runs the runner's tests; its image holds the runner and the repo task,
     # built from repo.json by prepare_repo_task.py.
     tools/code-bench/tasks/*/repo.json) bench=true publish_bench=true ;;
+    # A new-repo task's hidden tests score runs, and its reference is checked
+    # when the image is built.
+    tools/code-bench/tasks/*/hidden/* | tools/code-bench/tasks/*/reference/*) bench=true publish_bench=true ;;
     tools/code-bench/tasks/*) packages+=(strata-nas-proxy) ;;
-    tools/code-bench/Dockerfile | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py) runners=true bench=true publish_bench=true ;;
+    tools/code-bench/Dockerfile | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py | tools/code-bench/prepare_new_repo_task.py | tools/code-bench/pytest-version) runners=true bench=true publish_bench=true ;;
     tools/code-bench | tools/code-bench/*) runners=true ;;
   esac
 done

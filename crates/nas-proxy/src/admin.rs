@@ -10,10 +10,10 @@ use futures_util::{FutureExt, future::BoxFuture, stream::BoxStream};
 use strata_admin_ui::{
     api::{self as ui, ForcedRestart},
     api::{
-        ApiKeyInfo, ApiKeysView, BenchmarkKind, CodeBenchPage, CreatedKey, HistoryView,
-        KeepAwakeChoice, KeyModelName, OutputMessage, Overview, PcSetupCommand, RequestLogMessage,
-        Session, SettingEntry, SettingSuggestion, SettingValue, SettingsView, Setup, Source,
-        StrataJobForm, StrataPage, TransportCheckView,
+        ApiKeyInfo, ApiKeysView, BenchmarkKind, CodeBenchPage, CodeBenchSuite, CreatedKey,
+        HistoryView, KeepAwakeChoice, KeyModelName, OutputMessage, Overview, PcSetupCommand,
+        RequestLogMessage, Session, SettingEntry, SettingSuggestion, SettingValue, SettingsView,
+        Setup, Source, StrataJobForm, StrataPage, TransportCheckView,
     },
     labels::{NO_AGENT, NO_ANSWER, NO_MAC, NOT_CONFIGURED},
     server::{Backend, SharedBackend},
@@ -23,7 +23,7 @@ use crate::{
     agent::SleepAnswer,
     api_keys::{KeyInfo, ModelName},
     auth::{AuthError, SessionState},
-    clock,
+    clock, code_bench,
     events::EventKind,
     overview, settings,
     state::AppState,
@@ -380,30 +380,34 @@ impl Backend for UiBackend {
         async move { crate::update_summary::generate(&state, BY_UI).await }.boxed()
     }
 
-    fn code_bench(&self) -> BoxFuture<'static, CodeBenchPage> {
+    fn code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, CodeBenchPage> {
         let state = Arc::clone(&self.0);
-        async move { crate::code_bench::page(&state).await }.boxed()
+        async move { crate::code_bench::page(&state, suite.into()).await }.boxed()
     }
 
-    fn start_code_bench(&self) -> BoxFuture<'static, Result<(), String>> {
+    fn start_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>> {
         let state = Arc::clone(&self.0);
-        async move { crate::code_bench::start(&state).await }.boxed()
+        async move { crate::code_bench::start(&state, suite.into()).await }.boxed()
     }
 
-    fn start_code_bench_all(&self) -> BoxFuture<'static, Result<(), String>> {
+    fn start_code_bench_all(
+        &self,
+        suite: CodeBenchSuite,
+    ) -> BoxFuture<'static, Result<(), String>> {
         let state = Arc::clone(&self.0);
-        async move { crate::code_bench::start_all(&state).await }.boxed()
+        async move { crate::code_bench::start_all(&state, suite.into()).await }.boxed()
     }
 
-    fn cancel_code_bench(&self) -> BoxFuture<'static, Result<(), String>> {
+    fn cancel_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>> {
         let state = Arc::clone(&self.0);
-        async move { crate::code_bench::cancel(&state).await }.boxed()
+        async move { crate::code_bench::cancel(&state, suite.into()).await }.boxed()
     }
 
     fn delete_benchmark_run(&self, benchmark: BenchmarkKind, id: u64) -> Result<(), String> {
         let deleted = match benchmark {
             BenchmarkKind::Speed => self.0.strata.benchmarks.delete(id),
-            BenchmarkKind::Code => self.0.code_bench.delete(id),
+            BenchmarkKind::Code => self.0.code_bench.delete(code_bench::Suite::Code, id),
+            BenchmarkKind::Extended => self.0.code_bench.delete(code_bench::Suite::Extended, id),
         }?;
         deleted.then_some(()).ok_or_else(|| NO_RUN.to_string())
     }
@@ -421,7 +425,14 @@ impl Backend for UiBackend {
         }
         let deleted = match benchmark {
             BenchmarkKind::Speed => self.0.strata.benchmarks.delete_model(model),
-            BenchmarkKind::Code => self.0.code_bench.delete_model(model),
+            BenchmarkKind::Code => self
+                .0
+                .code_bench
+                .delete_model(code_bench::Suite::Code, model),
+            BenchmarkKind::Extended => self
+                .0
+                .code_bench
+                .delete_model(code_bench::Suite::Extended, model),
         }?;
         deleted.then_some(()).ok_or_else(|| NO_RUNS.to_string())
     }

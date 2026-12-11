@@ -14,8 +14,8 @@ use strata_pc_protocol::{
 use crate::{
     api::{
         BenchmarkKind, CancelCodeBench, CancelStrataJob, CodeBenchModelRuns, CodeBenchRun,
-        CodeBenchState, CodeBenchTask, CodeBenchTaskInfo, DeleteBenchmarkModel, DeleteBenchmarkRun,
-        ExpertCounts, ForceRestartStrata, ForcedRestart, GenerateUpdateSummary,
+        CodeBenchState, CodeBenchSuite, CodeBenchTask, CodeBenchTaskInfo, DeleteBenchmarkModel,
+        DeleteBenchmarkRun, ExpertCounts, ForceRestartStrata, ForcedRestart, GenerateUpdateSummary,
         GetOptimizationPrompt, ModelEnergy, PcView, PresetState, RelayView, RunSettings,
         SamplingField, SamplingSource, SamplingSupport, SetRelay, SpeedModelRuns, SpeedRun,
         StartCodeBench, StartCodeBenchAll, StartStrataJob, StrataInfo, StrataJob, StrataJobKind,
@@ -784,7 +784,8 @@ pub fn VersionTab() -> impl IntoView {
                 }
             }
         })}
-        <CodeBenchCard />
+        <CodeBenchCard suite=CodeBenchSuite::Code />
+        <CodeBenchCard suite=CodeBenchSuite::Extended />
     }
 }
 
@@ -2964,9 +2965,10 @@ fn TerminalSwitch(
 #[cfg(feature = "hydrate")]
 const CODE_BENCH_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The code benchmark: start, progress and each model's last result.
+/// One suite of the code benchmark: start, progress and each model's last
+/// result. Both cards share the code, so they read and act alike.
 #[component]
-fn CodeBenchCard() -> impl IntoView {
+fn CodeBenchCard(suite: CodeBenchSuite) -> impl IntoView {
     let start = ServerAction::<StartCodeBench>::new();
     let start_all = ServerAction::<StartCodeBenchAll>::new();
     let cancel = ServerAction::<CancelCodeBench>::new();
@@ -2983,7 +2985,7 @@ fn CodeBenchCard() -> impl IntoView {
                 actions.delete_model.version().get(),
             )
         },
-        |_| get_code_bench(),
+        move |_| get_code_bench(suite),
     );
     let running = Memo::new(move |_| {
         page.get().and_then(|p| p.ok()).is_some_and(|p| {
@@ -3016,16 +3018,21 @@ fn CodeBenchCard() -> impl IntoView {
     let run = move |tasks: usize, minutes: u64| {
         confirm.ask(
             Question {
-                title: "Run the code benchmark?".into(),
+                title: match suite {
+                    CodeBenchSuite::Code => "Run the code benchmark?",
+                    CodeBenchSuite::Extended => "Run the extended benchmark?",
+                }
+                .into(),
                 text: format!(
-                    "The active model solves {tasks} tasks with opencode, at most {} in all. The PC wakes with the first request; other requests keep working meanwhile.",
+                    "The active model solves {} with opencode, at most {} in all. The PC wakes with the first request; other requests keep working meanwhile.",
+                    tasks_text(tasks),
                     hours_text(minutes)
                 ),
-                confirm: "Run code benchmark",
+                confirm: run_label(suite),
                 danger: false,
             },
             move || {
-                start.dispatch(StartCodeBench {});
+                start.dispatch(StartCodeBench { suite });
             },
         );
     };
@@ -3034,7 +3041,8 @@ fn CodeBenchCard() -> impl IntoView {
             Question {
                 title: "Benchmark all models?".into(),
                 text: format!(
-                    "{models} models, {tasks} tasks each, at most {} per model and {} in all. Requests of other clients wait until the run ends, at most as long as for a wake-up, and then fail. The model active before the run comes back at the end.",
+                    "{models} models, {} each, at most {} per model and {} in all. Requests of other clients wait until the run ends, at most as long as for a wake-up, and then fail. The model active before the run comes back at the end.",
+                    tasks_text(tasks),
                     hours_text(minutes),
                     hours_text(models as u64 * minutes),
                 ),
@@ -3042,15 +3050,18 @@ fn CodeBenchCard() -> impl IntoView {
                 danger: false,
             },
             move || {
-                start_all.dispatch(StartCodeBenchAll {});
+                start_all.dispatch(StartCodeBenchAll { suite });
             },
         );
     };
     view! {
-        <section class="card">
-            <h2>"Code benchmark"</h2>
+        <section class="card" data-bench=suite.data()>
+            <h2>{suite.title()}</h2>
             <p class="muted small">
-                "The active model solves three Python tasks and a real feature of this repo in Rust with opencode in the code-bench container on the NAS. Hidden tests score what it leaves."
+                {match suite {
+                    CodeBenchSuite::Code => "The active model solves three Python tasks and a real feature of this repo in Rust with opencode in the code-bench container on the NAS. Hidden tests score what it leaves.",
+                    CodeBenchSuite::Extended => "The active model solves heavier tasks, such as a bookmarks HTTP service built from a written spec, with opencode in the code-bench container on the NAS. Hidden tests check what it leaves.",
+                }}
             </p>
             {action_error(start.value())}
             {action_error(start_all.value())}
@@ -3083,14 +3094,14 @@ fn CodeBenchCard() -> impl IntoView {
                                                 confirm
                                                     .ask(
                                                         Question {
-                                                            title: "Cancel the run over all models?".into(),
+                                                            title: format!("Cancel {}?", cancel_title(suite)),
                                                             text: "The models still to come do not start. The finished results stay and the model active before the run comes back."
                                                                 .into(),
                                                             confirm: "Cancel",
                                                             danger: true,
                                                         },
                                                         move || {
-                                                            cancel.dispatch(CancelCodeBench {});
+                                                            cancel.dispatch(CancelCodeBench { suite });
                                                         },
                                                     );
                                             }
@@ -3120,8 +3131,8 @@ fn CodeBenchCard() -> impl IntoView {
                             let current = p
                                 .run
                                 .clone()
-                                .map(|r| view! { <CodeBenchCurrent run=r cancel in_all /> });
-                            let results = code_table(p.history.clone(), p.tasks.clone(), actions);
+                                .map(|r| view! { <CodeBenchCurrent run=r cancel suite in_all /> });
+                            let results = code_table(p.history.clone(), p.tasks.clone(), actions, suite);
                             let models = p.models;
                             let tasks = p.tasks.len();
                             // The limits of one model's run, all tasks running out of time.
@@ -3132,6 +3143,7 @@ fn CodeBenchCard() -> impl IntoView {
                                 .sum::<u64>()
                                 .div_ceil(60)
                                 .max(1);
+                            let button = run_label(suite);
                             view! {
                                 {problem}
                                 {progress}
@@ -3146,7 +3158,7 @@ fn CodeBenchCard() -> impl IntoView {
                                         }
                                         on:click=move |_| run(tasks, minutes)
                                     >
-                                        "Run code benchmark"
+                                        {button}
                                     </button>
                                     <button
                                         type="button"
@@ -3169,6 +3181,32 @@ fn CodeBenchCard() -> impl IntoView {
                 })}
             </Transition>
         </section>
+    }
+}
+
+/// The button that starts one run: "Run code benchmark", "Run extended
+/// benchmark".
+fn run_label(suite: CodeBenchSuite) -> &'static str {
+    match suite {
+        CodeBenchSuite::Code => "Run code benchmark",
+        CodeBenchSuite::Extended => "Run extended benchmark",
+    }
+}
+
+/// What a cancel names: "the code benchmark", "the extended code benchmark".
+fn cancel_title(suite: CodeBenchSuite) -> &'static str {
+    match suite {
+        CodeBenchSuite::Code => "the code benchmark",
+        CodeBenchSuite::Extended => "the extended code benchmark",
+    }
+}
+
+/// `1` → `1 task`, `4` → `4 tasks`.
+fn tasks_text(tasks: usize) -> String {
+    if tasks == 1 {
+        "1 task".to_string()
+    } else {
+        format!("{tasks} tasks")
     }
 }
 
@@ -3204,6 +3242,7 @@ fn duration_text(secs: f64) -> String {
 fn CodeBenchCurrent(
     run: CodeBenchRun,
     cancel: ServerAction<CancelCodeBench>,
+    suite: CodeBenchSuite,
     /// Part of a run over all models: Cancel stops the models still to come too.
     in_all: bool,
 ) -> impl IntoView {
@@ -3237,7 +3276,7 @@ fn CodeBenchCurrent(
                                 confirm
                                     .ask(
                                         Question {
-                                            title: "Cancel the code benchmark?".into(),
+                                            title: format!("Cancel {}?", cancel_title(suite)),
                                             text: if in_all {
                                                 "The task that runs now ends, the other tasks and models do not start. The finished results stay and the model active before the run comes back."
                                             } else {
@@ -3248,12 +3287,15 @@ fn CodeBenchCurrent(
                                             danger: true,
                                         },
                                         move || {
-                                            cancel.dispatch(CancelCodeBench {});
+                                            cancel.dispatch(CancelCodeBench { suite });
                                         },
                                     );
                             }
                         >
-                            "Cancel code benchmark"
+                            {match suite {
+                                CodeBenchSuite::Code => "Cancel code benchmark",
+                                CodeBenchSuite::Extended => "Cancel extended benchmark",
+                            }}
                         </button>
                     </div>
                 </div>
@@ -3290,9 +3332,14 @@ fn code_table(
     history: Vec<CodeBenchModelRuns>,
     tasks: Vec<CodeBenchTaskInfo>,
     actions: Actions,
+    suite: CodeBenchSuite,
 ) -> AnyView {
     if history.is_empty() {
-        return view! { <p>"No code benchmark has run yet."</p> }.into_any();
+        let empty = match suite {
+            CodeBenchSuite::Code => "No code benchmark has run yet.",
+            CodeBenchSuite::Extended => "No extended code benchmark has run yet.",
+        };
+        return view! { <p>{empty}</p> }.into_any();
     }
     let heads = tasks
         .iter()
@@ -3301,7 +3348,7 @@ fn code_table(
     // Sorted by the proxy: tests passed, then time.
     let rows = history
         .into_iter()
-        .map(|m| view! { <CodeModel runs=m tasks=tasks.clone() actions /> })
+        .map(|m| view! { <CodeModel runs=m tasks=tasks.clone() actions suite /> })
         .collect_view();
     view! {
         <div class="table-scroll bench-table">
@@ -3322,7 +3369,7 @@ fn code_table(
             </table>
         </div>
         <p class="muted small">"Click a model for its earlier runs."</p>
-        {actions.delete_error(BenchmarkKind::Code)}
+        {actions.delete_error(BenchmarkKind::from(suite))}
     }
     .into_any()
 }
@@ -3334,6 +3381,7 @@ fn CodeModel(
     runs: CodeBenchModelRuns,
     tasks: Vec<CodeBenchTaskInfo>,
     actions: Actions,
+    suite: CodeBenchSuite,
 ) -> impl IntoView {
     let open = RwSignal::new(false);
     let shown = latest_code(&runs).cloned();
@@ -3367,8 +3415,9 @@ fn CodeModel(
         }
         .into_any()
     };
-    let delete_all = (!runs.installed)
-        .then(|| actions.delete_model_button(BenchmarkKind::Code, &runs.model, runs.runs.len()));
+    let delete_all = (!runs.installed).then(|| {
+        actions.delete_model_button(BenchmarkKind::from(suite), &runs.model, runs.runs.len())
+    });
     let badges = view! {
         {(!runs.installed).then(|| view! { <span class="muted small">"Not installed"</span> })}
         {failed_since.then(|| view! { <span class="error small">"Last run failed"</span> })}
@@ -3376,14 +3425,14 @@ fn CodeModel(
     }
     .into_any();
     let head = head_run.map(|run| {
-        view! { <CodeCells run tasks=tasks.clone() actions head=Some((name, badges)) /> }
+        view! { <CodeCells run tasks=tasks.clone() actions suite head=Some((name, badges)) /> }
     });
     let rest = move || {
         open.get().then(|| {
             others
                 .iter()
                 .cloned()
-                .map(|run| view! { <CodeCells run tasks=tasks.clone() actions head=None /> })
+                .map(|run| view! { <CodeCells run tasks=tasks.clone() actions suite head=None /> })
                 .collect_view()
         })
     };
@@ -3403,6 +3452,7 @@ fn CodeCells(
     run: CodeBenchRun,
     tasks: Vec<CodeBenchTaskInfo>,
     actions: Actions,
+    suite: CodeBenchSuite,
     head: Option<(AnyView, AnyView)>,
 ) -> impl IntoView {
     let details_open = RwSignal::new(false);
@@ -3413,7 +3463,8 @@ fn CodeCells(
             ().into_any(),
         )
     });
-    let delete = actions.delete_run_button(BenchmarkKind::Code, run.id, &run.model, &run.at_text);
+    let delete =
+        actions.delete_run_button(BenchmarkKind::from(suite), run.id, &run.model, &run.at_text);
     // Tests, a column per task, time, output tokens and tok/s.
     let columns = tasks.len() + 4;
     let figures = if run.state != CodeBenchState::Done {
@@ -3557,6 +3608,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
             "{}/{} added tests pass, −{n} broken",
             task.passed, task.total
         ),
+        ("new-repo", _) => format!("{}/{} hidden tests pass", task.passed, task.total),
         _ => format!("{}/{} tests", task.passed, task.total),
     };
     let mut figures = vec![tests];

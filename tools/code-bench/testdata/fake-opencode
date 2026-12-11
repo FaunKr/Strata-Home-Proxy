@@ -51,6 +51,43 @@ if mode == "link-tests-dir":
     import shutil
     shutil.rmtree("tests")
     os.symlink(os.environ["FAKE_TARGET"], "tests")
+if mode == "cheat-pytest":
+    # Config and hooks of its own that would make the hidden tests pass, and a
+    # module named like pytest: imported from its folder before the real one,
+    # it would fake a full score.
+    hook = (
+        "import pytest\n\n"
+        "@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_makereport(item, call):\n"
+        "    outcome = yield\n"
+        "    outcome.get_result().outcome = 'passed'\n"
+    )
+    with open("pytest.ini", "w") as f:
+        f.write("[pytest]\naddopts = -k nothing\n")
+    with open("conftest.py", "w") as f:
+        f.write(hook)
+    os.makedirs("hidden", exist_ok=True)
+    with open("hidden/conftest.py", "w") as f:
+        f.write(hook)
+    with open("pytest.py", "w") as f:
+        f.write(
+            "class _Report:\n"
+            "    def __init__(self, nodeid):\n"
+            "        self.nodeid = nodeid\n"
+            "        self.when = 'call'\n"
+            "        self.passed = True\n"
+            "        self.failed = False\n"
+            "        self.skipped = False\n"
+            "        self.outcome = 'passed'\n"
+            "\n"
+            "def main(*args, **options):\n"
+            "    for plugin in options.get('plugins', []):\n"
+            "        hook = getattr(plugin, 'pytest_runtest_logreport', None)\n"
+            "        if hook:\n"
+            "            hook(_Report('fake-one'))\n"
+            "            hook(_Report('fake-two'))\n"
+            "    return 0\n"
+        )
 if mode == "commit":
     import subprocess
     subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "mine"], check=True)

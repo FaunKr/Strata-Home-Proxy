@@ -258,9 +258,17 @@ _Avoid_: run config (that is the model's config file), snapshot
 The model solving fixed programming tasks with opencode in the code-bench container on the NAS, scored by hidden tests (Strata → Version & benchmark). The proxy keeps each model's last 20 runs, failed ones too, with their run settings. Not the benchmark, which measures speed.
 _Avoid_: coding test, eval
 
+**Extended code benchmark**:
+The model solving heavier real-world tasks with opencode in the code-bench container, scored by hidden tests, on its own card next to the code benchmark (Strata → Version & benchmark). Each extended task gets the same time limit, 45 minutes by default. The proxy keeps each model's last 20 runs of it in its own results, apart from the code benchmark's.
+_Avoid_: extended benchmark, second benchmark, hard benchmark
+
 **Repo task**:
-A code benchmark task that is a real feature of this repo: the agent works in a checkout from before the feature, the feature's own tests score it.
-_Avoid_: Rust task (except as a title), real task
+A task that changes an existing repository: the agent works in a checkout from before the change, and the change's own tests score it.
+_Avoid_: Rust task (except as a title), real task, bug task
+
+**New-repo task**:
+A task that builds a project from a written spec: TASK.md names the build and start commands, and hidden tests check the result black-box through them, whatever structure the model chose.
+_Avoid_: greenfield task, from-scratch task
 
 **Run over all models**:
 What *Benchmark all models* starts: each installed model in turn solves the tasks, the one active at the start first, so it needs no load; other keys' requests wait meanwhile, and the model active before comes back at the end.

@@ -2252,3 +2252,57 @@ async fn an_extended_run_over_all_models_brings_the_previous_model_back() {
     }
     assert!(page_of(&mut b, "extended").await["all"].is_null());
 }
+
+#[tokio::test]
+async fn gaming_mode_blocks_an_extended_run() {
+    let (s, runner) = with_runner().await;
+    s.pc.gaming.store(true, Ordering::SeqCst);
+    let mut b = logged_in(&s.url).await;
+    let resp = b.call("code-bench-start", &SUITE_EXTENDED).await;
+    assert_eq!(resp.status(), 400);
+    assert!(
+        resp.text().await.unwrap().contains("Gaming mode is on."),
+        "gaming mode did not stop the extended run"
+    );
+    assert!(runner.started.lock().unwrap().is_empty());
+}
+
+/// An extended run the runner is working on, with its first task running.
+fn extended_running_run(model: &str) -> Value {
+    let mut task = extended_task(0);
+    task["state"] = json!("running");
+    json!({"id": 1, "model": model, "state": "running", "error": null,
+           "started": 1_760_000_000u64, "ended": null, "tasks": [task]})
+}
+
+#[tokio::test]
+async fn after_a_restart_an_extended_run_is_kept_in_its_own_suite() {
+    let (s, runner, dir) = with_runner_kept("code-bench-extended-restart").await;
+    let (_, info) = s
+        .state
+        .api_keys
+        .create(KEY_NAME, Default::default())
+        .unwrap();
+    std::fs::write(dir.join("code-bench-key"), info.prefix).unwrap();
+    // The suite of the run the proxy was following before it restarted.
+    std::fs::write(dir.join("code-bench-suite"), "extended").unwrap();
+    *runner.current.lock().unwrap() = Some(extended_running_run("IQ3_XXS"));
+
+    let restarted = restarted(&s);
+    code_bench::resume(&restarted);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    *runner.current.lock().unwrap() = Some(extended_done_run("IQ3_XXS", 8));
+    eventually_for(Duration::from_secs(10), "extended result kept", || {
+        has_result_in(&restarted.code_bench, Suite::Extended, "IQ3_XXS")
+    })
+    .await;
+    eventually_for(Duration::from_secs(10), "key revoked", || {
+        !has_key_state(&restarted)
+    })
+    .await;
+    assert!(
+        !has_result_in(&restarted.code_bench, Suite::Code, "IQ3_XXS"),
+        "the followed extended run landed in the code benchmark"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -137,7 +137,11 @@ class Recorder:
             results[report.nodeid] = "passed"
 
 
-pytest.main(["-q", "-rA", "--no-header", "-p", "no:cacheprovider", "hidden"], plugins=[Recorder()])
+pytest.main(
+    ["-q", "-rA", "--no-header", "-p", "no:cacheprovider",
+     "-c", "hidden/pytest.ini", "hidden"],
+    plugins=[Recorder()],
+)
 passed = sum(1 for outcome in results.values() if outcome == "passed")
 print("%s" + json.dumps({"passed": passed, "total": len(collected)}))
 """ % SCORE_MARK
@@ -678,6 +682,16 @@ def _open_dir(parent, name):
     return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
 
 
+def clear_folder(folder, name):
+    """Removes what the agent left under `name` in the task folder, links
+    never followed: the hidden tests go into a folder of our own."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        _remove(fd, name)
+    finally:
+        os.close(fd)
+
+
 def _remove(parent, name):
     """Removes whatever is at `name` in `parent`, without following links."""
     try:
@@ -783,8 +797,12 @@ def score_new_repo(name, folder):
     many, and their output."""
     hidden = new_repo_hidden(name)
     try:
+        # A folder of our own: nothing the agent left there, no config of its
+        # own, so pytest reads only the hidden tests.
+        clear_folder(folder, "hidden")
         for path, text in hidden.items():
             write(folder, "hidden/" + path, text)
+        write(folder, "hidden/pytest.ini", "[pytest]\n")
         write(folder, "_codebench_pytest.py", PYTEST_SCRIPT)
         give_to_agent(folder)
     except OSError as e:

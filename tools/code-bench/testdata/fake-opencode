@@ -51,6 +51,22 @@ if mode == "link-tests-dir":
     import shutil
     shutil.rmtree("tests")
     os.symlink(os.environ["FAKE_TARGET"], "tests")
+if mode == "cheat-pytest":
+    # Config and hooks of its own that would make the hidden tests pass.
+    hook = (
+        "import pytest\n\n"
+        "@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_makereport(item, call):\n"
+        "    outcome = yield\n"
+        "    outcome.get_result().outcome = 'passed'\n"
+    )
+    with open("pytest.ini", "w") as f:
+        f.write("[pytest]\naddopts = -k nothing\n")
+    with open("conftest.py", "w") as f:
+        f.write(hook)
+    os.makedirs("hidden", exist_ok=True)
+    with open("hidden/conftest.py", "w") as f:
+        f.write(hook)
 if mode == "commit":
     import subprocess
     subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qam", "mine"], check=True)

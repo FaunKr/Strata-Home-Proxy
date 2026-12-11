@@ -745,12 +745,17 @@ pub async fn start(state: &std::sync::Arc<AppState>, suite: Suite) -> Result<(),
         let state = std::sync::Arc::clone(state);
         tokio::spawn(async move { follow(&state, &url, suite).await });
         return Err(format!(
-            "The {suite} is running already. Start another run once it ends.",
-            suite = suite.title()
+            "The {} is running already. Start another run once it ends.",
+            suite.title()
         ));
     }
     if state.strata.job_running() {
         return Err(STRATA_JOB.into());
+    }
+    // The extended card refuses a run in gaming mode, as a run over all models
+    // does. The code benchmark's single run keeps its own rule.
+    if suite == Suite::Extended && crate::strata::page(state).await.gaming {
+        return Err(GAMING.into());
     }
     let model = active_model(state).await?;
     hold_learning(state).await?;
@@ -809,8 +814,8 @@ pub async fn start_all(state: &Arc<AppState>, suite: Suite) -> Result<(), String
         let url = url.clone();
         tokio::spawn(async move { follow(&state, &url, suite).await });
         return Err(format!(
-            "The {suite} is running already. Start another run once it ends.",
-            suite = suite.title()
+            "The {} is running already. Start another run once it ends.",
+            suite.title()
         ));
     }
     let page = crate::strata::page(state).await;

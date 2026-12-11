@@ -579,10 +579,10 @@ async function benchHistory(page, errors, name) {
     await repoTask.getByText('5/9', { exact: true }).waitFor(wait);
     // A task shows the warnings its change added, its size against the
     // reference and that no judge has graded it.
-    await page.getByText('1.8× reference').waitFor(wait);
+    await page.getByText('1.8× reference').first().waitFor(wait);
     // The size is rounded to one decimal, and a reference with no counted
     // line shows no size at all.
-    await page.getByText('1.5× reference').waitFor(wait);
+    await page.getByText('1.5× reference').first().waitFor(wait);
     const noSize = page.locator('li').filter({ hasText: 'LRU cache' });
     if (await noSize.getByText(/× reference/).count()) {
       throw new Error('a task without reference lines shows a size');
@@ -619,7 +619,7 @@ async function benchHistory(page, errors, name) {
     await extended.getByText('Bookmarks HTTP service (Python, new repo)', { exact: true }).first().waitFor(wait);
     // Every warning of a new-repo task counts, and its change is measured
     // against the reference solution.
-    await extended.getByText('1.3× reference').waitFor(wait);
+    await extended.getByText('1.3× reference').first().waitFor(wait);
     await extended.getByText('server.py: F401 `os` imported but unused').waitFor(wait);
     const bookmarks = extended.locator('li').filter({ hasText: 'Bookmarks HTTP service' });
     await bookmarks.locator('summary').filter({ hasText: 'Code and test output' }).click(wait);

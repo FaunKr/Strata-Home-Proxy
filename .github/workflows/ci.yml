@@ -116,7 +116,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           lookup-only: ${{ github.event_name == 'push' }}
       - if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'
-        run: npm install -g eslint@10.1.0
+        run: npm install -g "eslint@$(scripts/lint-versions.sh eslint)"
       # The code benchmark's new-repo hidden tests run pytest; check.sh
       # refuses a full run without it.
       - if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'

@@ -49,13 +49,42 @@ For this a second container, `code-bench`, runs on the NAS next to the proxy:
   replaces a model's old result.
 
 Measured per task: total time, steps of the model, input and output tokens,
-output tokens per second (over the time of the steps) and passed tests. After
-the limit per task opencode is stopped; what it has written is checked all
-the same. The proxy sends the limit at the start (`timeout_secs`): for the
-code benchmark `CODE_BENCH_TASK_TIMEOUT_SECS` under Strata → Timeouts,
-otherwise a suggestion from the slowest installed model in "Compare models";
-for the extended benchmark `CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS`, 45 minutes
-by default and the same for every extended task.
+output tokens per second (over the time of the steps), passed tests, the
+change, the warnings it adds, its size against the reference, and the
+reference itself. After the limit per task opencode is stopped; what it has
+written is checked all the same. The proxy sends the limit at the start
+(`timeout_secs`): for the code benchmark `CODE_BENCH_TASK_TIMEOUT_SECS` under
+Strata → Timeouts, otherwise a suggestion from the slowest installed model in
+"Compare models"; for the extended benchmark
+`CODE_BENCH_EXTENDED_TASK_TIMEOUT_SECS`, 45 minutes by default and the same
+for every extended task.
+
+The change is `diff`: against the checkout for a repo task, against an empty
+folder for a files or new-repo task, whose whole project is new.
+
+The warnings are the change's linter and compiler warnings, by fixed rules:
+ruff with its default rules on Python, `cargo clippy` with its default lints
+on Rust, ESLint with its recommended rules on JavaScript and
+`tsc --strict --noEmit` on TypeScript. A task names its language, and the
+tools run as `agent`, on the task folder. Their versions are pinned in
+`tools/code-bench/lint-versions`, which the image installs from and
+`scripts/lint-versions.sh` reads (CI takes its ESLint from there too). In a
+repo task `warnings_added` holds only the warnings the change adds, compared
+by text without line numbers, so an old warning is never charged to the
+model; in a files or new-repo task every warning counts.
+
+Its size is `lines_changed`, the non-test source lines the change adds and
+removes, and `reference_lines_changed` is the same for the reference: their
+ratio is what the card shows as "1.8× reference". Test files (a `tests` or
+`test` folder, `test_*`, `*_test.py`, `*.test.ts` and the like), lock files
+(`Cargo.lock`, `package-lock.json`, `yarn.lock`, …) and generated files
+(`target/`, `node_modules/`, `dist/`, `*.min.js`, …) are left out.
+
+`reference_diff` is the reference itself: a repo task's own commit, or the
+files of a files or new-repo task (`tasks/<name>/reference/`), shown as a
+change against an empty folder. A files or new-repo task's reference solution
+comes with the run, so the image holds no copy of it; a repo task's is
+`reference.diff` in the image, root's only.
 
 A run body names its tasks; the runner has no notion of a suite. Only one run
 goes at a time over both suites: the proxy refuses a start while the other
@@ -84,9 +113,12 @@ A run copies the checkout into the task folder; opencode gets only
 against the checkout (what the agent committed included), lays the hidden
 test files over the folder and runs `cargo test`. The score is the counted
 tests that pass; tests that passed on the checkout and fail now are listed as
-broken. Code that does not build scores 0 with the compiler's output. cargo's
-home is the task's own (`target/cargo-home`), so nothing reaches the next run.
-The proxy gives this task twice the limit of the others.
+broken. The image also keeps what the checkout warns already (`task.json`)
+and the commit's own change (`reference.diff`, root's only): a run charges
+only the warnings the change adds, and shows its size against the reference.
+Code that does not build scores 0 with the compiler's output. cargo's home is
+the task's own (`target/cargo-home`), so nothing reaches the next run. The
+proxy gives this task twice the limit of the others.
 
 ## The extended code benchmark
 
@@ -106,7 +138,8 @@ runner's own scoring that the reference passes every hidden test and an empty
 folder passes none; otherwise the build fails. The build's copies of the
 hidden tests and the reference are deleted afterwards (`rm -rf /build`), and
 the reference only ever ran in a folder of its own, so neither stays where
-`agent` could read it.
+`agent` could read it. A run gets the reference from the proxy with the rest
+of the task, for the change's size.
 
 During a run the folder starts empty apart from `TASK.md`; after opencode the
 hidden tests are laid over it and run with pytest, as user `agent`. The score
@@ -142,13 +175,15 @@ untrusted code. It does not reach:
 | the runner's API (cancelling or starting runs) | user `agent`, the firewall rejects the API port |
 | the NAS, the home network, the internet, the proxy's web UI | the firewall rejects everything but the relay, Docker's DNS and loopback; the relay forwards only `/v1/*` |
 | the repo task's real commit | no internet; the checkout has no history |
-| the repo task's hidden tests and counted list | `hidden/` and `task.json` are root's only (700/600) |
+| the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |
+| a files or new-repo task's reference solution during a run | the proxy sends it with the run, like the hidden tests; the runner holds it in memory and never writes it into a task folder |
 | keys other than the run's | the proxy creates one key per run and revokes only that one |
 | files of the runner and of other tasks | user `agent` owns only its own task folder |
 | the scoring | hidden tests only after opencode, `python -I`, a process group of their own; writing without following symlinks (`O_NOFOLLOW`); marker only from stdout |
 | processes outliving the task | opencode's process group ends with opencode, the tests' after scoring |
+| a task's config reaching root's files or another task's folder | the linters run as `agent`, in a process group of their own, on the task folder; their versions come from `lint-versions` |
 
 Known gap: the code under test runs in the test run's process and can print a
 marker itself on exit. That cannot be prevented in this process; the score is

@@ -96,9 +96,12 @@ source "$(dirname "$0")/free-space.sh"
 # stops at each missing tool in turn costs one run per tool.
 missing=()
 # The Node scripts of the browser check (eslint.config.mjs). Cloud sessions
-# have ESLint under /opt/node-tools; elsewhere: npm install -g eslint@10.1.0 (the version CI installs).
+# have ESLint under /opt/node-tools; elsewhere: npm install -g eslint@<the pin>
+# (scripts/lint-versions.sh reads the version CI installs, as the code-bench
+# image does).
+eslint_version=$(scripts/lint-versions.sh eslint)
 eslint=$(command -v eslint || echo /opt/node-tools/node_modules/.bin/eslint)
-[[ -x $eslint ]] || missing+=("ESLint: npm install -g eslint@10.1.0")
+[[ -x $eslint ]] || missing+=("ESLint: npm install -g eslint@$eslint_version")
 # The update script for TrueNAS locks with flock.
 command -v flock >/dev/null || missing+=("flock: brew install flock (on Linux it is part of util-linux)")
 # The code benchmark's runner removes folders through shutil.rmtree(dir_fd=…).
@@ -164,6 +167,8 @@ scripts/check-language.sh
 # Markdown: no emojis, relative links and #anchors resolve.
 scripts/check-docs.test.sh
 scripts/check-docs.sh
+# The code benchmark's linter versions: one pin each, read by the image and CI.
+scripts/lint-versions.test.sh
 # No Claude session links in commits or PR bodies; CI checks the PR itself.
 scripts/check-session-links.test.sh
 # CHANGELOG.md has a section for the product version (the workflow Release).

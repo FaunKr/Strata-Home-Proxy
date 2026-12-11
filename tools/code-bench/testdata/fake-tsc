@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Stands in for tsc in the runner's tests: a line `// warn <code> <message>`
+in a TypeScript file it is given is a diagnostic, as its output prints it."""
+import re, sys
+
+found = False
+for path in sys.argv[1:]:
+    if not path.endswith((".ts", ".tsx")):
+        continue
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        continue
+    for n, line in enumerate(lines, 1):
+        warning = re.search(r"// warn (\S+) (.*)", line)
+        if warning:
+            print(f"{path}({n},1): error {warning.group(1)}: {warning.group(2).strip()}")
+            found = True
+sys.exit(1 if found else 0)

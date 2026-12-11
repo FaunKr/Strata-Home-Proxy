@@ -1,12 +1,28 @@
 #!/usr/bin/env python3
 """Stands in for cargo in the runner's tests, for the repo task the tests
 make: "builds" unless src/lib.txt says "broken", and its tests pass by what
-src/lib.txt names. The hidden test file must be the runner's."""
-import os, sys, time
+src/lib.txt names. The hidden test file must be the runner's. `cargo clippy`
+reports a warning for each line of src/lib.txt that starts with "WARN "."""
+import json, os, sys, time
 
 lib = open("src/lib.txt").read() if os.path.exists("src/lib.txt") else ""
 with open("fake-cargo-args.txt", "w") as f:
     f.write(" ".join(sys.argv[1:]) + f"\nuid={os.getuid()}\ncargo_home={os.environ.get('CARGO_HOME')}\n")
+if sys.argv[1:2] == ["clippy"]:
+    # Its JSON messages, as cargo prints them; the line is the span's, which
+    # the runner leaves out when it compares warnings by text.
+    for n, line in enumerate(lib.splitlines(), 1):
+        if line.startswith("WARN "):
+            print(json.dumps({
+                "reason": "compiler-message",
+                "message": {
+                    "level": "warning",
+                    "message": line[len("WARN "):],
+                    "code": {"code": "clippy::needless_return"},
+                    "spans": [{"file_name": "src/lib.txt", "line_start": n}],
+                },
+            }))
+    sys.exit(0)
 if "hang" in lib:
     time.sleep(600)
 if "broken" in lib:

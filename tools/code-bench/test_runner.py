@@ -23,6 +23,9 @@ _bin = tempfile.mkdtemp()
 os.chmod(_bin, 0o755)
 os.environ["OPENCODE_BIN"] = shutil.copy(HERE / "testdata" / "fake-opencode", _bin)
 os.environ["CARGO_BIN"] = shutil.copy(HERE / "testdata" / "fake-cargo", _bin)
+os.environ["RUFF_BIN"] = shutil.copy(HERE / "testdata" / "fake-ruff", _bin)
+os.environ["ESLINT_BIN"] = shutil.copy(HERE / "testdata" / "fake-eslint", _bin)
+os.environ["TSC_BIN"] = shutil.copy(HERE / "testdata" / "fake-tsc", _bin)
 os.environ["REPO_TASKS_DIR"] = tempfile.mkdtemp()
 os.environ["NEW_REPO_TASKS_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, str(HERE))
@@ -43,13 +46,16 @@ TASK = {
 
 def make_repo_task(name="adder"):
     """A repo task as prepare_repo_task.py leaves it, for the fake cargo: a
-    checkout with one commit, the feature's test file and the test lists."""
+    checkout with one commit that warns already, the feature's test file, the
+    test lists and the feature's own change as the reference."""
     root = Path(os.environ["REPO_TASKS_DIR"], name)
     checkout = root / "checkout"
     (checkout / "src").mkdir(parents=True)
     (checkout / "tests").mkdir()
-    (checkout / "src" / "lib.txt").write_text("base\n")
-    (checkout / ".gitignore").write_text("/target\n")
+    (checkout / "src" / "lib.txt").write_text("base\nWARN old warning\n")
+    (checkout / "Cargo.toml").write_text("[package]\nname = \"adder\"\n")
+    # The fake opencode's own record of its arguments is no change of the task.
+    (checkout / ".gitignore").write_text("/target\nfake-args.json\n")
     (checkout / "target").mkdir()
     (checkout / "target" / "built").write_text("prebuilt\n")
     git = ["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -62,9 +68,37 @@ def make_repo_task(name="adder"):
     (root / "task.json").write_text(json.dumps({
         "base": base,
         "command": ["test", "--offline"],
+        "language": "rust",
         "counted": ["adder_tests::adds", "adder_tests::subtracts"],
         "passing_before": ["adder::old", "adder::other_old", "doc-adder::src/lib.rs - add (line 3)"],
+        # What the checkout warned before the change; a change's warnings are
+        # only those beyond these, compared as texts.
+        "warnings": ["src/lib.txt: clippy::needless_return old warning"],
     }))
+    # The feature's own change: what full marks and the reference look like.
+    # Its test and lock changes do not count towards the size.
+    (root / "reference.diff").write_text(
+        "diff --git a/src/lib.txt b/src/lib.txt\n"
+        "--- a/src/lib.txt\n"
+        "+++ b/src/lib.txt\n"
+        "@@ -1,2 +1,3 @@\n"
+        "-base\n"
+        "-WARN old warning\n"
+        "+adds\n"
+        "+subtracts\n"
+        "+WARN new warning\n"
+        "diff --git a/tests/adder.rs b/tests/adder.rs\n"
+        "--- /dev/null\n"
+        "+++ b/tests/adder.rs\n"
+        "@@ -0,0 +1 @@\n"
+        "+// the feature's tests\n"
+        "diff --git a/Cargo.lock b/Cargo.lock\n"
+        "--- a/Cargo.lock\n"
+        "+++ b/Cargo.lock\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n"
+    )
     return checkout
 
 
@@ -133,6 +167,7 @@ class RunnerTest(unittest.TestCase):
     def setUp(self):
         os.environ.pop("FAKE_MODE", None)
         os.environ.pop("FAKE_SOLUTION", None)
+        os.environ.pop("FAKE_FILES", None)
 
     def call(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -598,7 +633,7 @@ class RunnerTest(unittest.TestCase):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds subtracts\n"
         first = self.run_tasks([REPO_TASK])["tasks"][0]
         self.assertEqual(first["passed"], 2, first)
-        self.assertEqual((REPO_CHECKOUT / "src" / "lib.txt").read_text(), "base\n")
+        self.assertEqual((REPO_CHECKOUT / "src" / "lib.txt").read_text(), "base\nWARN old warning\n")
         self.assertFalse((REPO_CHECKOUT / "tests" / "adder.rs").exists())
         os.environ.pop("FAKE_SOLUTION")
         second = self.run_tasks([REPO_TASK])["tasks"][0]
@@ -670,6 +705,85 @@ class RunnerTest(unittest.TestCase):
             self.call("POST", "/runs", {"model": "m", "api_key": "k", "tasks": [dict(TASK, kind="other")]})[0], 400
         )
 
+    def test_a_repo_task_reports_only_the_warnings_its_change_adds(self):
+        # The checkout warns already: that warning is not charged, the one the
+        # change adds is, compared as text.
+        os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds\nWARN old warning\nWARN new warning\n"
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            ["src/lib.txt: clippy::needless_return new warning"],
+            task,
+        )
+
+    def test_a_new_repo_task_reports_every_warning(self):
+        os.environ["FAKE_SOLUTION"] = (
+            "solution.py=# warn F841 local variable 'x' is assigned to but never used\n"
+            "# warn F401 'os' imported but unused\n"
+            "def answer():\n"
+            "    return 43\n"
+        )
+        task = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            [
+                "solution.py: F401 'os' imported but unused",
+                "solution.py: F841 local variable 'x' is assigned to but never used",
+            ],
+            task,
+        )
+
+    def test_a_files_task_reports_every_warning(self):
+        os.environ["FAKE_SOLUTION"] = "double.py=# warn F841 unused x\ndef double(n):\n    return n * 2\n"
+        task = self.run_tasks([TASK])["tasks"][0]
+        self.assertEqual(task["warnings_added"], ["double.py: F841 unused x"], task)
+
+    def test_a_typescript_task_counts_eslint_and_tsc_warnings(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "app.js": "// warn no-unused-vars 'x' is defined but never used\n",
+            "app.ts": "// warn TS7006 Parameter 'n' implicitly has an 'any' type.\n",
+        })
+        task = self.run_tasks([NEW_REPO_TASK])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            [
+                "app.js: no-unused-vars 'x' is defined but never used",
+                "app.ts: TS7006 Parameter 'n' implicitly has an 'any' type.",
+            ],
+            task,
+        )
+
+    def test_lines_changed_leave_out_test_and_lock_files(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "src/lib.txt": "WARN old warning\nadds\nsubtracts\n",
+            "Cargo.lock": "one\ntwo\nthree\n",
+            "tests/agent_test.rs": "// mine\n// and more\n",
+        })
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        # The removed "base" line and the two added ones; the lock file and the
+        # test file the agent left do not count.
+        self.assertEqual(task["lines_changed"], 3, task)
+
+    def test_a_task_reports_its_reference(self):
+        # A files task: the reference the proxy sends comes back as a change
+        # against an empty folder, next to the agent's own change.
+        os.environ["FAKE_SOLUTION"] = "double.py=def double(n):\n    return n * 2\n"
+        reference = {"double.py": "def double(n):\n    return n + n\n"}
+        task = self.run_tasks([dict(TASK, reference=reference)])["tasks"][0]
+        self.assertIn("+def double(n):", task["reference_diff"], task)
+        self.assertIn("+    return n + n", task["reference_diff"], task)
+        self.assertEqual(task["reference_lines_changed"], 2, task)
+        self.assertIn("+    return n * 2", task["diff"], task)
+        self.assertEqual(task["lines_changed"], 2, task)
+
+    def test_a_repo_task_reports_its_reference(self):
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        self.assertIn("+adds", task["reference_diff"], task)
+        # The reference's test file and lock file leave its size out.
+        self.assertEqual(task["reference_lines_changed"], 5, task)
+
     def test_the_real_tasks_pass_with_reference_solutions(self):
         """The hidden tests of the shipped tasks agree with their TASK.md."""
         for name, solution in REFERENCE.items():
@@ -685,7 +799,7 @@ class RunnerTest(unittest.TestCase):
 
 
 REFERENCE = {
-    name: (HERE / "testdata" / f"{name}.py").read_text()
+    name: (HERE / "tasks" / name / "reference" / f"{name}.py").read_text()
     for name in ("roman", "csv-summary", "lru-cache")
 }
 

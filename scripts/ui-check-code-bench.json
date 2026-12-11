@@ -22,7 +22,10 @@
      "roman.py": "V=[(1000,\"M\"),(900,\"CM\"),(500,\"D\"),(400,\"CD\"),(100,\"C\"),(90,\"XC\"),(50,\"L\"),(40,\"XL\"),(10,\"X\"),(9,\"IX\"),(5,\"V\"),(4,\"IV\"),(1,\"I\")]\ndef to_roman(n):\n    if type(n) is not int or not 1<=n<=3999: raise ValueError(n)\n    out=\"\"\n    for v,s in V:\n        while n>=v: out+=s; n-=v\n    return out\n_T={to_roman(i):i for i in range(1,4000)}\ndef from_roman(s):\n    if not isinstance(s,str): raise ValueError(s)\n    try: return _T[s.upper()]\n    except KeyError: raise ValueError(s)\n"
     },
     "test_output": "test_round_trip (hidden_test.Hidden.test_round_trip) ... ok\n\n----------------------------------------------------------------------\nRan 8 tests in 0.006s\n\nOK",
-    "error": null
+    "error": null,
+    "warnings_added": [],
+    "lines_changed": 6,
+    "reference_lines_changed": 5
    },
    {
     "name": "csv-summary",
@@ -40,7 +43,13 @@
      "summary.py": "import csv\n\ndef summarize(path):\n    ...\n"
     },
     "test_output": "test_bad_rows_are_skipped (hidden_test.Hidden.test_bad_rows_are_skipped) ... FAIL\n\nFAILED (failures=3)",
-    "error": null
+    "error": null,
+    "warnings_added": [
+     "summary.py: F841 local variable `rows` is assigned to but never used"
+    ],
+    "lines_changed": 27,
+    "reference_lines_changed": 15,
+    "reference_diff": "diff --git a/summary.py b/summary.py\nnew file mode 100644\n--- /dev/null\n+++ b/summary.py\n@@ -0,0 +1,6 @@\n+import csv\n+line 0\n+line 1\n+line 2\n+line 3\n+line 4\n"
    },
    {
     "name": "lru-cache",
@@ -58,7 +67,10 @@
      "lru.py": "from collections import OrderedDict\nclass LRUCache:\n    def __init__(self,capacity):\n        if capacity<1: raise ValueError(capacity)\n        self._c=capacity; self._d=OrderedDict(); self._e=0\n    @property\n    def evictions(self): return self._e\n    def get(self,key,default=None):\n        if key not in self._d: return default\n        self._d.move_to_end(key); return self._d[key]\n    def put(self,key,value):\n        self._d[key]=value; self._d.move_to_end(key); self._trim()\n    def _trim(self):\n        while len(self._d)>self._c: self._d.popitem(last=False); self._e+=1\n    def resize(self,capacity):\n        if capacity<1: raise ValueError(capacity)\n        self._c=capacity; self._trim()\n    def __len__(self): return len(self._d)\n    def __contains__(self,k): return k in self._d\n    def keys(self): return list(self._d)\n"
     },
     "test_output": "test_constant_time (hidden_test.Hidden.test_constant_time) ... FAIL\n\nFAILED (failures=2)",
-    "error": "stopped after 30 min"
+    "error": "stopped after 30 min",
+    "warnings_added": [],
+    "lines_changed": 18,
+    "reference_lines_changed": 20
    },
    {
     "name": "pc-force-endpoints",
@@ -79,7 +91,13 @@
      "server::sleep_is_refused_while_gaming"
     ],
     "test_output": "running 9 tests\ntest force::sleep_force_answers_forced ... ok\ntest force::kill_refused_while_updating ... FAILED\n\ntest result: FAILED. 6 passed; 3 failed",
-    "error": null
+    "error": null,
+    "warnings_added": [
+     "crates/pc-agent/src/server.rs: clippy::needless_return unneeded `return` statement"
+    ],
+    "lines_changed": 42,
+    "reference_lines_changed": 30,
+    "reference_diff": "diff --git a/crates/pc-agent/src/server.rs b/crates/pc-agent/src/server.rs\n--- a/crates/pc-agent/src/server.rs\n+++ b/crates/pc-agent/src/server.rs\n@@ -88,6 +88,8 @@ pub fn router(state: AppState) -> Router {\n         .route(\"/sleep\", post(sleep))\n+        .route(\"/sleep/force\", post(sleep_force))\n+        .route(\"/strata/kill\", post(strata_kill))\n"
    }
   ]
  },
@@ -106,7 +124,10 @@
      "roman.py": "V=[(1000,\"M\"),(900,\"CM\"),(500,\"D\"),(400,\"CD\"),(100,\"C\"),(90,\"XC\"),(50,\"L\"),(40,\"XL\"),(10,\"X\"),(9,\"IX\"),(5,\"V\"),(4,\"IV\"),(1,\"I\")]\ndef to_roman(n):\n    if type(n) is not int or not 1<=n<=3999: raise ValueError(n)\n    out=\"\"\n    for v,s in V:\n        while n>=v: out+=s; n-=v\n    return out\n_T={to_roman(i):i for i in range(1,4000)}\ndef from_roman(s):\n    if not isinstance(s,str): raise ValueError(s)\n    try: return _T[s.upper()]\n    except KeyError: raise ValueError(s)\n"
     },
     "test_output": "test_round_trip (hidden_test.Hidden.test_round_trip) ... ok\n\n----------------------------------------------------------------------\nRan 8 tests in 0.006s\n\nOK",
-    "error": null
+    "error": null,
+    "warnings_added": [],
+    "lines_changed": 6,
+    "reference_lines_changed": 5
    },
    {
     "name": "csv-summary",
@@ -124,7 +145,13 @@
      "summary.py": "import csv\n\ndef summarize(path):\n    ...\n"
     },
     "test_output": "test_bad_rows_are_skipped (hidden_test.Hidden.test_bad_rows_are_skipped) ... FAIL\n\nFAILED (failures=3)",
-    "error": null
+    "error": null,
+    "warnings_added": [
+     "summary.py: F841 local variable `rows` is assigned to but never used"
+    ],
+    "lines_changed": 27,
+    "reference_lines_changed": 15,
+    "reference_diff": "diff --git a/summary.py b/summary.py\nnew file mode 100644\n--- /dev/null\n+++ b/summary.py\n@@ -0,0 +1,6 @@\n+import csv\n+line 0\n+line 1\n+line 2\n+line 3\n+line 4\n"
    },
    {
     "name": "lru-cache",
@@ -142,7 +169,10 @@
      "lru.py": "from collections import OrderedDict\nclass LRUCache:\n    def __init__(self,capacity):\n        if capacity<1: raise ValueError(capacity)\n        self._c=capacity; self._d=OrderedDict(); self._e=0\n    @property\n    def evictions(self): return self._e\n    def get(self,key,default=None):\n        if key not in self._d: return default\n        self._d.move_to_end(key); return self._d[key]\n    def put(self,key,value):\n        self._d[key]=value; self._d.move_to_end(key); self._trim()\n    def _trim(self):\n        while len(self._d)>self._c: self._d.popitem(last=False); self._e+=1\n    def resize(self,capacity):\n        if capacity<1: raise ValueError(capacity)\n        self._c=capacity; self._trim()\n    def __len__(self): return len(self._d)\n    def __contains__(self,k): return k in self._d\n    def keys(self): return list(self._d)\n"
     },
     "test_output": "test_constant_time (hidden_test.Hidden.test_constant_time) ... FAIL\n\nFAILED (failures=2)",
-    "error": "stopped after 30 min"
+    "error": "stopped after 30 min",
+    "warnings_added": [],
+    "lines_changed": 18,
+    "reference_lines_changed": 20
    }
   ],
   "failed_later": "the model did not load",

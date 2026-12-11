@@ -577,6 +577,13 @@ async function benchHistory(page, errors, name) {
     // The repo task's score takes the broken test off.
     const repoTask = page.locator('li').filter({ hasText: '6/9 added tests pass, −1 broken' });
     await repoTask.getByText('5/9', { exact: true }).waitFor(wait);
+    // A task shows the warnings its change added, its size against the
+    // reference and that no judge has graded it.
+    await page.getByText('1.8× reference').waitFor(wait);
+    await page
+      .getByText('summary.py: F841 local variable `rows` is assigned to but never used')
+      .waitFor(wait);
+    await page.getByText('Quality: –, no judge set').first().waitFor(wait);
     await page.getByRole('button', { name: /^▸ coder-IQ1_M/ }).last().click(wait);
     await page.getByText('No result: the model did not load').waitFor(wait);
     if (process.env.SHOTS === '1') {
@@ -588,6 +595,10 @@ async function benchHistory(page, errors, name) {
     await run.getByRole('button', { name: 'Details' }).click(wait);
     await extended.getByText('7/10 hidden tests pass').waitFor(wait);
     await extended.getByText('Bookmarks HTTP service (Python, new repo)', { exact: true }).first().waitFor(wait);
+    // Every warning of a new-repo task counts, and its change is measured
+    // against the reference solution.
+    await extended.getByText('1.3× reference').waitFor(wait);
+    await extended.getByText('server.py: F401 `os` imported but unused').waitFor(wait);
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_extended-code-benchmark.jpg`, type: 'jpeg', quality: 60, fullPage: true });
     }

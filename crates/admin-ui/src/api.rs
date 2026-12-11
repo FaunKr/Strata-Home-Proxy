@@ -1297,13 +1297,30 @@ pub struct CodeBenchTask {
     /// project built from TASK.md, scored by the runner's hidden tests).
     #[serde(default = "files_kind")]
     pub kind: String,
-    /// A `repo` task: the agent's change against the checkout.
+    /// The change: against the checkout for a `repo` task, against an empty
+    /// folder for a `files` or `new-repo` task, whose whole project is new.
     #[serde(default)]
     pub diff: Option<String>,
     /// A `repo` task: tests that passed on the checkout and fail after the
     /// change, as `<test binary>::<test>`.
     #[serde(default)]
     pub broken: Vec<String>,
+    /// The linter and compiler warnings the change adds, as their tools print
+    /// them without positions: only new ones in a `repo` task, every one in a
+    /// `files` or `new-repo` task.
+    #[serde(default)]
+    pub warnings_added: Vec<String>,
+    /// The change's size: non-test source lines added and removed, leaving
+    /// out test, lock and generated files.
+    #[serde(default)]
+    pub lines_changed: u64,
+    /// The same for the reference solution: how large the change is against it.
+    #[serde(default)]
+    pub reference_lines_changed: u64,
+    /// The reference change (a `repo` task) or reference solution (a `files`
+    /// or `new-repo` task), against an empty folder.
+    #[serde(default)]
+    pub reference_diff: Option<String>,
 }
 
 impl CodeBenchTask {

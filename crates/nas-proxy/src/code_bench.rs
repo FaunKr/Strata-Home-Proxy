@@ -151,23 +151,32 @@ struct Task {
     title: &'static str,
     /// TASK.md, the brief.
     task: &'static str,
+    /// The language its change is measured in: `python`, `rust` or
+    /// `typescript`, which picks the linters the runner runs.
+    language: &'static str,
     kind: Kind,
     /// Its time limit, in multiples of the per-task limit.
     limit_factor: u32,
 }
+
+/// A reference solution, by path in the task folder.
+type Reference = &'static [(&'static str, &'static str)];
 
 enum Kind {
     /// Python: the example tests opencode sees, the hidden ones that score.
     Files {
         example: &'static str,
         hidden: &'static str,
+        /// The solution the change is measured against; the proxy sends it
+        /// with the run, so the runner's image need not hold it.
+        reference: Reference,
     },
     /// A checkout in the runner's image (tools/code-bench/prepare_repo_task.py),
     /// scored there by the feature's own tests.
     Repo,
     /// A project built from TASK.md, scored black-box by the runner's hidden
     /// tests (tools/code-bench/prepare_new_repo_task.py).
-    NewRepo,
+    NewRepo { reference: Reference },
 }
 
 const TASKS: [Task; 4] = [
@@ -175,9 +184,14 @@ const TASKS: [Task; 4] = [
         name: "roman",
         title: "Roman numerals",
         task: include_str!("../../../tools/code-bench/tasks/roman/TASK.md"),
+        language: "python",
         kind: Kind::Files {
             example: include_str!("../../../tools/code-bench/tasks/roman/example_test.py"),
             hidden: include_str!("../../../tools/code-bench/tasks/roman/hidden_test.py"),
+            reference: &[(
+                "roman.py",
+                include_str!("../../../tools/code-bench/tasks/roman/reference/roman.py"),
+            )],
         },
         limit_factor: 1,
     },
@@ -185,9 +199,16 @@ const TASKS: [Task; 4] = [
         name: "csv-summary",
         title: "CSV summary",
         task: include_str!("../../../tools/code-bench/tasks/csv-summary/TASK.md"),
+        language: "python",
         kind: Kind::Files {
             example: include_str!("../../../tools/code-bench/tasks/csv-summary/example_test.py"),
             hidden: include_str!("../../../tools/code-bench/tasks/csv-summary/hidden_test.py"),
+            reference: &[(
+                "summary.py",
+                include_str!(
+                    "../../../tools/code-bench/tasks/csv-summary/reference/csv-summary.py"
+                ),
+            )],
         },
         limit_factor: 1,
     },
@@ -195,9 +216,14 @@ const TASKS: [Task; 4] = [
         name: "lru-cache",
         title: "LRU cache",
         task: include_str!("../../../tools/code-bench/tasks/lru-cache/TASK.md"),
+        language: "python",
         kind: Kind::Files {
             example: include_str!("../../../tools/code-bench/tasks/lru-cache/example_test.py"),
             hidden: include_str!("../../../tools/code-bench/tasks/lru-cache/hidden_test.py"),
+            reference: &[(
+                "lru.py",
+                include_str!("../../../tools/code-bench/tasks/lru-cache/reference/lru-cache.py"),
+            )],
         },
         limit_factor: 1,
     },
@@ -206,6 +232,7 @@ const TASKS: [Task; 4] = [
         name: "pc-force-endpoints",
         title: "Forced sleep and restart (Rust, this repo)",
         task: include_str!("../../../tools/code-bench/tasks/pc-force-endpoints/TASK.md"),
+        language: "rust",
         kind: Kind::Repo,
         limit_factor: 2,
     },
@@ -216,7 +243,13 @@ const EXTENDED_TASKS: [Task; 1] = [Task {
     name: "bookmarks",
     title: "Bookmarks HTTP service (Python, new repo)",
     task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
-    kind: Kind::NewRepo,
+    language: "python",
+    kind: Kind::NewRepo {
+        reference: &[(
+            "server.py",
+            include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
+        )],
+    },
     limit_factor: 1,
 }];
 
@@ -1065,6 +1098,17 @@ async fn job_end(state: &AppState, agent: &crate::agent::AgentClient) -> Result<
     }
 }
 
+/// A reference solution as the runner takes it, by path: a task's solution
+/// travels with the run, so the image holds no copy of it.
+fn reference_json(files: Reference) -> serde_json::Value {
+    json!(
+        files
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<&str, &str>>()
+    )
+}
+
 /// Hands the runner the tasks of `suite` for `model` with the run's key, the
 /// model's context and the extended suite's own instruction; the run as the
 /// runner took it.
@@ -1087,12 +1131,20 @@ async fn post_run(
             let mut task = json!({
                 "name": t.name,
                 "title": t.title,
+                "language": t.language,
                 "timeout_secs": base * u64::from(t.limit_factor),
             });
             match t.kind {
-                Kind::Files { example, hidden } => {
+                Kind::Files {
+                    example,
+                    hidden,
+                    reference,
+                } => {
                     task["files"] = json!({"TASK.md": t.task, "example_test.py": example});
                     task["hidden_test"] = json!(hidden);
+                    // Its solution, for the change's size and the judge; the
+                    // image holds no reference of a files task.
+                    task["reference"] = reference_json(reference);
                 }
                 Kind::Repo => {
                     task["kind"] = json!("repo");
@@ -1100,11 +1152,12 @@ async fn post_run(
                     task["repo"] = json!(t.name);
                     task["files"] = json!({"TASK.md": t.task});
                 }
-                Kind::NewRepo => {
+                Kind::NewRepo { reference } => {
                     task["kind"] = json!("new-repo");
                     // The runner's hidden tests of the same name.
                     task["repo"] = json!(t.name);
                     task["files"] = json!({"TASK.md": t.task});
+                    task["reference"] = reference_json(reference);
                 }
             }
             task

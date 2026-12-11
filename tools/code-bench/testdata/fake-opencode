@@ -23,6 +23,14 @@ if mode == "dir":
 if mode == "notes":
     with open("NOTES.md", "w") as f:
         f.write("plan: write double.py\n")
+if mode == "files":
+    # Several files at once, e.g. a change that touches a test and a lock too.
+    for path, text in json.loads(os.environ["FAKE_FILES"]).items():
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
 if mode == "hang":
     time.sleep(600)
 if mode == "error":

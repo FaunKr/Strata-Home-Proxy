@@ -39,6 +39,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
+from difflib import unified_diff
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -48,6 +50,13 @@ PROXY_URL = os.environ.get("PROXY_URL", "http://host.docker.internal:8080").rstr
 OPENCODE = os.environ.get("OPENCODE_BIN", "opencode")
 PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
 CARGO = os.environ.get("CARGO_BIN", "cargo")
+# The linters every task's change is measured with, at the versions the image
+# pins (tools/code-bench/lint-versions): ruff's default rules, clippy's default
+# lints and ESLint's recommended rules plus tsc --strict.
+RUFF = os.environ.get("RUFF_BIN", "ruff")
+ESLINT = os.environ.get("ESLINT_BIN", "eslint")
+ESLINT_CONFIG = os.environ.get("ESLINT_CONFIG", "/opt/code-bench/eslint.config.mjs")
+TSC = os.environ.get("TSC_BIN", "tsc")
 # The repo tasks' checkouts, hidden tests and test lists, made at build time.
 REPO_TASKS_DIR = os.environ.get("REPO_TASKS_DIR", "/opt/code-bench/repos")
 # The new-repo tasks' hidden tests, made at build time.
@@ -57,6 +66,8 @@ WORK_DIR = os.environ.get("WORK_DIR") or tempfile.gettempdir()
 TEST_TIMEOUT = int(os.environ.get("TEST_TIMEOUT_SECS", "120"))
 # A repo task's tests: building and running them, after opencode.
 REPO_TEST_TIMEOUT = int(os.environ.get("REPO_TEST_TIMEOUT_SECS", "1200"))
+# The linters' limit on a task's change, which builds a repo task too.
+LINT_TIMEOUT = int(os.environ.get("LINT_TIMEOUT_SECS", "600"))
 DEFAULT_TIMEOUT = 30 * 60
 # Files the agent leaves that the page shows, at most this much each.
 MAX_FILE_BYTES = 64 * 1024
@@ -345,10 +356,17 @@ class Run:
                 "test_output": "",
                 "error": None,
                 "kind": t["kind"],
-                # A repo task: the change against the checkout, and tests
-                # that passed there and fail after it.
+                # The change against the checkout (a repo task) or against an
+                # empty folder (a files or new-repo task), and tests that
+                # passed there and fail after it.
                 "diff": None,
                 "broken": [],
+                # The warnings the change adds, its size in counted lines and
+                # the reference's, and the reference change itself.
+                "warnings_added": [],
+                "lines_changed": 0,
+                "reference_lines_changed": 0,
+                "reference_diff": None,
             }
             for t in tasks
         ]
@@ -407,19 +425,36 @@ class Run:
                 write(folder, path, text)
             write(folder, "opencode.json", json.dumps(config(self.model, self.api_key, self.context)))
             give_to_agent(folder)
-            env = repo_env(folder) if spec["kind"] == "repo" else {}
+            env = cargo_env(folder) if spec["kind"] == "repo" else {}
             stats, secs, timed_out, error = self.opencode(i, folder, spec["timeout"], env)
             if self.cancelled:
                 self.update(i, state="cancelled")
                 return
+            # The change and its reference first, then its warnings: the hidden
+            # tests go over the folder only afterwards, and add none.
             if spec["kind"] == "repo":
                 files, diff = {}, repo_diff(spec["repo"], folder)
+                reference = repo_reference(spec["repo"])
+                task = repo_task(spec["repo"])
+                warned_before = task.get("warnings") or []
+                # The language the checkout is written in, from the image.
+                language = task.get("language")
+            else:
+                files = solution_files(folder, set(spec["files"]))
+                diff = new_file_diff(files)
+                reference = new_file_diff(spec["reference"])
+                warned_before = []
+                language = spec.get("language")
+            warnings_added = added_warnings(warned_before, lint_warnings(folder, language))
+            lines_changed = changed_lines(diff)
+            reference_lines_changed = changed_lines(reference)
+            if spec["kind"] == "repo":
                 passed, total, output, broken = score_repo(spec["repo"], folder)
             elif spec["kind"] == "new-repo":
-                files, diff, broken = solution_files(folder, set(spec["files"])), None, []
+                broken = []
                 passed, total, output = score_new_repo(spec["repo"], folder)
             else:
-                files, diff, broken = solution_files(folder, set(spec["files"])), None, []
+                broken = []
                 passed, total, output = score(folder, spec["hidden_test"])
             self.update(
                 i,
@@ -435,6 +470,10 @@ class Run:
                 files=files,
                 diff=diff,
                 broken=broken,
+                warnings_added=warnings_added,
+                lines_changed=lines_changed,
+                reference_lines_changed=reference_lines_changed,
+                reference_diff=capped(reference),
                 test_output=output,
                 error=error,
             )
@@ -731,6 +770,248 @@ def solution_files(folder, given):
     return files
 
 
+# Folders whose files are generated: what they hold never counts as the
+# change, nor as its warnings.
+GENERATED_DIRS = {
+    ".git", ".venv", "venv", "__pycache__", "node_modules", "target", "dist",
+    "build", "vendor", "site-packages", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache",
+}
+# A task's changed files that are no part of a change: its lock and generated
+# files, and its tests. The reference's size leaves them out too.
+LOCK_FILES = {
+    "Cargo.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+    "yarn.lock", "poetry.lock", "Pipfile.lock", "uv.lock", "composer.lock",
+    "Gemfile.lock",
+}
+TEST_DIRS = {"test", "tests", "testing", "__tests__", "spec", "specs"}
+TEST_NAMES = (
+    "_test.py", "_test.rs", "_test.go", "_test.rb", "_test.js", "_test.ts",
+    ".test.js", ".test.ts", ".test.jsx", ".test.tsx", ".spec.js", ".spec.ts",
+    ".spec.jsx", ".spec.tsx",
+)
+
+
+def counted_path(path):
+    """Whether a changed file counts towards a change's size: test, lock and
+    generated files do not."""
+    parts = path.split("/")
+    name = parts[-1]
+    if any(part in GENERATED_DIRS for part in parts[:-1]):
+        return False
+    if name in LOCK_FILES or name.endswith((".lock", ".pyc", ".min.js", ".min.css", ".snap")):
+        return False
+    if any(part in TEST_DIRS for part in parts[:-1]):
+        return False
+    return not (name == "conftest.py" or name.startswith("test_") or name.endswith(TEST_NAMES))
+
+
+def capped(text):
+    """`text` cut to what the page shows."""
+    if len(text.encode()) > MAX_DIFF_BYTES:
+        return text.encode()[:MAX_DIFF_BYTES].decode("utf-8", "replace") + "\n… (cut)"
+    return text
+
+
+def new_file_diff(files):
+    """`files` as a change against an empty folder, in git's shape: a `files`
+    or new-repo task's whole project is the change, and so is a reference
+    solution."""
+    parts = []
+    for path in sorted(files):
+        lines = files[path].splitlines(keepends=True)
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        body = "".join(unified_diff([], lines, fromfile="/dev/null", tofile=f"b/{path}"))
+        if body:
+            parts.append(f"diff --git a/{path} b/{path}\nnew file mode 100644\n{body}")
+    return capped("".join(parts))
+
+
+def changed_lines(diff):
+    """Lines a diff adds and removes, leaving out test, lock and generated
+    files: how large a change is against its reference."""
+    total, path, in_hunk = 0, None, False
+    for line in diff.splitlines():
+        if in_hunk and line[:1] in ("+", "-"):
+            if path is not None and counted_path(path):
+                total += 1
+        elif line.startswith("diff --git "):
+            path, in_hunk = None, False
+        elif line.startswith("+++ "):
+            path = line[4:].removeprefix("b/")
+        elif line.startswith("@@"):
+            in_hunk = True
+    return total
+
+
+def _relative(folder, path):
+    """`path` under `folder`, with forward slashes; `path` itself when it lies
+    outside."""
+    if not path:
+        return "?"
+    relative = os.path.relpath(path, folder)
+    return path if relative.startswith("..") else relative.replace(os.sep, "/")
+
+
+def _sources(folder, endings):
+    """The files under `folder` with one of `endings`, leaving out generated
+    folders and links, as relative paths with forward slashes."""
+    paths = []
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in GENERATED_DIRS and not d.startswith("."))
+        for name in sorted(names):
+            full = os.path.join(root, name)
+            if not name.endswith(endings) or os.path.islink(full):
+                continue
+            paths.append(os.path.relpath(full, folder).replace(os.sep, "/"))
+    return paths
+
+
+def _json_part(output, start, end):
+    """The JSON array in a tool's output, which may be surrounded by lines of
+    its own; empty when there is none."""
+    first, last = output.find(start), output.rfind(end)
+    return output[first:last + 1] if 0 <= first < last else "[]"
+
+
+def _ruff_warnings(folder):
+    """ruff's warnings on the task's Python files, by its default rules."""
+    paths = _sources(folder, (".py",))
+    if not paths:
+        return []
+    output, _ = run_as_agent(
+        [RUFF, "check", "--no-cache", "--output-format=json", "--", *paths],
+        folder,
+        LINT_TIMEOUT,
+    )
+    try:
+        found = json.loads(_json_part(output, "[", "]"))
+    except ValueError:
+        return []
+    return [
+        f"{_relative(folder, item.get('filename'))}: {item.get('code') or 'ruff'} {item.get('message')}"
+        for item in found
+        if isinstance(item, dict) and item.get("message")
+    ]
+
+
+def _eslint_warnings(folder):
+    """ESLint's warnings on the task's JavaScript files, by its recommended
+    rules."""
+    paths = _sources(folder, (".js", ".mjs", ".cjs"))
+    if not paths:
+        return []
+    output, _ = run_as_agent(
+        [ESLINT, "--no-config-lookup", "--config", ESLINT_CONFIG, "--format", "json", "--", *paths],
+        folder,
+        LINT_TIMEOUT,
+    )
+    try:
+        found = json.loads(_json_part(output, "[", "]"))
+    except ValueError:
+        return []
+    warnings = []
+    for file in found:
+        if not isinstance(file, dict):
+            continue
+        for message in file.get("messages") or []:
+            if message.get("message"):
+                warnings.append(
+                    f"{_relative(folder, file.get('filePath'))}: "
+                    f"{message.get('ruleId') or 'eslint'} {message['message']}"
+                )
+    return warnings
+
+
+TSC_DIAGNOSTIC = re.compile(
+    r"^(?P<path>.+?)\(\d+,\d+\): (?:error|warning) (?P<code>TS\d+): (?P<message>.*)$"
+)
+
+
+def _tsc_warnings(folder):
+    """tsc's diagnostics on the task's TypeScript project, under --strict and
+    without writing anything."""
+    paths = _sources(folder, (".ts", ".tsx"))
+    project = os.path.isfile(os.path.join(folder, "tsconfig.json"))
+    if not paths and not project:
+        return []
+    args = [TSC, "--noEmit", "--strict", "--pretty", "false"]
+    args += ["-p", "."] if project else paths
+    output, _ = run_as_agent(args, folder, LINT_TIMEOUT)
+    warnings = []
+    for line in output.splitlines():
+        found = TSC_DIAGNOSTIC.match(line.strip())
+        if found:
+            warnings.append(
+                f"{found.group('path')}: {found.group('code')} {found.group('message')}"
+            )
+    return warnings
+
+
+def _clippy_warnings(folder):
+    """clippy's warnings on the task's Rust project, by its default lints."""
+    if not os.path.isfile(os.path.join(folder, "Cargo.toml")) and not _sources(folder, (".rs",)):
+        return []
+    output, _ = run_as_agent(
+        [CARGO, "clippy", "--message-format=json"],
+        folder,
+        LINT_TIMEOUT,
+        cargo_env(folder),
+    )
+    warnings = []
+    for line in output.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        message = event.get("message") if event.get("reason") == "compiler-message" else None
+        if not isinstance(message, dict) or message.get("level") != "warning":
+            continue
+        spans = message.get("spans") or []
+        path = _relative(folder, spans[0].get("file_name")) if spans else "cargo"
+        code = (message.get("code") or {}).get("code") or "clippy"
+        warnings.append(f"{path}: {code} {message.get('message')}")
+    return warnings
+
+
+def lint_warnings(folder, language=None):
+    """The linter and compiler warnings on what is in the folder, by the
+    tasks' pinned rules, as texts without line numbers and sorted. A task
+    names its language; without one, every language in the folder counts."""
+    if language == "python":
+        return sorted(_ruff_warnings(folder))
+    if language == "rust":
+        return sorted(_clippy_warnings(folder))
+    if language == "javascript":
+        return sorted(_eslint_warnings(folder))
+    if language == "typescript":
+        return sorted(_eslint_warnings(folder) + _tsc_warnings(folder))
+    if language is not None:
+        return []
+    return sorted(
+        _ruff_warnings(folder) + _eslint_warnings(folder) + _tsc_warnings(folder)
+        + _clippy_warnings(folder)
+    )
+
+
+def added_warnings(before, after):
+    """The warnings `after` has beyond `before`, compared as texts without
+    line numbers: what a change adds to a repository that warned already."""
+    left = Counter(before)
+    added = []
+    for text in after:
+        if left[text] > 0:
+            left[text] -= 1
+        else:
+            added.append(text)
+    return added
+
+
+
 def score(folder, hidden_test):
     """How many hidden tests pass, out of how many, and their output."""
     try:
@@ -843,6 +1124,16 @@ def repo_task(repo):
         return json.load(f)
 
 
+def repo_reference(repo):
+    """A repo task's reference change, as prepare_repo_task.py left it: the
+    feature's own commit, for the size against the agent's change."""
+    try:
+        with open(os.path.join(REPO_TASKS_DIR, repo, "reference.diff"), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def copy_checkout(repo, folder):
     """Fills the task folder with a copy of the repo task's checkout, its
     prebuilt target folder included; times stay, so cargo builds on it."""
@@ -850,7 +1141,7 @@ def copy_checkout(repo, folder):
     subprocess.run(["cp", "-a", source + "/.", folder], check=True, capture_output=True, timeout=600)
 
 
-def repo_env(folder):
+def cargo_env(folder):
     """cargo's settings for a repo task: a CARGO_HOME of the task's own in its
     target folder (ignored by git, gone with the folder), so nothing an agent
     leaves there reaches the next run."""
@@ -964,7 +1255,7 @@ def score_repo(repo, folder):
             write(folder, path, text)
     except OSError as e:
         return 0, len(counted), f"The hidden tests could not be put in place: {e}", []
-    output, code = run_as_agent([CARGO] + task["command"], folder, REPO_TEST_TIMEOUT, repo_env(folder))
+    output, code = run_as_agent([CARGO] + task["command"], folder, REPO_TEST_TIMEOUT, cargo_env(folder))
     results = cargo_results(output)
     if code is None:
         output += f"\nThe tests took longer than {limit_text(REPO_TEST_TIMEOUT)}."
@@ -978,6 +1269,20 @@ def score_repo(repo, folder):
     return passed, len(counted), shown_output(output, results, set(counted)), broken
 
 
+def files_map(value):
+    """A task's files from the run body, checked: relative paths only, as
+    `write` puts them into the folder."""
+    if not isinstance(value, dict):
+        raise ValueError(f"bad files {value!r}")
+    files = {}
+    for path, text in value.items():
+        parts = [p for p in str(path).split("/") if p not in ("", ".")]
+        if not parts or ".." in parts or str(path).startswith("/"):
+            raise ValueError(f"bad path {path!r}")
+        files["/".join(parts)] = str(text)
+    return files
+
+
 def task_spec(t, timeout):
     """A task of the proxy's run body, checked."""
     kind = str(t.get("kind") or "files")
@@ -985,11 +1290,21 @@ def task_spec(t, timeout):
         "name": str(t["name"]),
         "title": str(t.get("title") or t["name"]),
         "kind": kind,
-        "files": {str(k): str(v) for k, v in t["files"].items()},
+        "files": files_map(t["files"]),
         "timeout": int(t.get("timeout_secs") or timeout),
+        # The task's language picks its linters; without one, every language
+        # found in the folder counts. A repo task's own file names it.
+        "language": t.get("language"),
     }
+    if spec["language"] is not None:
+        spec["language"] = str(spec["language"])
+        if spec["language"] not in ("python", "rust", "typescript", "javascript"):
+            raise ValueError(f"unknown language {spec['language']!r}")
     if kind == "files":
         spec["hidden_test"] = str(t["hidden_test"])
+        # The reference solution the proxy sends with the task, for the size
+        # and the diff; a task without one reports none.
+        spec["reference"] = files_map(t.get("reference") or {})
     elif kind == "repo":
         spec["repo"] = str(t["repo"])
         if not spec["repo"] or "/" in spec["repo"] or spec["repo"].startswith("."):
@@ -1002,6 +1317,7 @@ def task_spec(t, timeout):
             raise ValueError(f"bad new-repo task name {spec['repo']!r}")
         if not os.path.isdir(os.path.join(NEW_REPO_TASKS_DIR, spec["repo"], "hidden")):
             raise ValueError(f"this image has no new-repo task {spec['repo']!r}")
+        spec["reference"] = files_map(t.get("reference") or {})
     else:
         raise ValueError(f"unknown kind of task {kind!r}")
     return spec

@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """Stands in for ruff in the runner's tests: a line `# warn <code> <message>`
-in a Python file it is given is a warning, as its JSON output carries it."""
-import json, re, sys
+in a Python file it is given is a warning, as its JSON output carries it. Its
+arguments and uid stand in fake-ruff-args.txt. Without --isolated a config in
+the folder switches the warnings off, as a task's own ruff config would."""
+import json, os, re, sys
 
+with open("fake-ruff-args.txt", "w") as f:
+    f.write(" ".join(sys.argv[1:]) + f"\nuid={os.getuid()}\n")
+config = any(os.path.exists(name) for name in ("ruff.toml", ".ruff.toml", "pyproject.toml"))
+if config and "--isolated" not in sys.argv[1:]:
+    print(json.dumps([]))
+    sys.exit(0)
 warnings = []
 for path in sys.argv[1:]:
     if not path.endswith(".py"):

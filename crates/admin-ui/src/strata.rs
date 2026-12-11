@@ -3678,6 +3678,17 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
         None if repo => view! { <p class="hint">"The agent changed nothing."</p> }.into_any(),
         None => ().into_any(),
     };
+    // The reference the change is measured against, after the change itself.
+    let reference = task
+        .reference_diff
+        .clone()
+        .filter(|d| !d.trim().is_empty())
+        .map(|reference| {
+            view! {
+                <p class="small strong">"Reference change"</p>
+                <pre class="lines">{reference}</pre>
+            }
+        });
     let no_files = (task.files.is_empty() && !repo)
         .then(|| view! { <p class="hint">"The agent left no Python file."</p> });
     // Tests that passed before the change and fail after it.
@@ -3712,6 +3723,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                     {files}
                     {no_files}
                     {diff}
+                    {reference}
                     {broken_list}
                     <p class="small strong">"Hidden tests"</p>
                     <pre class="lines">{task.test_output.clone()}</pre>

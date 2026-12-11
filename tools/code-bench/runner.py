@@ -73,6 +73,13 @@ DEFAULT_TIMEOUT = 30 * 60
 MAX_FILE_BYTES = 64 * 1024
 MAX_OUTPUT_CHARS = 8 * 1024
 MAX_DIFF_BYTES = 128 * 1024
+
+
+class LintError(Exception):
+    """A linter that failed or ran out of time: its warnings are incomplete,
+    so a checkout's baseline cannot be trusted."""
+
+
 # The most output opencode asks for per request; it caps a higher limit there.
 OUTPUT_LIMIT_MAX = 32000
 # What the runner puts into a repo task's checkout, and opencode's notes:
@@ -437,15 +444,21 @@ class Run:
                 reference = repo_reference(spec["repo"])
                 task = repo_task(spec["repo"])
                 warned_before = task.get("warnings") or []
-                # The language the checkout is written in, from the image.
+                # The language the checkout is written in, from the image, and
+                # the packages its test command scores.
                 language = task.get("language")
+                packages = cargo_packages(task["command"])
             else:
                 files = solution_files(folder, set(spec["files"]))
                 diff = new_file_diff(files)
                 reference = new_file_diff(spec["reference"])
                 warned_before = []
                 language = spec.get("language")
-            warnings_added = added_warnings(warned_before, lint_warnings(folder, language))
+                packages = None
+            warnings_added = added_warnings(
+                warned_before, lint_warnings(folder, language, packages=packages)
+            )
+            # Count from the whole change; only the text the page shows is cut.
             lines_changed = changed_lines(diff)
             reference_lines_changed = changed_lines(reference)
             if spec["kind"] == "repo":
@@ -468,7 +481,7 @@ class Run:
                 total=total,
                 timed_out=timed_out,
                 files=files,
-                diff=diff,
+                diff=capped(diff),
                 broken=broken,
                 warnings_added=warnings_added,
                 lines_changed=lines_changed,
@@ -745,8 +758,10 @@ def _remove(parent, name):
 
 
 def solution_files(folder, given):
-    """The Python files the agent left, apart from those it was given and
-    those of generated folders, which are no part of the change."""
+    """The files the agent left, apart from those it was given, the runner's
+    own TASK.md, NOTES.md and opencode.json, and those of generated folders,
+    which are no part of the change. The task's language picks the linters
+    that read them."""
     files = {}
     for root, dirs, names in os.walk(folder):
         dirs[:] = [
@@ -756,7 +771,7 @@ def solution_files(folder, given):
             path = os.path.relpath(os.path.join(root, name), folder)
             full = os.path.join(root, name)
             # A link could point at any file in the container.
-            if not name.endswith(".py") or path in given or os.path.islink(full):
+            if path in given or path in NOT_IN_DIFF or os.path.islink(full):
                 continue
             try:
                 fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -828,24 +843,50 @@ def new_file_diff(files):
         body = "".join(unified_diff([], lines, fromfile="/dev/null", tofile=f"b/{path}"))
         if body:
             parts.append(f"diff --git a/{path} b/{path}\nnew file mode 100644\n{body}")
-    return capped("".join(parts))
+    return "".join(parts)
+
+
+def _diff_path(line):
+    """The path of a `diff --git a/X b/X` line, without its a/ prefix."""
+    name = line[len("diff --git "):]
+    return name[2:].split(" b/", 1)[0] if name.startswith("a/") else None
 
 
 def changed_lines(diff):
     """Lines a diff adds and removes, leaving out test, lock and generated
-    files: how large a change is against its reference."""
+    files: how large a change is against its reference. The path comes from
+    `diff --git`, which keeps a deleted file's name; `+++` is /dev/null then,
+    so `---` is the fallback."""
     total, path, in_hunk = 0, None, False
     for line in diff.splitlines():
         if in_hunk and line[:1] in ("+", "-"):
             if path is not None and counted_path(path):
                 total += 1
         elif line.startswith("diff --git "):
-            path, in_hunk = None, False
-        elif line.startswith("+++ "):
-            path = line[4:].removeprefix("b/")
+            path, in_hunk = _diff_path(line), False
+        elif line.startswith("--- ") and path is None:
+            name = line[4:]
+            if name != "/dev/null":
+                path = name.removeprefix("a/")
+        elif line.startswith("+++ ") and path is None:
+            name = line[4:]
+            if name != "/dev/null":
+                path = name.removeprefix("b/")
         elif line.startswith("@@"):
             in_hunk = True
     return total
+
+
+def cargo_packages(command):
+    """The packages a cargo test command scores, from its -p/--package
+    flags."""
+    packages = []
+    for i, arg in enumerate(command):
+        if arg in ("-p", "--package") and i + 1 < len(command):
+            packages.append(command[i + 1])
+        elif arg.startswith("--package="):
+            packages.append(arg.split("=", 1)[1])
+    return packages
 
 
 def _relative(folder, path):
@@ -880,20 +921,30 @@ def _json_part(output, start, end):
     return output[first:last + 1] if 0 <= first < last else "[]"
 
 
-def _ruff_warnings(folder):
-    """ruff's warnings on the task's Python files, by its default rules."""
-    paths = _sources(folder, (".py",))
-    if not paths:
-        return []
-    output, _ = run_as_agent(
-        [RUFF, "check", "--no-cache", "--output-format=json", "--", *paths],
-        folder,
-        LINT_TIMEOUT,
-    )
+def _json_list(output):
+    """The JSON array a tool printed, or none when its output holds no
+    array."""
     try:
         found = json.loads(_json_part(output, "[", "]"))
     except ValueError:
         return []
+    return found if isinstance(found, list) else []
+
+
+def _ruff_warnings(folder, strict=False):
+    """ruff's warnings on the task's Python files, by its default rules and
+    isolated from the task's own pyproject.toml or ruff.toml."""
+    paths = _sources(folder, (".py",))
+    if not paths:
+        return []
+    output, code = run_as_agent(
+        [RUFF, "--isolated", "check", "--no-cache", "--output-format=json", "--", *paths],
+        folder,
+        LINT_TIMEOUT,
+    )
+    if strict and code is None:
+        raise LintError(f"ruff timed out: {output.strip()[-1000:]}")
+    found = _json_list(output)
     return [
         f"{_relative(folder, item.get('filename'))}: {item.get('code') or 'ruff'} {item.get('message')}"
         for item in found
@@ -901,21 +952,20 @@ def _ruff_warnings(folder):
     ]
 
 
-def _eslint_warnings(folder):
+def _eslint_warnings(folder, strict=False):
     """ESLint's warnings on the task's JavaScript files, by its recommended
     rules."""
     paths = _sources(folder, (".js", ".mjs", ".cjs"))
     if not paths:
         return []
-    output, _ = run_as_agent(
+    output, code = run_as_agent(
         [ESLINT, "--no-config-lookup", "--config", ESLINT_CONFIG, "--format", "json", "--", *paths],
         folder,
         LINT_TIMEOUT,
     )
-    try:
-        found = json.loads(_json_part(output, "[", "]"))
-    except ValueError:
-        return []
+    if strict and code is None:
+        raise LintError(f"ESLint timed out: {output.strip()[-1000:]}")
+    found = _json_list(output)
     warnings = []
     for file in found:
         if not isinstance(file, dict):
@@ -934,7 +984,7 @@ TSC_DIAGNOSTIC = re.compile(
 )
 
 
-def _tsc_warnings(folder):
+def _tsc_warnings(folder, strict=False):
     """tsc's diagnostics on the task's TypeScript project, under --strict and
     without writing anything."""
     paths = _sources(folder, (".ts", ".tsx"))
@@ -943,7 +993,9 @@ def _tsc_warnings(folder):
         return []
     args = [TSC, "--noEmit", "--strict", "--pretty", "false"]
     args += ["-p", "."] if project else paths
-    output, _ = run_as_agent(args, folder, LINT_TIMEOUT)
+    output, code = run_as_agent(args, folder, LINT_TIMEOUT)
+    if strict and code is None:
+        raise LintError(f"tsc timed out: {output.strip()[-1000:]}")
     warnings = []
     for line in output.splitlines():
         found = TSC_DIAGNOSTIC.match(line.strip())
@@ -954,16 +1006,18 @@ def _tsc_warnings(folder):
     return warnings
 
 
-def _clippy_warnings(folder):
-    """clippy's warnings on the task's Rust project, by its default lints."""
+def _clippy_warnings(folder, packages=None, strict=False):
+    """clippy's warnings on the task's Rust project or only on `packages`, by
+    its default lints."""
     if not os.path.isfile(os.path.join(folder, "Cargo.toml")) and not _sources(folder, (".rs",)):
         return []
-    output, _ = run_as_agent(
-        [CARGO, "clippy", "--message-format=json"],
-        folder,
-        LINT_TIMEOUT,
-        cargo_env(folder),
-    )
+    args = [CARGO, "clippy", "--message-format=json"]
+    for package in packages or []:
+        args += ["-p", package]
+    output, code = run_as_agent(args, folder, LINT_TIMEOUT, cargo_env(folder))
+    if strict and (code is None or code != 0):
+        why = "timed out" if code is None else f"exited with code {code}"
+        raise LintError(f"cargo clippy {why}: {output.strip()[-1000:]}")
     warnings = []
     for line in output.splitlines():
         line = line.strip()
@@ -983,23 +1037,25 @@ def _clippy_warnings(folder):
     return warnings
 
 
-def lint_warnings(folder, language=None):
+def lint_warnings(folder, language=None, packages=None, strict=False):
     """The linter and compiler warnings on what is in the folder, by the
     tasks' pinned rules, as texts without line numbers and sorted. A task
-    names its language; without one, every language in the folder counts."""
+    names its language; without one, every language in the folder counts. A
+    repo task passes the packages its test command scores; `strict` makes a
+    lint that fails or times out an error instead of an empty list."""
     if language == "python":
-        return sorted(_ruff_warnings(folder))
+        return sorted(_ruff_warnings(folder, strict))
     if language == "rust":
-        return sorted(_clippy_warnings(folder))
+        return sorted(_clippy_warnings(folder, packages, strict))
     if language == "javascript":
-        return sorted(_eslint_warnings(folder))
+        return sorted(_eslint_warnings(folder, strict))
     if language == "typescript":
-        return sorted(_eslint_warnings(folder) + _tsc_warnings(folder))
+        return sorted(_eslint_warnings(folder, strict) + _tsc_warnings(folder, strict))
     if language is not None:
         return []
     return sorted(
-        _ruff_warnings(folder) + _eslint_warnings(folder) + _tsc_warnings(folder)
-        + _clippy_warnings(folder)
+        _ruff_warnings(folder, strict) + _eslint_warnings(folder, strict)
+        + _tsc_warnings(folder, strict) + _clippy_warnings(folder, packages, strict)
     )
 
 
@@ -1201,8 +1257,6 @@ def repo_diff(repo, folder):
     )
     if code != 0:
         return f"(no diff: git diff failed: {out.strip()[-500:]})"
-    if len(out.encode()) > MAX_DIFF_BYTES:
-        out = out.encode()[:MAX_DIFF_BYTES].decode("utf-8", "replace") + "\n… (cut)"
     return out
 
 

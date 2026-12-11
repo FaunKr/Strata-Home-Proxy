@@ -44,9 +44,10 @@ For this a second container, `code-bench`, runs on the NAS next to the proxy:
   version of each file early and again after each improvement, so a task
   stopped at the limit still leaves something to score, and its plan and
   progress in `NOTES.md`, so it finds its place again after opencode compacts
-  the context. Only `.py` files go into the result, so `NOTES.md` does not.
-  Results from before this prompt are not strictly comparable; a new run
-  replaces a model's old result.
+  the context. Every file the agent leaves goes into the result except the
+  task's own files, `TASK.md`, `NOTES.md`, `opencode.json` and generated
+  folders, so `NOTES.md` does not. Results from before this prompt are not
+  strictly comparable; a new run replaces a model's old result.
 
 Measured per task: total time, steps of the model, input and output tokens,
 output tokens per second (over the time of the steps), passed tests, the
@@ -63,9 +64,10 @@ The change is `diff`: against the checkout for a repo task, against an empty
 folder for a files or new-repo task, whose whole project is new.
 
 The warnings are the change's linter and compiler warnings, by fixed rules:
-ruff with its default rules on Python, `cargo clippy` with its default lints
-on Rust, ESLint with its recommended rules on JavaScript and
-`tsc --strict --noEmit` on TypeScript. A task names its language, and the
+ruff with its default rules and `--isolated` on Python (a task's own ruff
+config changes nothing), `cargo clippy` with its default lints on Rust,
+ESLint with its recommended rules on JavaScript and `tsc --strict --noEmit`
+on TypeScript. A task names its language, and the
 tools run as `agent`, on the task folder. Their versions are pinned in
 `tools/code-bench/lint-versions`, which the image installs from and
 `scripts/lint-versions.sh` reads (CI takes its ESLint from there too). In a

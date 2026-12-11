@@ -29,6 +29,7 @@ os.environ["TSC_BIN"] = shutil.copy(HERE / "testdata" / "fake-tsc", _bin)
 os.environ["REPO_TASKS_DIR"] = tempfile.mkdtemp()
 os.environ["NEW_REPO_TASKS_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, str(HERE))
+import prepare_repo_task  # noqa: E402
 import runner  # noqa: E402
 
 TASK = {
@@ -168,6 +169,8 @@ class RunnerTest(unittest.TestCase):
         os.environ.pop("FAKE_MODE", None)
         os.environ.pop("FAKE_SOLUTION", None)
         os.environ.pop("FAKE_FILES", None)
+        os.environ.pop("FAKE_LINES", None)
+        os.environ.pop("FAKE_LARGE_FILES", None)
 
     def call(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -342,7 +345,7 @@ class RunnerTest(unittest.TestCase):
         original = runner.score
 
         def keep(folder, hidden):
-            seen.update(json.loads(Path(folder, "fake-args.json").read_text()))
+            seen.update(json.loads(Path(folder, "target", "fake-args.json").read_text()))
             return original(folder, hidden)
 
         os.environ["FAKE_SOLUTION"] = "double.py=import os\ndef double(n):\n    assert os.getuid() != 0\n    return n * 2\n"
@@ -376,12 +379,38 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(task["passed"], 2, task)
         self.assertIn("+adds subtracts", task["diff"])
 
+    @unittest.skipUnless(os.geteuid() == 0, "needs root to switch users")
+    def test_linters_run_as_the_agent(self):
+        import pwd
+        nobody = pwd.getpwnam("nobody")
+        folder = tempfile.mkdtemp()
+        original = runner.AGENT_USER
+        runner.AGENT_USER = "nobody"
+        try:
+            Path(folder, "solution.py").write_text(
+                "# warn F841 local variable 'x' is assigned to but never used\n"
+                "def answer():\n"
+                "    return 42\n"
+            )
+            runner.give_to_agent(folder)
+            warnings = runner.lint_warnings(folder, "python")
+            seen = Path(folder, "fake-ruff-args.txt").read_text()
+        finally:
+            runner.AGENT_USER = original
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertIn(f"uid={nobody.pw_uid}", seen, seen)
+        self.assertEqual(
+            warnings,
+            ["solution.py: F841 local variable 'x' is assigned to but never used"],
+            warnings,
+        )
+
     def test_the_prompt_asks_for_intermediate_state(self):
         seen = {}
         original = runner.score
 
         def keep(folder, hidden):
-            seen.update(json.loads(Path(folder, "fake-args.json").read_text()))
+            seen.update(json.loads(Path(folder, "target", "fake-args.json").read_text()))
             return original(folder, hidden)
 
         runner.score = keep
@@ -459,7 +488,7 @@ class RunnerTest(unittest.TestCase):
         original = runner.score
 
         def keep(folder, hidden):
-            seen.update(json.loads(Path(folder, "fake-args.json").read_text()))
+            seen.update(json.loads(Path(folder, "target", "fake-args.json").read_text()))
             return original(folder, hidden)
 
         runner.score = keep
@@ -613,7 +642,7 @@ class RunnerTest(unittest.TestCase):
             result = original(repo, folder)
             seen["args"] = Path(folder, "fake-cargo-args.txt").read_text()
             seen["prebuilt"] = Path(folder, "target", "built").read_text()
-            seen["opencode"] = json.loads(Path(folder, "fake-args.json").read_text())
+            seen["opencode"] = json.loads(Path(folder, "target", "fake-args.json").read_text())
             seen["folder"] = folder
             return result
 
@@ -628,6 +657,51 @@ class RunnerTest(unittest.TestCase):
         home = os.path.join(seen["folder"], "target", "cargo-home")
         self.assertIn(f"cargo_home={home}\n", seen["args"])
         self.assertEqual(seen["opencode"]["cargo_home"], home)
+
+    def lint_folder(self, lib):
+        """A checkout for the baseline's clippy, as the fake reads it."""
+        folder = tempfile.mkdtemp()
+        os.makedirs(os.path.join(folder, "src"))
+        Path(folder, "Cargo.toml").write_text("[package]\nname = \"adder\"\n")
+        Path(folder, "src", "lib.txt").write_text(lib)
+        return folder
+
+    def test_a_baseline_lint_covers_only_the_scored_packages(self):
+        folder = self.lint_folder("base\n")
+        try:
+            warnings = prepare_repo_task.baseline_warnings(
+                "adder", folder, "rust", ["test", "-p", "first", "--package", "second"]
+            )
+            seen = Path(folder, "fake-cargo-args.txt").read_text()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertIn("-p first -p second", seen, seen)
+        self.assertEqual(warnings, [])
+
+    def test_a_baseline_lint_that_fails_stops_the_image_build(self):
+        folder = self.lint_folder("broken\n")
+        try:
+            with self.assertRaises(SystemExit) as caught:
+                prepare_repo_task.baseline_warnings(
+                    "adder", folder, "rust", ["test", "-p", "adder"]
+                )
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertIn("the checkout's lint fails", str(caught.exception.code))
+
+    def test_a_baseline_lint_that_times_out_stops_the_image_build(self):
+        folder = self.lint_folder("lint-hang\n")
+        original = runner.LINT_TIMEOUT
+        runner.LINT_TIMEOUT = 0.2
+        try:
+            with self.assertRaises(SystemExit) as caught:
+                prepare_repo_task.baseline_warnings(
+                    "adder", folder, "rust", ["test", "-p", "adder"]
+                )
+        finally:
+            runner.LINT_TIMEOUT = original
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertIn("timed out", str(caught.exception.code))
 
     def test_a_repo_task_works_on_a_fresh_copy_of_its_checkout(self):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds subtracts\n"
@@ -686,8 +760,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("-base", diff)
         self.assertIn("+adds", diff)
         changed = {l.split(" b/", 1)[1] for l in diff.splitlines() if l.startswith("diff --git ")}
-        # fake-args.json is the fake opencode's own record.
-        self.assertEqual(changed - {"fake-args.json"}, {"src/lib.txt"})
+        self.assertEqual(changed, {"src/lib.txt"})
 
     def test_the_diff_includes_what_the_agent_committed(self):
         os.environ["FAKE_MODE"] = "commit"
@@ -738,6 +811,27 @@ class RunnerTest(unittest.TestCase):
         task = self.run_tasks([TASK])["tasks"][0]
         self.assertEqual(task["warnings_added"], ["double.py: F841 unused x"], task)
 
+    def test_a_planted_ruff_config_does_not_silence_warnings(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "ruff.toml": "[lint]\nignore = [\"F841\"]\n",
+            "double.py": "# warn F841 unused x\ndef double(n):\n    return n * 2\n",
+        })
+        seen = {}
+        original = runner.score
+
+        def keep(folder, hidden):
+            seen["ruff"] = Path(folder, "fake-ruff-args.txt").read_text()
+            return original(folder, hidden)
+
+        runner.score = keep
+        try:
+            task = self.run_tasks([dict(TASK, language="python")])["tasks"][0]
+        finally:
+            runner.score = original
+        self.assertIn("--isolated", seen["ruff"], seen["ruff"])
+        self.assertEqual(task["warnings_added"], ["double.py: F841 unused x"], task)
+
     def test_a_typescript_task_counts_eslint_and_tsc_warnings(self):
         os.environ["FAKE_MODE"] = "files"
         os.environ["FAKE_FILES"] = json.dumps({
@@ -751,6 +845,30 @@ class RunnerTest(unittest.TestCase):
                 "app.js: no-unused-vars 'x' is defined but never used",
                 "app.ts: TS7006 Parameter 'n' implicitly has an 'any' type.",
             ],
+            task,
+        )
+
+    def test_a_files_task_keeps_files_of_any_language(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "app.ts": "// warn TS7006 Parameter 'n' implicitly has an 'any' type.\n",
+            "app.js": "// warn no-unused-vars 'x' is defined but never used\n",
+        })
+        task = self.run_tasks([dict(TASK, language="typescript")])["tasks"][0]
+        self.assertIn("app.ts", task["files"], task)
+        self.assertIn("app.js", task["files"], task)
+        self.assertNotIn("TASK.md", task["files"], task)
+
+    def test_a_typescript_files_task_counts_only_typescript_linters(self):
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "app.ts": "// warn TS7006 Parameter 'n' implicitly has an 'any' type.\n",
+            "other.py": "# warn F841 unused x\n",
+        })
+        task = self.run_tasks([dict(TASK, language="typescript")])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            ["app.ts: TS7006 Parameter 'n' implicitly has an 'any' type."],
             task,
         )
 
@@ -777,6 +895,47 @@ class RunnerTest(unittest.TestCase):
         # The removed "base" line and the added one; a build folder and an
         # installed package do not count.
         self.assertEqual(task["lines_changed"], 2, task)
+
+    def test_a_deleted_test_file_does_not_count_towards_the_change(self):
+        diff = (
+            "diff --git a/tests/old_test.py b/tests/old_test.py\n"
+            "--- a/tests/old_test.py\n"
+            "+++ /dev/null\n"
+            "@@ -1,2 +0,0 @@\n"
+            "-def test_old():\n"
+            "-    assert True\n"
+        )
+        self.assertEqual(runner.changed_lines(diff), 0)
+
+    def test_changed_lines_falls_back_to_the_removed_path(self):
+        diff = (
+            "--- a/src/old.py\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-gone\n"
+        )
+        self.assertEqual(runner.changed_lines(diff), 1)
+
+    def test_a_change_over_the_shown_limit_is_counted_in_full(self):
+        lines = 1500
+        os.environ["FAKE_MODE"] = "large"
+        os.environ["FAKE_LINES"] = str(lines)
+        os.environ["FAKE_LARGE_FILES"] = "3"
+        filler = "".join(f"# filler {i:08d} aaaaaaaaaaaaaaaaaaaa\n" for i in range(6000))
+        reference = {"double.py": f"def double(n):\n    return n + n\n{filler}"}
+        task = self.run_tasks([dict(TASK, reference=reference)])["tasks"][0]
+        # Three files the agent left, each below the per-file limit together
+        # over the shown limit; and a reference longer than it on its own.
+        self.assertEqual(task["lines_changed"], 3 * lines + 2, task)
+        self.assertEqual(task["reference_lines_changed"], 6002, task)
+        for name in ("diff", "reference_diff"):
+            shown = task[name]
+            self.assertLessEqual(
+                len(shown.encode()),
+                runner.MAX_DIFF_BYTES + len("\n… (cut)".encode()),
+                name,
+            )
+            self.assertEqual(shown.count("… (cut)"), 1, name)
 
     def test_a_task_reports_its_reference(self):
         # A files task: the reference the proxy sends comes back as a change

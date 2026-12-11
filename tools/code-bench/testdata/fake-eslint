@@ -4,6 +4,8 @@
 carries it."""
 import json, os, re, sys
 
+with open("fake-eslint-args.txt", "w") as f:
+    f.write(" ".join(sys.argv[1:]) + f"\nuid={os.getuid()}\n")
 results = []
 for path in sys.argv[1:]:
     if not path.endswith((".js", ".mjs", ".cjs")):

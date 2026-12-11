@@ -9,6 +9,12 @@ lib = open("src/lib.txt").read() if os.path.exists("src/lib.txt") else ""
 with open("fake-cargo-args.txt", "w") as f:
     f.write(" ".join(sys.argv[1:]) + f"\nuid={os.getuid()}\ncargo_home={os.environ.get('CARGO_HOME')}\n")
 if sys.argv[1:2] == ["clippy"]:
+    # A baseline lint that hangs or fails, as the image build must catch it.
+    if "lint-hang" in lib:
+        time.sleep(600)
+    if "broken" in lib:
+        print("error[E0425]: cannot find value `x` in this scope", file=sys.stderr)
+        sys.exit(101)
     # Its JSON messages, as cargo prints them; the line is the span's, which
     # the runner leaves out when it compares warnings by text.
     for n, line in enumerate(lib.splitlines(), 1):

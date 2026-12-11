@@ -2158,16 +2158,6 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
         "{bookmarks}"
     );
     assert!(bookmarks.get("hidden_test").is_none(), "{bookmarks}");
-    // Its reference solution travels with the run too, for the size and the
-    // judge; the image holds only the hidden tests.
-    assert_eq!(bookmarks["language"], "python", "{bookmarks}");
-    assert!(
-        bookmarks["reference"]["server.py"]
-            .as_str()
-            .unwrap()
-            .contains("def "),
-        "{bookmarks}"
-    );
     // The card knows the task and its limit for the table and the dialogs.
     let v = page_of(&mut b, "extended").await;
     assert_eq!(v["tasks"][0]["name"], "bookmarks", "{v}");
@@ -2175,6 +2165,40 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     // The code benchmark still sends its own four tasks.
     let code = page(&mut b).await;
     assert_eq!(code["tasks"].as_array().unwrap().len(), 4, "{code}");
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_its_language() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let bookmarks = &body["tasks"][0];
+    assert_eq!(bookmarks["language"], "python", "{bookmarks}");
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_its_reference_solution() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let bookmarks = &body["tasks"][0];
+    // The reference travels with the run, for the size and the judge; the
+    // image holds only the hidden tests.
+    assert!(
+        bookmarks["reference"]["server.py"]
+            .as_str()
+            .unwrap()
+            .contains("def "),
+        "{bookmarks}"
+    );
 }
 
 #[tokio::test]

@@ -24,8 +24,8 @@
     "test_output": "test_round_trip (hidden_test.Hidden.test_round_trip) ... ok\n\n----------------------------------------------------------------------\nRan 8 tests in 0.006s\n\nOK",
     "error": null,
     "warnings_added": [],
-    "lines_changed": 6,
-    "reference_lines_changed": 5
+    "lines_changed": 3,
+    "reference_lines_changed": 2
    },
    {
     "name": "csv-summary",
@@ -70,7 +70,7 @@
     "error": "stopped after 30 min",
     "warnings_added": [],
     "lines_changed": 18,
-    "reference_lines_changed": 20
+    "reference_lines_changed": 0
    },
    {
     "name": "pc-force-endpoints",
@@ -126,8 +126,8 @@
     "test_output": "test_round_trip (hidden_test.Hidden.test_round_trip) ... ok\n\n----------------------------------------------------------------------\nRan 8 tests in 0.006s\n\nOK",
     "error": null,
     "warnings_added": [],
-    "lines_changed": 6,
-    "reference_lines_changed": 5
+    "lines_changed": 3,
+    "reference_lines_changed": 2
    },
    {
     "name": "csv-summary",
@@ -172,7 +172,7 @@
     "error": "stopped after 30 min",
     "warnings_added": [],
     "lines_changed": 18,
-    "reference_lines_changed": 20
+    "reference_lines_changed": 0
    }
   ],
   "failed_later": "the model did not load",

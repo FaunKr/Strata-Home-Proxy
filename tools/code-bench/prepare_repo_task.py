@@ -11,7 +11,9 @@ test command. From the clone this writes <out>/repos/<name>/:
   hidden/     the commit's test files, laid over the agent's work to score it
   task.json   the base commit, the command, the language, the counted tests
               (those the commit added), the tests that pass on the checkout
-              and the warnings the checkout already has
+              and the warnings the checkout already has, by the lint of the
+              packages the command scores; a lint that fails or times out
+              fails the build
   reference.diff  the commit's own change, which a run's size is measured
               against
 
@@ -60,6 +62,21 @@ def cargo_test(folder, command):
         errors="replace",
     )
     return cargo_results(done.stdout), done.stdout
+
+
+def baseline_warnings(name, folder, language, command):
+    """What the checkout warns already, by the task's own linter rules and
+    only on the packages its test command scores: a lint that fails or times
+    out stops the build instead of looking like a clean checkout."""
+    try:
+        return runner.lint_warnings(
+            folder,
+            language,
+            packages=runner.cargo_packages(command),
+            strict=True,
+        )
+    except runner.LintError as e:
+        sys.exit(f"{name}: the checkout's lint fails: {e}")
 
 
 def hidden_paths(clone, commit):
@@ -117,8 +134,9 @@ def main(task_dir, clone, out):
         sys.exit(f"{name}: the checkout's tests do not run:\n{output[-4000:]}")
     passing_before = sorted(k for k, v in before.items() if v == "ok")
     # What the checkout warns already, by the task's own linter rules: a
-    # change is charged only the warnings beyond these.
-    warnings = runner.lint_warnings(folder, language)
+    # change is charged only the warnings beyond these. A lint that fails or
+    # times out stops the build.
+    warnings = baseline_warnings(name, folder, language, command)
 
     paths = hidden_paths(clone, commit)
     lay_over(clone, commit, paths, os.path.join(root, "hidden"))

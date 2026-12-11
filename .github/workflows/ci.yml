@@ -153,7 +153,10 @@ jobs:
       # where they are skipped.
       - name: Code-bench tests as root
         if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'
-        run: sudo python3 -I tools/code-bench/test_runner.py
+        run: |
+          # root's isolated python3 does not see the runner user's pytest.
+          sudo python3 -I -c 'import pytest' 2>/dev/null || sudo scripts/install-pytest.sh
+          sudo python3 -I tools/code-bench/test_runner.py
       # How close the job is to the runner's disk limit, before the linker
       # dies of it again.
       - name: Free disk space left

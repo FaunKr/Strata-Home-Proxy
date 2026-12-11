@@ -51,7 +51,9 @@ RUN version=$(sed -n '1p' /build/pytest-version) \
 # empty folder passes fewer; otherwise the build fails. The build's own copies
 # of the hidden tests and the reference go afterwards: the agent must not read
 # the reference solution, and reads the hidden tests only as the runner.
-COPY tasks/bookmarks/hidden tasks/bookmarks/reference /build/tasks/bookmarks/
+# One COPY per folder: a COPY of several folders copies their contents.
+COPY tasks/bookmarks/hidden /build/tasks/bookmarks/hidden/
+COPY tasks/bookmarks/reference /build/tasks/bookmarks/reference/
 RUN python3 /app/prepare_new_repo_task.py /build/tasks/bookmarks /opt/code-bench \
     && rm -rf /build
 WORKDIR /app

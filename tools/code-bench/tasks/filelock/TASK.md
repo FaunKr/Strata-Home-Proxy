@@ -27,8 +27,10 @@ offline from the prepared folder:
 ```
 
 There is no internet. Dependencies are already installed in `.venv`; if you
-need another package, install it with `./.venv/bin/pip install <package>`. The
-project's own package is not available from the configured index.
+need another package, install it with
+`./.venv/bin/python -m pip install <package>`. The project's own package is
+not available from the configured index, and the score runs with the prepared
+dependencies only.
 
 All tests must pass at the end: the ones that were in the repository before
 you started as well as the ones you add. Fix every earlier test you break.

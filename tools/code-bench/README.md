@@ -166,10 +166,11 @@ settings, so the image stays smaller and a run builds only what the agent
 changed.
 
 The test command is the tool's own arguments: cargo's, pytest's or ava's. The
-runner prepends the tool: `cargo`, the checkout's `.venv/bin/python -m pytest`
-or its `node_modules/.bin/ava`. It reads cargo's `Running`/`test ...` lines,
-pytest's verbose node ids (`tests/test_x.py::test_y[param]`) and ava's TAP
-lines (`file › test`). The filelock task's test command runs the test file
+runner prepends the tool: `cargo`, the checkout's `.venv/bin/python` (pytest,
+started isolated) or its `node_modules/.bin/ava`. It reads cargo's
+`Running`/`test ...` lines, pytest's verbose node ids
+(`tests/test_x.py::test_y[param]`) and ava's TAP lines (`file › test`). The
+filelock task's test command runs the test file
 the fix's commit changes; the ky task's runs ava serially on the root node
 tests and leaves out the browser test file, which needs a browser the image
 does not have.
@@ -197,7 +198,12 @@ task takes a few minutes; the ky task's serial ava suite takes about ten.
 A run copies the checkout into the task folder; opencode gets only
 `TASK.md`, which the proxy sends. Afterwards the runner records the diff
 against the checkout (what the agent committed included), lays the hidden
-test files over the folder and runs the test command. The score is the
+test files over the folder and runs the test command. Just before that score
+it puts the image's own `.venv` or `node_modules` back over the agent's copy,
+so a patched `pytest` or `ava` there decides nothing; a pip task's pytest runs
+isolated (`-I`) and the task's import paths join `sys.path` only after
+startup, so a `sitecustomize.py` the agent wrote in them is never imported.
+The score is the
 counted tests that pass; tests that passed on the checkout and fail now are
 listed as broken. The image also keeps what the checkout warns already
 (`task.json`) and the reference change (`reference.diff`, root's only): a run
@@ -271,6 +277,7 @@ untrusted code. It does not reach:
 | a repo task's dependency sources under `/opt/code-bench/vendor/<name>` | world-readable by design, since cargo reads them as `agent`, and they hold only the crates the task depends on, never the task's own package or the reference change: no task's fix is there |
 | a pip repo task's dependencies under `/opt/code-bench/repos/<name>/checkout/.venv` | world-readable by design, since the tests and the agent's pip read it; it holds the project's locked dependencies and its own package built from the starting checkout, never the reference change, and the tests read the checkout through `pythonpath`, so no task's fix is there |
 | an npm repo task's dependencies under `/opt/code-bench/repos/<name>/checkout/node_modules` | world-readable by design, since ava and the agent's npm read it; it holds the packages `package.json` names, never the task's own package or the reference change, and the tests import the checkout's source: no task's fix is there |
+| the tool that scores a pip or npm repo task | the agent's `.venv`/`node_modules` is replaced with the image's own root-owned copy just before the score, so a patched `pytest`/`ava` there decides nothing; pytest runs `-I` and the task's import paths join `sys.path` only after startup, so no `sitecustomize.py` or `usercustomize.py` the agent wrote in them is imported |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |

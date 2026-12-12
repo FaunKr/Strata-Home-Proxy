@@ -30,12 +30,13 @@ The project's node tests run offline with ava from the prepared folder; the
 browser tests are not part of this environment:
 
 ```sh
-./node_modules/.bin/ava --serial 'test/*.ts' '!test/browser.ts'
+./node_modules/.bin/ava
 ```
 
 There is no internet. Dependencies are already installed in `node_modules`; if
 you need another package, install it with `npm install <package>`. The
-project's own package is not available from the configured registry.
+project's own package is not available from the configured registry, and the
+score runs with the prepared dependencies only.
 
 All tests must pass at the end: the ones that were in the repository before
 you started as well as the ones you add. Fix every earlier test you break.

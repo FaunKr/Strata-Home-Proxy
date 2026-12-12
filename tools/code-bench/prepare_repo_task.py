@@ -59,8 +59,20 @@ PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
 NPM = os.environ.get("NPM_BIN", "npm")
 # The pip that can read a PEP 751 lock file (`pylock.toml`) and pyproject
 # dependency groups; Debian's own is older. The venv keeps it, so a pip task's
-# agent can install from the relay with the same pip.
-PIP_VERSION = "26.3.1"
+# agent can install from the relay with the same pip. The version is pinned
+# once for the image and local runs in `pip-version` next to this file.
+PIP_VERSION_FILE = os.environ.get("PIP_VERSION_FILE") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "pip-version"
+)
+
+
+def pinned_pip_version():
+    """The pip version `pip-version` pins, read where the venvs are made."""
+    with open(PIP_VERSION_FILE, encoding="utf-8") as f:
+        return f.readline().strip()
+
+
+PIP_VERSION = pinned_pip_version()
 GIT_ID = ["-c", "user.name=code-bench", "-c", "user.email=code-bench@localhost"]
 # What a pip or npm install leaves beside the source: dependencies, never part
 # of the checkout's tree or the agent's change.
@@ -101,20 +113,45 @@ def project_name(folder, spec):
         return None
 
 
+def toml_structure(line):
+    """`line` without its TOML comment and quoted strings: what its brackets
+    say, not text that happens to look like one (a version string with `[`)."""
+    kept, quote, escaped = [], None, False
+    for ch in line:
+        if quote:
+            if escaped:
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch == "#":
+            break
+        else:
+            kept.append(ch)
+    return "".join(kept)
+
+
 def without_top_level_keys(path, names, out):
     """`path` without the top-level array keys `names`, written to `out`.
     A lock file made for another Python still pins every version, hash and
     URL; only its environment guard is dropped, so its own `requires-python`
-    checks apply."""
-    kept, skipping = [], False
+    checks apply. A key's array may be one line or several."""
+    kept, depth = [], 0
     with open(path, encoding="utf-8") as f:
         for line in f:
-            if skipping:
-                if line.rstrip() == "]":
-                    skipping = False
+            if depth > 0:
+                # Inside a key's array: skip until its closing bracket, which
+                # may be on the same line it opened on.
+                structure = toml_structure(line)
+                depth = max(depth + structure.count("[") - structure.count("]"), 0)
                 continue
-            if any(re.match(rf"^{name}\s*=\s*\[", line) for name in names):
-                skipping = True
+            if any(re.match(rf"^{re.escape(name)}\s*=\s*\[", line) for name in names):
+                structure = toml_structure(line)
+                depth = max(structure.count("[") - structure.count("]"), 0)
                 continue
             kept.append(line)
     os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -210,15 +247,13 @@ def exclude_dependencies(folder):
 
 
 
-def baseline_warnings(name, folder, language, command, install=None):
+def baseline_warnings(name, folder, language, command, spec=None):
     """What the checkout warns already, by the task's own linter rules and
     only on the packages its test command scores: a lint that fails or times
-    out stops the build instead of looking like a clean checkout."""
-    packages = (
-        runner.cargo_packages(command)
-        if (install or runner.INSTALL_BY_LANGUAGE.get(language or "")) == "cargo"
-        else None
-    )
+    out stops the build instead of looking like a clean checkout. `spec` is
+    the task's repo.json while its task.json does not exist yet."""
+    kind = runner.install_kind(spec if spec is not None else {"language": language})
+    packages = runner.cargo_packages(command) if kind == "cargo" else None
     try:
         return runner.lint_warnings(
             folder,
@@ -362,9 +397,7 @@ def main(task_dir, clone, out):
     # What the checkout warns already, by the task's own linter rules: a
     # change is charged only the warnings beyond these. A lint that fails or
     # times out stops the build.
-    warnings = baseline_warnings(
-        name, folder, language, command, install=runner.install_kind(spec)
-    )
+    warnings = baseline_warnings(name, folder, language, command, spec)
 
     paths = hidden_paths(clone, first, last, spec, name)
     lay_over(clone, last, paths, os.path.join(root, "hidden"))
@@ -504,6 +537,9 @@ def tests_with(folder, out, name, prepare, spec, command, hidden=False):
     copy = tempfile.mkdtemp(dir=out)
     try:
         runner.copy_checkout(name, copy)
+        # As a run hands its folder to the agent: the tests run as `agent`,
+        # which needs to write in the copy.
+        runner.give_to_agent(copy)
         if prepare is not None:
             prepare(copy)
         return runner.repo_results(name, copy, command, spec=spec, hidden=hidden)

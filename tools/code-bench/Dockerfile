@@ -17,7 +17,7 @@ RUN apt-get update \
 # `cargo clippy` measures the repo tasks' warnings; the image's rustup profile
 # is minimal, so the component has to come in before the toolchain is copied.
 RUN rustup component add clippy
-COPY runner.py prepare_repo_task.py /build/
+COPY runner.py prepare_repo_task.py pip-version /build/
 # One COPY per task: a COPY of several folders copies their contents, not the
 # folders. Each task's repo.json names its URL, commit range, hidden files and
 # counted tests.
@@ -39,6 +39,8 @@ FROM python:3.13-slim-bookworm
 # the npm repo task's tests. Its runtime needs libstdc++6, installed below.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# Node's own headers, for a package that builds a native addon against them.
+COPY --from=node /usr/local/include/node /usr/local/include/node
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 # git for the repo task's diff, gcc as the linker for Rust, libstdc++ for
@@ -94,15 +96,16 @@ ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
     ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
 # The two repo tasks written in Python and TypeScript (tasks/filelock,
 # tasks/ky). Their dependencies are installed here, after the linters they
-# are measured with and with AGENT_USER cleared for these checks, so they run
-# as root; a run copies the checkout with its `.venv` or `node_modules` so the
-# agent's tests need no network. The venv and node_modules stay in the image:
+# are measured with. The checks run as `agent`, as a real run's do: the copy
+# each one works in is handed to the agent (AGENT_USER=agent, set above), and
+# the checks need no network because a run copies the checkout with its
+# `.venv` or `node_modules`. The venv and node_modules stay in the image:
 # about 50 MB and 180 MB.
-COPY prepare_repo_task.py /app/
+COPY prepare_repo_task.py pip-version /app/
 COPY tasks/filelock/repo.json /build/tasks/filelock/
 COPY tasks/ky/repo.json /build/tasks/ky/
-RUN AGENT_USER= python3 /app/prepare_repo_task.py /build/tasks/filelock - /opt/code-bench \
-    && AGENT_USER= python3 /app/prepare_repo_task.py /build/tasks/ky - /opt/code-bench \
+RUN python3 /app/prepare_repo_task.py /build/tasks/filelock - /opt/code-bench \
+    && python3 /app/prepare_repo_task.py /build/tasks/ky - /opt/code-bench \
     && rm -rf /build
 # A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
 # the runner, which checks that the reference passes every one of them and an

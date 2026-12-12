@@ -259,6 +259,21 @@ print("%s" + json.dumps({"passed": passed, "total": len(collected)}))
 """ % SCORE_MARK
 
 
+# Runs a pip repo task's pytest and exits with its code. Started isolated
+# (`-I` implies `-E` and `-P`), so PYTHONPATH and the task folder are not on
+# the path at startup: a sitecustomize.py or usercustomize.py the agent wrote
+# in its sources is never imported. pytest comes from the checkout's venv,
+# which `restore_dependencies` put back as the image's own copy; the task's
+# import paths join the path only afterwards, in front of the venv's.
+PYTEST_SCORE_SCRIPT = """
+import os, sys
+import pytest
+paths = os.environ.get("CODEBENCH_PYTEST_PATHS")
+if paths:
+    sys.path[:0] = [path for path in paths.split(os.pathsep) if path]
+sys.exit(pytest.main(sys.argv[1:]))
+"""
+
 _version = None
 _version_lock = threading.Lock()
 
@@ -744,6 +759,19 @@ def give_to_agent(folder):
     for root, dirs, names in os.walk(folder):
         os.chown(root, user.pw_uid, user.pw_gid)
         for name in dirs + names:
+            os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid, follow_symlinks=False)
+
+
+def give_dirs_to_agent(folder):
+    """Hands the folders of `folder` to the agent, the files staying as they
+    are: a test tool that writes a cache beside itself runs, while the files
+    that score the task belong to root."""
+    user = agent()
+    if user is None:
+        return
+    os.chown(folder, user.pw_uid, user.pw_gid)
+    for root, dirs, _ in os.walk(folder):
+        for name in dirs:
             os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid, follow_symlinks=False)
 
 
@@ -1362,19 +1390,30 @@ def install_kind(task):
     return task.get("install") or INSTALL_BY_LANGUAGE.get(task.get("language") or "")
 
 
-def python_env(folder, task):
-    """What a pip repo task's tests and opencode get: its venv first, and the
-    project's own import paths, so the tests read the agent's source rather
-    than a copy installed in the venv."""
+def venv_env(folder):
+    """A pip repo task's venv active, its binaries first: what its tests and
+    opencode get."""
     venv = os.path.join(folder, ".venv")
-    paths = [os.path.join(folder, path) for path in task.get("pythonpath") or []]
-    existing = os.environ.get("PYTHONPATH")
-    if existing:
-        paths.append(existing)
-    env = {
+    return {
         "VIRTUAL_ENV": venv,
         "PATH": os.path.join(venv, "bin") + os.pathsep + os.environ.get("PATH", ""),
     }
+
+
+def python_paths(folder, task):
+    """A pip repo task's own import paths in `folder`, where the tests read
+    the agent's source rather than the copy installed in the venv."""
+    return [os.path.join(folder, path) for path in task.get("pythonpath") or []]
+
+
+def python_env(folder, task):
+    """What a pip repo task's commands get when the agent runs them: its venv
+    first, and the project's own import paths."""
+    env = venv_env(folder)
+    paths = python_paths(folder, task)
+    existing = os.environ.get("PYTHONPATH")
+    if existing:
+        paths.append(existing)
     if paths:
         env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
@@ -1404,18 +1443,47 @@ def repo_env(task, folder):
 
 def repo_command(task, folder, command):
     """The full argv of a repo task's test command and its environment: cargo
-    for Rust, the checkout's own venv for pip (`python -m pytest`) and its
-    node_modules for npm (`ava`)."""
+    for Rust, the checkout's own venv for pip (pytest, started isolated with
+    the task's import paths added after startup) and its node_modules for npm
+    (`ava`)."""
     kind = install_kind(task)
     if kind == "cargo":
         return [CARGO, *command], cargo_env(folder)
     if kind == "pip":
         python = os.path.join(folder, ".venv", "bin", "python")
-        return [python, "-m", "pytest", *command], python_env(folder, task)
+        env = venv_env(folder)
+        paths = python_paths(folder, task)
+        if paths:
+            env["CODEBENCH_PYTEST_PATHS"] = os.pathsep.join(paths)
+        return [python, "-I", "-c", PYTEST_SCORE_SCRIPT, *command], env
     if kind == "npm":
         ava = os.path.join(folder, "node_modules", ".bin", "ava")
         return [ava, *command], node_env(folder)
     raise ValueError(f"unknown install kind {kind!r}")
+
+
+# The installed dependency folder a repo task's tests read, by install kind.
+DEPENDENCY_COPY = {"pip": ".venv", "npm": "node_modules"}
+
+
+def restore_dependencies(repo, folder):
+    """Puts the image's own copy of a pip task's `.venv` or an npm task's
+    `node_modules` in place of the agent's, just before the score: the agent
+    owns its folder, so a patched `pytest`/`ava` there would decide the score.
+    The dependencies come from the checkout under REPO_TASKS_DIR, which the
+    agent can not write; their folders are handed to the agent so a tool that
+    writes a cache beside itself still runs, while its files stay root's."""
+    name = DEPENDENCY_COPY.get(install_kind(repo_task(repo)))
+    if name is None:
+        return
+    source = os.path.join(REPO_TASKS_DIR, repo, "checkout", name)
+    target = os.path.join(folder, name)
+    if os.path.isdir(target) and not os.path.islink(target):
+        shutil.rmtree(target)
+    elif os.path.lexists(target):
+        os.unlink(target)
+    subprocess.run(["cp", "-a", source, target], check=True, capture_output=True, timeout=600)
+    give_dirs_to_agent(target)
 
 
 def run_as_agent(args, folder, timeout, env=None):
@@ -1574,7 +1642,8 @@ def shown_output(output, results, counted, kind="cargo"):
     """The test tool's output without the passed tests the score doesn't
     count."""
     passed_others = {k for k, v in results.items() if v == "ok" and k not in counted}
-    passed_cargo = {k.split("::", 1)[1] for k in passed_others}
+    # cargo names a test by binary and name; only its own name is in the line.
+    passed_cargo = {k.split("::", 1)[1] for k in passed_others if "::" in k}
     keep = []
     for line in output.splitlines():
         if kind == "cargo":
@@ -1608,6 +1677,9 @@ def score_repo(repo, folder):
     """How many of the counted tests pass, out of how many, the test tool's
     output and the tests that passed on the checkout and fail now."""
     task = repo_task(repo)
+    # The tool that scores comes from the image, not from the agent's folder:
+    # a patched pytest or ava there decides nothing.
+    restore_dependencies(repo, folder)
     counted = list(task["counted"])
     results, output = repo_results(repo, folder)
     if not results:

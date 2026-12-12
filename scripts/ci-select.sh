@@ -86,7 +86,7 @@ while IFS= read -r path; do
     # it sends with a run.
     tools/code-bench/tasks/*/hidden/* | tools/code-bench/tasks/*/reference/*) packages+=(strata-nas-proxy); bench=true; publish_bench=true ;;
     tools/code-bench/tasks/*) packages+=(strata-nas-proxy) ;;
-    tools/code-bench/Dockerfile | tools/code-bench/eslint.config.mjs | tools/code-bench/lint-versions | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py | tools/code-bench/prepare_new_repo_task.py | tools/code-bench/pytest-version) runners=true bench=true publish_bench=true ;;
+    tools/code-bench/Dockerfile | tools/code-bench/eslint.config.mjs | tools/code-bench/lint-versions | tools/code-bench/runner.py | tools/code-bench/prepare_repo_task.py | tools/code-bench/prepare_new_repo_task.py | tools/code-bench/pytest-version | tools/code-bench/pip-version) runners=true bench=true publish_bench=true ;;
     tools/code-bench | tools/code-bench/*) runners=true ;;
   esac
 done

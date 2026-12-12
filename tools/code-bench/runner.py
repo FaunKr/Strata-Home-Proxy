@@ -85,6 +85,10 @@ NEW_REPO_TASKS_DIR = os.environ.get("NEW_REPO_TASKS_DIR", "/opt/code-bench/new-r
 WORK_DIR = os.environ.get("WORK_DIR") or tempfile.gettempdir()
 # The hidden tests' own limit, after opencode.
 TEST_TIMEOUT = int(os.environ.get("TEST_TIMEOUT_SECS", "120"))
+# A new-repo task's hidden tests build its project before they run it, so
+# they get longer than a files task's tests: the cron task's Rust build is a
+# cold release build.
+NEW_REPO_TEST_TIMEOUT = int(os.environ.get("NEW_REPO_TEST_TIMEOUT_SECS", "900"))
 # A repo task's tests: building and running them, after opencode.
 REPO_TEST_TIMEOUT = int(os.environ.get("REPO_TEST_TIMEOUT_SECS", "1200"))
 # The linters' limit on a task's change, which builds a repo task too.
@@ -1321,10 +1325,12 @@ def score_new_repo(name, folder):
     except OSError as e:
         return 0, pytest_count(hidden), f"The hidden tests could not be put in place: {e}"
     output, code = run_as_agent(
-        [PYTHON, "-I", "_codebench_pytest.py", pytest_path()], folder, TEST_TIMEOUT
+        [PYTHON, "-I", "_codebench_pytest.py", pytest_path()],
+        folder,
+        NEW_REPO_TEST_TIMEOUT,
     )
     if code is None:
-        output += f"\nThe tests took longer than {limit_text(TEST_TIMEOUT)}."
+        output += f"\nThe tests took longer than {limit_text(NEW_REPO_TEST_TIMEOUT)}."
     passed, total = 0, pytest_count(hidden)
     # Only the score line counts, printed last; the tests print their own.
     for line in output.splitlines():

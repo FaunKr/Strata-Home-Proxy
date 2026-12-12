@@ -1586,6 +1586,26 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("cannot find value", task["test_output"])
         self.assertEqual(task["broken"], [])
 
+    def test_the_new_repo_tests_have_a_cold_builds_limit(self):
+        seen = {}
+        original = runner.run_as_agent
+
+        def keep(args, folder, timeout, env=None):
+            seen["timeout"] = timeout
+            return runner.SCORE_MARK + '{"passed": 0, "total": 2}\n', 0
+
+        folder = tempfile.mkdtemp()
+        runner.run_as_agent = keep
+        try:
+            runner.score_new_repo("answer", folder)
+        finally:
+            runner.run_as_agent = original
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(seen["timeout"], runner.NEW_REPO_TEST_TIMEOUT)
+        # A cold Rust build needs longer than a files task's tests ever did.
+        self.assertGreater(runner.NEW_REPO_TEST_TIMEOUT, runner.TEST_TIMEOUT)
+        self.assertGreaterEqual(runner.NEW_REPO_TEST_TIMEOUT, 600)
+
     def test_the_repo_tests_have_their_own_limit(self):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=hang\n"
         limit, runner.REPO_TEST_TIMEOUT = runner.REPO_TEST_TIMEOUT, 1

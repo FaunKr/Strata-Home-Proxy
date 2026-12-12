@@ -3066,7 +3066,7 @@ fn CodeBenchCard(suite: CodeBenchSuite) -> impl IntoView {
             <p class="muted small">
                 {match suite {
                     CodeBenchSuite::Code => "The active model solves three Python tasks and a real feature of this repo in Rust with opencode in the code-bench container on the NAS. Hidden tests score what it leaves.",
-                    CodeBenchSuite::Extended => "The active model solves heavier tasks, such as projects built from a written spec (a bookmarks service, an access-log analyser, a caching proxy or a cron tool), with opencode in the code-bench container on the NAS. Hidden tests check what it leaves.",
+                    CodeBenchSuite::Extended => "The active model solves heavier tasks, such as projects built from a written spec (a bookmarks service, an access-log analyser, a caching reverse proxy or a cron tool), with opencode in the code-bench container on the NAS. Hidden tests check what it leaves.",
                 }}
             </p>
             {action_error(start.value())}

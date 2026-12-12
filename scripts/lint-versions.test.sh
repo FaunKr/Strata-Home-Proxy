@@ -40,7 +40,12 @@ grep -q 'COPY .*pip-version' "$dockerfile" ||
 # names.
 grep -q 'ln -s /opt/code-bench/node_modules/.bin/tsc /usr/local/bin/tsc' "$dockerfile" ||
   fail "the Dockerfile does not put tsc on PATH for the TypeScript task"
-grep -q 'tzdata' "$dockerfile" ||
+# Only the apt-get install instruction counts: a comment that names tzdata
+# must not keep this green once the package line drops it.
+tz_install=$(awk '/apt-get install/ {install = 1}
+                  install {print}
+                  install && !/\\$/ {install = 0}' "$dockerfile")
+grep -qw tzdata <<<"$tz_install" ||
   fail "the Dockerfile does not carry the cron task's time zones"
 
 ((failures == 0))

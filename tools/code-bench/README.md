@@ -264,6 +264,9 @@ During a run the folder starts empty apart from `TASK.md`; after opencode the
 hidden tests are laid over it and run with pytest, as user `agent`. The score
 is the hidden tests that pass. The tests start and stop the service themselves
 with the commands `TASK.md` names, so the model's chosen structure is its own.
+They have a limit of their own, 15 minutes by default
+(`NEW_REPO_TEST_TIMEOUT_SECS`), because each task builds its project first and
+the cron task's Rust build is a cold release build.
 
 To check a new-repo task without Docker (a new one, or after changing
 `prepare_new_repo_task.py` or the hidden tests): `python3
@@ -302,7 +305,8 @@ untrusted code. It does not reach:
 | the tool that scores a pip or npm repo task | the agent's `.venv`/`node_modules` is replaced with the image's own root-owned copy just before the score, so a patched `pytest`/`ava` there decides nothing; pytest runs `-I` and the task's import paths join `sys.path` only after startup, so no `sitecustomize.py` or `usercustomize.py` the agent wrote in them is imported |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
-| a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |
+| a new-repo task's reference solution | not in the image: the check runs each reference in a `mkdtemp` under `/opt/code-bench` that `prepare_new_repo_task.py` removes, and the build's copy under `/build` is deleted after the check |
+| the image's read-only tools and data the agent can use: `/usr/local/bin/tsc` and `/usr/share/zoneinfo` | root-owned and read-only for `agent`; they hold a compiler and the zones a new-repo task builds and reads, never a task's hidden tests or reference, so using them changes no score |
 | a files or new-repo task's reference solution during a run | the proxy sends it with the run, like the hidden tests; the runner holds it in memory and never writes it into a task folder |
 | keys other than the run's | the proxy creates one key per run and revokes only that one |
 | files of the runner and of other tasks | user `agent` owns only its own task folder |

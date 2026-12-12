@@ -243,7 +243,7 @@ def test_the_path_loses_its_query_string(tmp_path):
     assert result["top"]["items"] == [{"value": "/a", "count": 3}]
 
 
-def test_a_method_and_status_can_be_counted(tmp_path):
+def test_the_top_list_counts_a_method(tmp_path):
     path = write(
         tmp_path,
         log(
@@ -256,9 +256,107 @@ def test_a_method_and_status_can_be_counted(tmp_path):
         {"value": "GET", "count": 2},
         {"value": "POST", "count": 1},
     ]
+
+
+def test_the_top_list_counts_a_status(tmp_path):
+    path = write(
+        tmp_path,
+        log(
+            nginx("10/Oct/2026:10:00:00 +0000", "POST", status=201),
+            nginx("10/Oct/2026:10:00:01 +0000", "GET", status=201),
+            nginx("10/Oct/2026:10:00:02 +0000", "GET", status=500),
+        ),
+    )
     assert answer("--top", "status", path)["top"]["items"] == [
         {"value": "201", "count": 2},
         {"value": "500", "count": 1},
+    ]
+
+
+def test_the_top_list_counts_an_address(tmp_path):
+    path = write(
+        tmp_path,
+        log(
+            nginx("10/Oct/2026:10:00:00 +0000", ip="10.0.0.2"),
+            nginx("10/Oct/2026:10:00:01 +0000", ip="10.0.0.1"),
+            nginx("10/Oct/2026:10:00:02 +0000", ip="10.0.0.2"),
+        ),
+    )
+    assert answer("--top", "ip", path)["top"] == {
+        "field": "ip",
+        "items": [
+            {"value": "10.0.0.2", "count": 2},
+            {"value": "10.0.0.1", "count": 1},
+        ],
+    }
+
+
+def test_a_method_list_keeps_every_listed_method(tmp_path):
+    path = write(
+        tmp_path,
+        log(
+            nginx("10/Oct/2026:10:00:00 +0000", "GET"),
+            nginx("10/Oct/2026:10:00:01 +0000", "POST"),
+            nginx("10/Oct/2026:10:00:02 +0000", "DELETE"),
+        ),
+    )
+    result = answer("--method", "GET,POST", path)
+    assert (result["records"], result["matched"]) == (3, 2)
+    assert result["methods"] == {"GET": 1, "POST": 1}
+
+
+def test_several_files_are_read_in_the_order_given(tmp_path):
+    first = write(
+        tmp_path,
+        log(
+            nginx("10/Oct/2026:10:00:00 +0000", path="/a", size=1),
+            nginx("10/Oct/2026:10:00:01 +0000", path="/b", size=2),
+        ),
+        name="first.log",
+    )
+    second = write(
+        tmp_path,
+        log(nginx("10/Oct/2026:10:00:02 +0000", path="/c", size=4)),
+        name="second.log",
+    )
+    result = answer(
+        first,
+        "-",
+        second,
+        stdin=log(nginx("10/Oct/2026:10:00:03 +0000", path="/d", size=8)),
+    )
+    assert (result["records"], result["matched"], result["bytes"]) == (4, 4, 15)
+    assert answer("--top", "path", first, second)["top"]["items"] == [
+        {"value": "/a", "count": 1},
+        {"value": "/b", "count": 1},
+        {"value": "/c", "count": 1},
+    ]
+
+
+def test_the_5m_15m_and_1d_buckets_align_to_utc(tmp_path):
+    path = write(
+        tmp_path,
+        log(
+            nginx("10/Oct/2026:10:02:00 +0000", size=1),
+            nginx("10/Oct/2026:10:07:00 +0000", size=2),
+            nginx("10/Oct/2026:23:59:00 +0000", size=4),
+            nginx("11/Oct/2026:00:01:00 +0000", size=8),
+        ),
+    )
+    assert answer("--bucket", "5m", path)["buckets"] == [
+        {"start": "2026-10-10T10:00:00Z", "count": 1, "bytes": 1},
+        {"start": "2026-10-10T10:05:00Z", "count": 1, "bytes": 2},
+        {"start": "2026-10-10T23:55:00Z", "count": 1, "bytes": 4},
+        {"start": "2026-10-11T00:00:00Z", "count": 1, "bytes": 8},
+    ]
+    assert answer("--bucket", "15m", path)["buckets"] == [
+        {"start": "2026-10-10T10:00:00Z", "count": 2, "bytes": 3},
+        {"start": "2026-10-10T23:45:00Z", "count": 1, "bytes": 4},
+        {"start": "2026-10-11T00:00:00Z", "count": 1, "bytes": 8},
+    ]
+    assert answer("--bucket", "1d", path)["buckets"] == [
+        {"start": "2026-10-10T00:00:00Z", "count": 3, "bytes": 7},
+        {"start": "2026-10-11T00:00:00Z", "count": 1, "bytes": 8},
     ]
 
 

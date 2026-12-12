@@ -44,7 +44,8 @@ With `--format json`, every line is one JSON object:
 
 Other keys are ignored. A line that is not a record, blank lines included,
 is *skipped*: it counts in `skipped` and in no other number, and it never
-makes the run fail.
+makes the run fail. A status outside 100-599 is not a record: that line is
+skipped too.
 
 The path is the request target without its query string (`/a?b=1` is `/a`);
 every count, bucket, prefix and top list uses that path.

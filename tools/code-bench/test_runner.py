@@ -1152,14 +1152,14 @@ class RunnerTest(unittest.TestCase):
         )
         self.assertIn("broken ['adder::old']", problem)
 
-    def test_the_untouched_checkout_must_score_fewer_than_every_counted_test(self):
+    def test_a_plain_checkout_that_passes_every_counted_test_stops_the_build(self):
         task = {"counted": ["adder_tests::adds"], "passing_before": []}
         problem = prepare_repo_task.check_scores(
             "adder", task, {"adder_tests::adds": "ok"}, {"adder_tests::adds": "ok"}
         )
         self.assertIn("already passes all 1", problem)
 
-    def test_the_gates_print_the_reference_and_the_plain_checkouts_score(self):
+    def test_the_gates_print_the_reference_and_plain_scores(self):
         task = {"counted": ["adder_tests::adds"], "passing_before": []}
         shown = io.StringIO()
         with contextlib.redirect_stdout(shown):

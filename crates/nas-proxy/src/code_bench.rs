@@ -150,6 +150,14 @@ impl From<CodeBenchSuite> for Suite {
     }
 }
 
+/// The parts of a repo task's repo.json the proxy reads, as the image's
+/// prepare_repo_task.py reads them: one source for the refused names.
+#[derive(Deserialize)]
+struct RepoSpec {
+    #[serde(default)]
+    refused_packages: Vec<String>,
+}
+
 /// A task as the runner takes it: the brief opencode reads, and how it is
 /// scored.
 struct Task {
@@ -161,8 +169,9 @@ struct Task {
     /// `typescript`, which picks the linters the runner runs.
     language: &'static str,
     kind: Kind,
-    /// Package names the registry relay refuses, such as the project's own.
-    refused_packages: &'static [&'static str],
+    /// Its repo.json, which the image builds the task from; empty for a task
+    /// the image does not make from one.
+    repo_json: &'static str,
     /// Its time limit, in multiples of the per-task limit.
     limit_factor: u32,
 }
@@ -180,7 +189,7 @@ enum Kind {
         reference: Reference,
     },
     /// A checkout in the runner's image (tools/code-bench/prepare_repo_task.py),
-    /// scored there by the feature's own tests.
+    /// scored there by the tests the reference change makes pass.
     Repo,
     /// A project built from TASK.md, scored black-box by the runner's hidden
     /// tests (tools/code-bench/prepare_new_repo_task.py).
@@ -201,7 +210,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/roman/reference/roman.py"),
             )],
         },
-        refused_packages: &[],
+        repo_json: "",
         limit_factor: 1,
     },
     Task {
@@ -219,7 +228,7 @@ const TASKS: [Task; 4] = [
                 ),
             )],
         },
-        refused_packages: &[],
+        repo_json: "",
         limit_factor: 1,
     },
     Task {
@@ -235,7 +244,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/lru-cache/reference/lru-cache.py"),
             )],
         },
-        refused_packages: &[],
+        repo_json: "",
         limit_factor: 1,
     },
     // A change in Rust in a large codebase takes a local model far longer.
@@ -245,26 +254,51 @@ const TASKS: [Task; 4] = [
         task: include_str!("../../../tools/code-bench/tasks/pc-force-endpoints/TASK.md"),
         language: "rust",
         kind: Kind::Repo,
-        refused_packages: &[],
+        repo_json: include_str!("../../../tools/code-bench/tasks/pc-force-endpoints/repo.json"),
         limit_factor: 2,
     },
 ];
 
 /// The extended code benchmark's tasks. Every one gets the same limit.
-const EXTENDED_TASKS: [Task; 1] = [Task {
-    name: "bookmarks",
-    title: "Bookmarks HTTP service (Python, new repo)",
-    task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
-    language: "python",
-    kind: Kind::NewRepo {
-        reference: &[(
-            "server.py",
-            include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
-        )],
+const EXTENDED_TASKS: [Task; 3] = [
+    Task {
+        name: "bookmarks",
+        title: "Bookmarks HTTP service (Python, new repo)",
+        task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
+        language: "python",
+        kind: Kind::NewRepo {
+            reference: &[(
+                "server.py",
+                include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
+            )],
+        },
+        repo_json: "",
+        limit_factor: 1,
     },
-    refused_packages: &[],
-    limit_factor: 1,
-}];
+    // A change in Rust in a large codebase takes a local model far longer.
+    Task {
+        name: "strata-tool-call-counters",
+        title: "Tool-call counters on the metrics endpoint (Rust, this repo)",
+        task: include_str!("../../../tools/code-bench/tasks/strata-tool-call-counters/TASK.md"),
+        language: "rust",
+        kind: Kind::Repo,
+        repo_json: include_str!(
+            "../../../tools/code-bench/tasks/strata-tool-call-counters/repo.json"
+        ),
+        limit_factor: 1,
+    },
+    // Every crate published from toml-rs's repository, so the relay cannot
+    // hand the agent a newer release with the parser fix.
+    Task {
+        name: "toml-recursion-limit",
+        title: "Recursion limit for dotted keys (Rust, toml-rs)",
+        task: include_str!("../../../tools/code-bench/tasks/toml-recursion-limit/TASK.md"),
+        language: "rust",
+        kind: Kind::Repo,
+        repo_json: include_str!("../../../tools/code-bench/tasks/toml-recursion-limit/repo.json"),
+        limit_factor: 1,
+    },
+];
 
 /// The tasks of `suite` with their limits now.
 fn task_infos(state: &AppState, suite: Suite) -> Vec<CodeBenchTaskInfo> {
@@ -481,16 +515,18 @@ impl CodeBench {
         self.refused.lock().unwrap().insert(task.to_string(), names);
     }
 
-    /// A task's refused package names: what a test set for it, else the
-    /// shipped list.
+    /// A task's refused package names: what a test set for it, else the ones
+    /// its repo.json names.
     fn refused_packages(&self, task: &Task) -> Vec<String> {
         if let Some(names) = self.refused.lock().unwrap().get(task.name) {
             return names.clone();
         }
-        task.refused_packages
-            .iter()
-            .map(|name| (*name).to_string())
-            .collect()
+        if task.repo_json.is_empty() {
+            return Vec::new();
+        }
+        let spec: RepoSpec = serde_json::from_str(task.repo_json)
+            .unwrap_or_else(|e| panic!("{}: repo.json: {e}", task.name));
+        spec.refused_packages
     }
 
     /// Whether a run is on its way or going, single or over all models, in

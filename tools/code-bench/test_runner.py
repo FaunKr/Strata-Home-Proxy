@@ -1,5 +1,7 @@
 """The runner against a fake opencode: tasks, scores, stats, limits."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -68,6 +70,9 @@ def make_repo_task(name="adder"):
     base = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     (root / "hidden" / "tests").mkdir(parents=True)
     (root / "hidden" / "tests" / "adder.rs").write_text("// the feature's tests\n")
+    # The test harness the binary runs: no part of the change, but what the
+    # agent can rewrite to make only passing tests run.
+    (root / "hidden" / "tests" / "main.rs").write_text("// the repo's test harness\n")
     (root / "task.json").write_text(json.dumps({
         "base": base,
         "command": ["test", "--offline"],
@@ -1077,6 +1082,99 @@ class RunnerTest(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
         self.assertIn("timed out", str(caught.exception.code))
 
+    def test_a_repo_task_counts_tests_that_fail_before_and_pass_with_the_reference(self):
+        # A snapshot test passes on the plain checkout (old expected files),
+        # fails with the hidden expected files laid over and passes with the
+        # reference; a new test fails before too. Both count; a test that
+        # passed before the hidden tests, and still passes, does not.
+        before_plain = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "ok",
+        }
+        before_hidden = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "FAILED",
+            "testsuite::parse::new": "FAILED",
+        }
+        after = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "ok",
+            "testsuite::parse::new": "ok",
+            "testsuite::parse::still_failing": "FAILED",
+        }
+        self.assertEqual(
+            prepare_repo_task.counted_tests(after, before_plain, before_hidden),
+            ["testsuite::parse::new", "testsuite::parse::snapshot"],
+        )
+
+    def test_tests_that_passed_on_the_checkout_stay_out_when_the_overlay_does_not_build(self):
+        # The hidden test files need the change's own API, so no test binary
+        # builds on the checkout: the checkout's earlier tests must not count
+        # as tests the change makes pass.
+        before_plain = {"agent::old": "ok", "agent::other_old": "ok"}
+        before_hidden = {}
+        after = {"agent::old": "ok", "agent::other_old": "ok", "agent::forced": "ok"}
+        self.assertEqual(
+            prepare_repo_task.counted_tests(after, before_plain, before_hidden),
+            ["agent::forced"],
+        )
+
+    def test_a_repo_task_with_another_counted_count_than_its_repo_json_stops_the_build(self):
+        with self.assertRaises(SystemExit) as caught:
+            prepare_repo_task.check_count(
+                "adder", {"counted": 13}, ["adder_tests::adds"]
+            )
+        self.assertIn("repo.json pins 13", str(caught.exception.code))
+        self.assertIn("adder_tests::adds", str(caught.exception.code))
+        self.assertIsNone(
+            prepare_repo_task.check_count("adder", {"counted": 1}, ["adder_tests::adds"])
+        )
+
+    def test_the_reference_must_score_every_stored_counted_test(self):
+        # The gate after task.json reads the list from disk: a counted test
+        # that does not pass with the reference stops the build.
+        task = {
+            "counted": ["adder_tests::adds", "adder_tests::subtracts"],
+            "passing_before": [],
+        }
+        problem = prepare_repo_task.check_scores(
+            "adder",
+            task,
+            {"adder_tests::adds": "ok", "adder_tests::subtracts": "FAILED"},
+            {},
+        )
+        self.assertIn("the reference scores 1/2", problem)
+
+    def test_the_reference_must_break_no_test_that_passed_before(self):
+        task = {"counted": ["adder_tests::adds"], "passing_before": ["adder::old"]}
+        problem = prepare_repo_task.check_scores(
+            "adder", task, {"adder_tests::adds": "ok", "adder::old": "FAILED"}, {}
+        )
+        self.assertIn("broken ['adder::old']", problem)
+
+    def test_a_plain_checkout_that_passes_every_counted_test_stops_the_build(self):
+        task = {"counted": ["adder_tests::adds"], "passing_before": []}
+        problem = prepare_repo_task.check_scores(
+            "adder", task, {"adder_tests::adds": "ok"}, {"adder_tests::adds": "ok"}
+        )
+        self.assertIn("already passes all 1", problem)
+
+    def test_the_gates_print_the_reference_and_plain_scores(self):
+        task = {"counted": ["adder_tests::adds"], "passing_before": []}
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            problem = prepare_repo_task.check_scores(
+                "adder", task, {"adder_tests::adds": "ok"}, {"adder_tests::adds": "FAILED"}
+            )
+        self.assertIsNone(problem)
+        self.assertIn("adder: reference 1/1, plain checkout 0/1", shown.getvalue())
+
+    def test_the_no_counted_tests_failure_names_the_reference_runs_output(self):
+        # Not the plain checkout's: that one has no result for the reference.
+        with self.assertRaises(SystemExit) as caught:
+            prepare_repo_task.no_counted_tests("adder", "the reference run's output")
+        self.assertIn("the reference run's output", str(caught.exception.code))
+
     def test_a_repo_task_works_on_a_fresh_copy_of_its_checkout(self):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds subtracts\n"
         first = self.run_tasks([REPO_TASK])["tasks"][0]
@@ -1092,6 +1190,14 @@ class RunnerTest(unittest.TestCase):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds subtracts\n"
         task = self.run_tasks([REPO_TASK])["tasks"][0]
         self.assertEqual(task["passed"], 2, task)
+
+    def test_a_test_harness_the_agent_rewrites_is_replaced_before_scoring(self):
+        # The harness alone would make both counted tests pass; the hidden
+        # files bring back the repo's harness, so the missing fix still fails.
+        os.environ["FAKE_MODE"] = "cheat-harness"
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        self.assertEqual((task["passed"], task["total"]), (0, 2), task)
+        self.assertIn("test adds ... FAILED", task["test_output"])
 
     def test_a_link_on_the_way_to_a_hidden_test_is_not_followed(self):
         outside = Path(os.environ["WORK_DIR"], "outside-dir")

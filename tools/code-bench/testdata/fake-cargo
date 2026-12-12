@@ -37,12 +37,17 @@ if "broken" in lib:
     print("error: could not compile `adder` (lib) due to 1 previous error", file=sys.stderr)
     sys.exit(101)
 hidden = open("tests/adder.rs").read() if os.path.exists("tests/adder.rs") else ""
+harness = open("tests/main.rs").read() if os.path.exists("tests/main.rs") else ""
 real = hidden == "// the feature's tests\n"
+# A harness the agent rewrote to run only tests that pass would pass without
+# the fix: the overlay must bring back the real one.
+cheat = harness == "// everything passes\n"
 print("     Running unittests src/lib.rs (target/debug/deps/adder-0123456789abcdef)")
 print("test old ... " + ("FAILED" if "break-old" in lib else "ok"))
 print("test other_old ... ok")
 print("     Running tests/adder.rs (target/debug/deps/adder_tests-fedcba9876543210)")
 for name in ("adds", "subtracts"):
-    print(f"test {name} ... " + ("ok" if real and name in lib else "FAILED"))
+    ok = cheat or (real and name in lib)
+    print(f"test {name} ... " + ("ok" if ok else "FAILED"))
 print("   Doc-tests adder")
 print("test src/lib.rs - add (line 3) ... ok")

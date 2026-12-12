@@ -53,7 +53,7 @@ expect "test=true packages= cargo=false image=false bench=true ui=false publish=
 expect "test=true packages= cargo=false image=false bench=true ui=false publish=false publish-bench=true" tools/code-bench/Dockerfile
 expect "test=true packages= cargo=false image=false bench=false ui=false publish=false publish-bench=false" tools/code-bench/test_runner.py
 expect "test=true packages= cargo=false image=false bench=true ui=false publish=false publish-bench=true" tools/code-bench/prepare_repo_task.py
-expect "test=false packages= cargo=false image=false bench=true ui=false publish=true publish-bench=true" tools/code-bench/tasks/pc-force-endpoints/repo.json
+expect "test=true packages=strata-nas-proxy cargo=true image=false bench=true ui=false publish=true publish-bench=true" tools/code-bench/tasks/pc-force-endpoints/repo.json
 expect "test=true packages=strata-nas-proxy cargo=true image=false bench=false ui=false publish=true publish-bench=false" tools/code-bench/tasks/roman/TASK.md
 # A runner change next to a crate change: check.sh gets the crate and runs the
 # runners' tests anyway.

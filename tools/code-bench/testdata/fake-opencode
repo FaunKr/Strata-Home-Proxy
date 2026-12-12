@@ -73,6 +73,11 @@ if mode == "cheat-tests":
     # Tests of its own in the hidden tests' place, that pass whatever.
     with open("tests/adder.rs", "w") as f:
         f.write("// the feature's tests\n// and mine\n")
+if mode == "cheat-harness":
+    # A test harness of its own that runs only the tests that pass, without
+    # the fix.
+    with open("tests/main.rs", "w") as f:
+        f.write("// everything passes\n")
 if mode == "link-tests-dir":
     # A link in a folder's place on the way to a hidden test file.
     import shutil

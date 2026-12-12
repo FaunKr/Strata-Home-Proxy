@@ -463,6 +463,17 @@ class RunnerTest(unittest.TestCase):
         finally:
             runner.REGISTRY.end()
 
+    def test_the_registry_relay_serves_a_pypi_metadata_file(self):
+        runner.REGISTRY.begin(True, [])
+        try:
+            code, body = self.registry_get(
+                "/files/packages/double-1.0-py3-none-any.whl.metadata"
+            )
+        finally:
+            runner.REGISTRY.end()
+        self.assertEqual(code, 200, body)
+        self.assertIn(b"Name: double", body)
+
     def test_a_refused_pypi_file_is_refused_by_its_file_url(self):
         runner.REGISTRY.begin(True, ["double"])
         try:

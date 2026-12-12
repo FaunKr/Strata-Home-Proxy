@@ -69,6 +69,15 @@ ROUTES = {
         json.dumps({"info": {"name": FIRELOCK}, "releases": {}}),
     ),
     "/files/packages/double-1.0.tar.gz": ("application/octet-stream", "double sdist\n"),
+    "/files/packages/double-1.0-py3-none-any.whl": (
+        "application/octet-stream",
+        "double wheel\n",
+    ),
+    # PEP 658 metadata: a file URL with `.metadata` at its end.
+    "/files/packages/double-1.0-py3-none-any.whl.metadata": (
+        "text/plain",
+        "Metadata-Version: 2.1\nName: double\n",
+    ),
     "/files/packages/filelock-1.0.tar.gz": ("application/octet-stream", "filelock sdist\n"),
     "/npm/double": packument(DOUBLE),
     "/npm/double/-/double-1.0.0.tgz": ("application/octet-stream", "double tarball\n"),

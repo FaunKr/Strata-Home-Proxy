@@ -769,7 +769,7 @@ def set_firewall():
     try:
         relay_ip, relay_port = address("RELAY_ADDR")
     except ValueError as e:
-        return f"The relay address does not resolve: {e}"
+        return f"The relay address is wrong: {e}"
     api_port = int(LISTEN.rpartition(":")[2])
     for rule in firewall_rules(user.pw_uid, str(relay_ip), relay_port, api_port):
         # A restarted container may have the chain already.
@@ -1577,7 +1577,7 @@ RUNNER = Runner()
 # version, crates.io is lowercase.
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~-]*$")
 CRATE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-PYPI_ARCHIVE = re.compile(r"\.(?:whl|tar\.gz|tar\.bz2|tar\.xz|tgz|zip|egg)$")
+PYPI_ARCHIVE = re.compile(r"\.(?:whl|tar\.gz|tar\.bz2|tar\.xz|tgz|zip|egg)(?:\.metadata)?$")
 PYPI_VERSIONED = re.compile(r"^(.+?)-\d")
 
 

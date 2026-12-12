@@ -17,6 +17,6 @@
   "tests/descriptor_helpers.py",
   "tests/fork_helpers.py"
  ],
- "counted": 4,
+ "counted": 2,
  "refused_packages": ["filelock"]
 }

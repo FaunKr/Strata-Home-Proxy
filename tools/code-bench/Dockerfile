@@ -33,13 +33,19 @@ RUN python3 /build/prepare_repo_task.py /build/tasks/pc-force-endpoints - /opt/c
 # Python 3.13 for the pip repo task's lock and its venv: bookworm's own 3.11
 # does not satisfy the filelock lock's environment, and the venv created at
 # build time has to keep working in this stage.
-FROM python:3.13-slim-bookworm AS python
-FROM node:22-bookworm-slim
-COPY --from=python /usr/local /usr/local
-# git for the repo task's diff, gcc as the linker for Rust. Python, pip and
-# venv come from the stage above; the linters and the runner use them.
+FROM node:22-bookworm-slim AS node
+FROM python:3.13-slim-bookworm
+# Node 22 from its own image: the final image already has it for opencode and
+# the npm repo task's tests. Its runtime needs libstdc++6, installed below.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# git for the repo task's diff, gcc as the linker for Rust, libstdc++ for
+# node. Python, pip and venv come from the base image; the linters and the
+# runner use them.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates iptables \
+    && apt-get install -y --no-install-recommends ca-certificates iptables libstdc++6 \
         git gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=repo-task /opt/rust /opt/rust
@@ -88,8 +94,8 @@ ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
     ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
 # The two repo tasks written in Python and TypeScript (tasks/filelock,
 # tasks/ky). Their dependencies are installed here, after the linters they
-# are measured with and before `AGENT_USER` is set: the checks run as root,
-# and a run copies the checkout with its `.venv` or `node_modules` so the
+# are measured with and with AGENT_USER cleared for these checks, so they run
+# as root; a run copies the checkout with its `.venv` or `node_modules` so the
 # agent's tests need no network. The venv and node_modules stay in the image:
 # about 50 MB and 180 MB.
 COPY prepare_repo_task.py /app/

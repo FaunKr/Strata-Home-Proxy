@@ -1,0 +1,14 @@
+[package]
+name = "cronnext"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "cronnext"
+path = "src/main.rs"
+
+[profile.release]
+debug = false
+
+# A project of its own: the task folder is not a member of any workspace.
+[workspace]

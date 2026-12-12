@@ -5,8 +5,8 @@ active model solve four fixed programming tasks: three small Python tasks and
 a real feature of this repo in Rust (the *repo task*). The **extended code
 benchmark** on its own card next to it has the same model solve heavier
 tasks: two Rust bug fixes, a Python bug fix and a TypeScript feature in
-existing repositories (repo tasks) and the bookmarks HTTP service (a
-*new-repo task*). **Benchmark all models** does the same for each installed
+existing repositories (repo tasks) and four projects built from written specs
+(*new-repo tasks*). **Benchmark all models** does the same for each installed
 model in turn, on either card.
 For this a second container, `code-bench`, runs on the NAS next to the proxy:
 
@@ -173,7 +173,9 @@ started isolated) or its `node_modules/.bin/ava`. It reads cargo's
 filelock task's test command runs the test file
 the fix's commit changes; the ky task's runs ava serially on the root node
 tests and leaves out the browser test file, which needs a browser the image
-does not have.
+does not have, and one earlier test that times retries against an 800 ms
+budget: under load it fails at random, which would change the counted tests
+at image build and score a run as breaking it.
 
 The counted tests are fail-to-pass: those that fail on the unmodified
 checkout with the hidden test files laid over and pass with the reference
@@ -223,32 +225,57 @@ puts after its own prompt, asking for clean, readable code that fits the
 conventions of the codebase. A code benchmark run has no such field, so its
 prompt and results stay comparable with earlier runs.
 
-The suite's five tasks are the four repo tasks above and the bookmarks HTTP
-service below. Every extended task may use the registry relay, and each repo
+The suite's eight tasks are the four repo tasks above and four new-repo
+tasks below. Every extended task may use the registry relay, and each repo
 task names the package names its relay refuses.
+
+The new-repo tasks span the image's three languages:
+
+- `tasks/bookmarks`: a bookmarks HTTP service with Python's built-in HTTP
+  server, SQLite, validation, pagination, `ETag`s and conditional requests.
+- `tasks/access-log`: an access-log analyser CLI in Python: nginx's combined
+  format and JSON lines, filters, UTC time buckets, top lists, CSV and JSON.
+- `tasks/cache-proxy`: a caching reverse proxy in TypeScript that honours
+  `Cache-Control`, `ETag`/`If-None-Match`, `Vary`, revalidation and coalesced
+  concurrent misses.
+- `tasks/cron`: a cron expression CLI in Rust that explains an expression and
+  names its next run times in a zone across DST, reading the machine's
+  zoneinfo files.
+
+The image builds the TypeScript project with the `tsc` it already installed
+for the linters (on `PATH` as `tsc`) and the Rust one with its toolchain, and
+carries `tzdata` for the cron task's zones. Every new-repo reference is built
+and checked as user `agent` at image build, as a run builds it.
 
 `tasks/bookmarks` is the first new-repo task: `TASK.md` is the spec and names
 the build and start commands, `hidden/` holds pytest tests that drive the
-service over HTTP, and `reference/` is a working project. At image build
+service over HTTP, and `reference/` is a working project. `tasks/access-log`,
+`tasks/cache-proxy` and `tasks/cron` follow the same shape; their hidden
+tests drive the command line or HTTP interface their `TASK.md` names and
+their references are projects of several files. At image build
 `prepare_new_repo_task.py` copies the hidden tests to
-`/opt/code-bench/new-repos/bookmarks/hidden` (root's only) and checks with the
-runner's own scoring that the reference passes every hidden test and an empty
-folder passes none; otherwise the build fails. The build's copies of the
-hidden tests and the reference are deleted afterwards (`rm -rf /build`), and
-the reference only ever ran in a folder of its own, so neither stays where
-`agent` could read it. A run gets the reference from the proxy with the rest
-of the task, for the change's size.
+`/opt/code-bench/new-repos/<name>/hidden` (root's only) and checks with the
+runner's own scoring that each reference passes every hidden test and an
+empty folder passes none; otherwise the build fails. The build's copies of
+the hidden tests and the references are deleted afterwards (`rm -rf /build`),
+and each reference only ever ran in a folder of its own, so neither stays
+where `agent` could read it. A run gets the reference from the proxy with the
+rest of the task, for the change's size.
 
 During a run the folder starts empty apart from `TASK.md`; after opencode the
 hidden tests are laid over it and run with pytest, as user `agent`. The score
 is the hidden tests that pass. The tests start and stop the service themselves
 with the commands `TASK.md` names, so the model's chosen structure is its own.
+They have a limit of their own, 15 minutes by default
+(`NEW_REPO_TEST_TIMEOUT_SECS`), because each task builds its project first and
+the cron task's Rust build is a cold release build.
 
 To check a new-repo task without Docker (a new one, or after changing
 `prepare_new_repo_task.py` or the hidden tests): `python3
 tools/code-bench/prepare_new_repo_task.py tools/code-bench/tasks/<name> <empty
 folder>`. It runs the same checks as the image build, with the local pytest,
-in seconds.
+in seconds. The TypeScript task needs `tsc` on `PATH` at the version
+`lint-versions` pins, and the Rust one its toolchain.
 
 ## Benchmark all models
 
@@ -280,7 +307,8 @@ untrusted code. It does not reach:
 | the tool that scores a pip or npm repo task | the agent's `.venv`/`node_modules` is replaced with the image's own root-owned copy just before the score, so a patched `pytest`/`ava` there decides nothing; pytest runs `-I` and the task's import paths join `sys.path` only after startup, so no `sitecustomize.py` or `usercustomize.py` the agent wrote in them is imported |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
-| a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |
+| a new-repo task's reference solution | not in the image: the check runs each reference in a `mkdtemp` under `/opt/code-bench` that `prepare_new_repo_task.py` removes, and the build's copy under `/build` is deleted after the check |
+| the image's read-only tools and data the agent can use: `/usr/local/bin/tsc` and `/usr/share/zoneinfo` | root-owned and read-only for `agent`; they hold a compiler and the zones a new-repo task builds and reads, never a task's hidden tests or reference, so using them changes no score |
 | a files or new-repo task's reference solution during a run | the proxy sends it with the run, like the hidden tests; the runner holds it in memory and never writes it into a task folder |
 | keys other than the run's | the proxy creates one key per run and revokes only that one |
 | files of the runner and of other tasks | user `agent` owns only its own task folder |

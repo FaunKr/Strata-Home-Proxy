@@ -2361,26 +2361,32 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     // Every extended task gets the same limit: 45 min by default.
     assert_eq!(body["timeout_secs"], 2700, "{body}");
     let tasks = body["tasks"].as_array().unwrap();
-    assert_eq!(tasks.len(), 5, "{body}");
+    assert_eq!(tasks.len(), 8, "{body}");
+    // Four new-repo tasks, each built from its TASK.md.
+    for (task, name) in tasks[..4]
+        .iter()
+        .zip(["bookmarks", "access-log", "cache-proxy", "cron"])
+    {
+        assert_eq!(task["name"], name, "{task}");
+        assert_eq!(task["kind"], "new-repo", "{task}");
+        assert_eq!(task["repo"], name, "{task}");
+        assert_eq!(task["timeout_secs"], 2700, "{task}");
+        // The hidden tests stay in the image.
+        assert_eq!(task["files"].as_object().unwrap().len(), 1, "{task}");
+        assert!(task.get("hidden_test").is_none(), "{task}");
+        assert!(
+            task["files"]["TASK.md"].as_str().unwrap().len() > 100,
+            "{task}"
+        );
+    }
     let bookmarks = &tasks[0];
-    assert_eq!(bookmarks["name"], "bookmarks", "{bookmarks}");
-    assert_eq!(bookmarks["kind"], "new-repo", "{bookmarks}");
-    assert_eq!(bookmarks["repo"], "bookmarks", "{bookmarks}");
-    assert_eq!(bookmarks["timeout_secs"], 2700, "{bookmarks}");
     let brief = bookmarks["files"]["TASK.md"].as_str().unwrap();
     // The brief names the start command the hidden tests use.
     assert!(brief.contains("python3 server.py"), "{brief}");
-    // The hidden tests stay in the image.
-    assert_eq!(
-        bookmarks["files"].as_object().unwrap().len(),
-        1,
-        "{bookmarks}"
-    );
-    assert!(bookmarks.get("hidden_test").is_none(), "{bookmarks}");
     // Four repo tasks in existing repositories, each with its checkout in the
     // image and the same limit: two Rust bug fixes, a Python bug fix and a
     // TypeScript feature.
-    for (task, (repo, language)) in tasks[1..].iter().zip([
+    for (task, (repo, language)) in tasks[4..].iter().zip([
         ("strata-tool-call-counters", "rust"),
         ("toml-recursion-limit", "rust"),
         ("filelock", "python"),
@@ -2399,7 +2405,7 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     }
     // The card knows the tasks and their limit for the table and the dialogs.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["tasks"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!(v["tasks"].as_array().unwrap().len(), 8, "{v}");
     assert_eq!(v["tasks"][0]["name"], "bookmarks", "{v}");
     assert_eq!(v["tasks"][0]["limit_secs"], 2700, "{v}");
     // The code benchmark still sends its own four tasks.
@@ -2416,8 +2422,13 @@ async fn a_new_repo_task_sends_its_language() {
         200
     );
     let body = runner.started.lock().unwrap().first().cloned().unwrap();
-    let bookmarks = &body["tasks"][0];
-    assert_eq!(bookmarks["language"], "python", "{bookmarks}");
+    let tasks = body["tasks"].as_array().unwrap();
+    for (task, language) in tasks[..4]
+        .iter()
+        .zip(["python", "python", "typescript", "rust"])
+    {
+        assert_eq!(task["language"], language, "{task}");
+    }
 }
 
 #[tokio::test]
@@ -2439,6 +2450,115 @@ async fn a_new_repo_task_sends_its_reference_solution() {
             .contains("def "),
         "{bookmarks}"
     );
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_every_file_of_its_reference() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let tasks_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/code-bench/tasks");
+    // A project of several folders and files travels whole, not just its
+    // entry point: the size and the judge see all of it.
+    for name in ["bookmarks", "access-log", "cache-proxy", "cron"] {
+        let task = body["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} task: {body}"));
+        let mut sent: Vec<String> = task["reference"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{name} has no reference: {task}"))
+            .keys()
+            .cloned()
+            .collect();
+        sent.sort();
+        assert_eq!(
+            sent,
+            files_under(&tasks_dir.join(name).join("reference")),
+            "{name}"
+        );
+    }
+}
+
+/// Every file under `folder`, as sorted paths relative to it.
+fn files_under(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries =
+            std::fs::read_dir(&current).unwrap_or_else(|error| panic!("{current:?}: {error}"));
+        for entry in entries {
+            let path = entry.unwrap().path();
+            // prepare_new_repo_task.py leaves Python's caches out of the
+            // reference it sends.
+            if path.is_dir() {
+                if path.file_name() != Some(std::ffi::OsStr::new("__pycache__")) {
+                    pending.push(path);
+                }
+            } else if path.extension() != Some(std::ffi::OsStr::new("pyc")) {
+                found.push(
+                    path.strip_prefix(folder)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The TASK.md an extended run sends for the task `name`.
+async fn extended_brief(name: &str) -> String {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    brief_of(&body, name).to_string()
+}
+
+#[tokio::test]
+async fn the_access_log_brief_names_the_commands_the_checks_run() {
+    let brief = extended_brief("access-log").await;
+    assert!(brief.contains("python3 -m accesslog"), "{brief}");
+    assert!(brief.contains("python3 -m compileall"), "{brief}");
+}
+
+#[tokio::test]
+async fn the_cache_proxy_brief_names_the_commands_the_checks_run() {
+    let brief = extended_brief("cache-proxy").await;
+    assert!(brief.contains("tsc -p ."), "{brief}");
+    assert!(brief.contains("node dist/server.js"), "{brief}");
+}
+
+#[tokio::test]
+async fn the_cron_brief_names_the_commands_the_checks_run() {
+    let brief = extended_brief("cron").await;
+    assert!(brief.contains("cargo build --release"), "{brief}");
+    assert!(brief.contains("target/release/cronnext"), "{brief}");
+}
+
+/// The TASK.md the run body carries for the task `name`.
+fn brief_of<'a>(body: &'a Value, name: &str) -> &'a str {
+    body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} task: {body}"))["files"]["TASK.md"]
+        .as_str()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -2733,9 +2853,9 @@ async fn an_extended_run_over_all_models_brings_the_previous_model_back() {
             .status(),
         200
     );
-    // The progress names the suite's tasks: five, with the first running.
+    // The progress names the suite's tasks: eight, with the first running.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["all"]["tasks"], 5, "{v}");
+    assert_eq!(v["all"]["tasks"], 8, "{v}");
     assert!(
         page(&mut b).await["all"].is_null(),
         "the code card shows it too"

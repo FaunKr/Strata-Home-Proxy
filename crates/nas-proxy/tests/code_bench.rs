@@ -2361,26 +2361,35 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     // Every extended task gets the same limit: 45 min by default.
     assert_eq!(body["timeout_secs"], 2700, "{body}");
     let tasks = body["tasks"].as_array().unwrap();
-    assert_eq!(tasks.len(), 5, "{body}");
+    assert_eq!(tasks.len(), 8, "{body}");
+    // Four new-repo tasks, each built from its TASK.md.
+    for (task, (name, language)) in tasks[..4].iter().zip([
+        ("bookmarks", "python"),
+        ("access-log", "python"),
+        ("cache-proxy", "typescript"),
+        ("cron", "rust"),
+    ]) {
+        assert_eq!(task["name"], name, "{task}");
+        assert_eq!(task["kind"], "new-repo", "{task}");
+        assert_eq!(task["repo"], name, "{task}");
+        assert_eq!(task["language"], language, "{task}");
+        assert_eq!(task["timeout_secs"], 2700, "{task}");
+        // The hidden tests stay in the image.
+        assert_eq!(task["files"].as_object().unwrap().len(), 1, "{task}");
+        assert!(task.get("hidden_test").is_none(), "{task}");
+        assert!(
+            task["files"]["TASK.md"].as_str().unwrap().len() > 100,
+            "{task}"
+        );
+    }
     let bookmarks = &tasks[0];
-    assert_eq!(bookmarks["name"], "bookmarks", "{bookmarks}");
-    assert_eq!(bookmarks["kind"], "new-repo", "{bookmarks}");
-    assert_eq!(bookmarks["repo"], "bookmarks", "{bookmarks}");
-    assert_eq!(bookmarks["timeout_secs"], 2700, "{bookmarks}");
     let brief = bookmarks["files"]["TASK.md"].as_str().unwrap();
     // The brief names the start command the hidden tests use.
     assert!(brief.contains("python3 server.py"), "{brief}");
-    // The hidden tests stay in the image.
-    assert_eq!(
-        bookmarks["files"].as_object().unwrap().len(),
-        1,
-        "{bookmarks}"
-    );
-    assert!(bookmarks.get("hidden_test").is_none(), "{bookmarks}");
     // Four repo tasks in existing repositories, each with its checkout in the
     // image and the same limit: two Rust bug fixes, a Python bug fix and a
     // TypeScript feature.
-    for (task, (repo, language)) in tasks[1..].iter().zip([
+    for (task, (repo, language)) in tasks[4..].iter().zip([
         ("strata-tool-call-counters", "rust"),
         ("toml-recursion-limit", "rust"),
         ("filelock", "python"),
@@ -2399,7 +2408,7 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     }
     // The card knows the tasks and their limit for the table and the dialogs.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["tasks"].as_array().unwrap().len(), 5, "{v}");
+    assert_eq!(v["tasks"].as_array().unwrap().len(), 8, "{v}");
     assert_eq!(v["tasks"][0]["name"], "bookmarks", "{v}");
     assert_eq!(v["tasks"][0]["limit_secs"], 2700, "{v}");
     // The code benchmark still sends its own four tasks.
@@ -2439,6 +2448,90 @@ async fn a_new_repo_task_sends_its_reference_solution() {
             .contains("def "),
         "{bookmarks}"
     );
+}
+
+#[tokio::test]
+async fn a_new_repo_task_sends_every_file_of_its_reference() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let cache_proxy = body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["name"] == "cache-proxy")
+        .unwrap_or_else(|| panic!("no cache-proxy task: {body}"));
+    // A project of several folders and files travels whole, not just its
+    // entry point: the size and the judge see all of it.
+    for path in [
+        "src/server.ts",
+        "src/cache.ts",
+        "src/node.d.ts",
+        "tsconfig.json",
+    ] {
+        assert!(
+            cache_proxy["reference"][path].as_str().is_some(),
+            "{path} is missing from {cache_proxy}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_access_log_brief_names_the_command_the_checks_run() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let task = brief_of(&body, "access-log");
+    assert!(task.contains("python3 -m accesslog"), "{task}");
+    assert!(task.contains("python3 -m compileall"), "{task}");
+}
+
+#[tokio::test]
+async fn the_cache_proxy_brief_names_the_commands_the_checks_run() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let task = brief_of(&body, "cache-proxy");
+    assert!(task.contains("tsc -p ."), "{task}");
+    assert!(task.contains("node dist/server.js"), "{task}");
+}
+
+#[tokio::test]
+async fn the_cron_brief_names_the_commands_the_checks_run() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let body = runner.started.lock().unwrap().first().cloned().unwrap();
+    let task = brief_of(&body, "cron");
+    assert!(task.contains("cargo build --release"), "{task}");
+    assert!(task.contains("target/release/cronnext"), "{task}");
+}
+
+/// The TASK.md the run body carries for the task `name`.
+fn brief_of<'a>(body: &'a Value, name: &str) -> &'a str {
+    body["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} task: {body}"))["files"]["TASK.md"]
+        .as_str()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -2733,9 +2826,9 @@ async fn an_extended_run_over_all_models_brings_the_previous_model_back() {
             .status(),
         200
     );
-    // The progress names the suite's tasks: five, with the first running.
+    // The progress names the suite's tasks: eight, with the first running.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["all"]["tasks"], 5, "{v}");
+    assert_eq!(v["all"]["tasks"], 8, "{v}");
     assert!(
         page(&mut b).await["all"].is_null(),
         "the code card shows it too"

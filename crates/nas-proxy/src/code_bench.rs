@@ -260,7 +260,7 @@ const TASKS: [Task; 4] = [
 ];
 
 /// The extended code benchmark's tasks. Every one gets the same limit.
-const EXTENDED_TASKS: [Task; 5] = [
+const EXTENDED_TASKS: [Task; 8] = [
     Task {
         name: "bookmarks",
         title: "Bookmarks HTTP service (Python, new repo)",
@@ -271,6 +271,124 @@ const EXTENDED_TASKS: [Task; 5] = [
                 "server.py",
                 include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
             )],
+        },
+        repo_json: "",
+        limit_factor: 1,
+    },
+    Task {
+        name: "access-log",
+        title: "Access-log analyser (Python, new repo)",
+        task: include_str!("../../../tools/code-bench/tasks/access-log/TASK.md"),
+        language: "python",
+        kind: Kind::NewRepo {
+            reference: &[
+                (
+                    "accesslog/__init__.py",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/access-log/reference/accesslog/__init__.py"
+                    ),
+                ),
+                (
+                    "accesslog/__main__.py",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/access-log/reference/accesslog/__main__.py"
+                    ),
+                ),
+                (
+                    "accesslog/cli.py",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/access-log/reference/accesslog/cli.py"
+                    ),
+                ),
+                (
+                    "accesslog/records.py",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/access-log/reference/accesslog/records.py"
+                    ),
+                ),
+                (
+                    "accesslog/report.py",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/access-log/reference/accesslog/report.py"
+                    ),
+                ),
+            ],
+        },
+        repo_json: "",
+        limit_factor: 1,
+    },
+    Task {
+        name: "cache-proxy",
+        title: "Caching reverse proxy (TypeScript, new repo)",
+        task: include_str!("../../../tools/code-bench/tasks/cache-proxy/TASK.md"),
+        language: "typescript",
+        kind: Kind::NewRepo {
+            reference: &[
+                (
+                    "src/node.d.ts",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cache-proxy/reference/src/node.d.ts"
+                    ),
+                ),
+                (
+                    "src/cache.ts",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cache-proxy/reference/src/cache.ts"
+                    ),
+                ),
+                (
+                    "src/proxy.ts",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cache-proxy/reference/src/proxy.ts"
+                    ),
+                ),
+                (
+                    "src/server.ts",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cache-proxy/reference/src/server.ts"
+                    ),
+                ),
+                (
+                    "tsconfig.json",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cache-proxy/reference/tsconfig.json"
+                    ),
+                ),
+            ],
+        },
+        repo_json: "",
+        limit_factor: 1,
+    },
+    Task {
+        name: "cron",
+        title: "Cron next runs (Rust, new repo)",
+        task: include_str!("../../../tools/code-bench/tasks/cron/TASK.md"),
+        language: "rust",
+        kind: Kind::NewRepo {
+            reference: &[
+                (
+                    "Cargo.toml",
+                    include_str!("../../../tools/code-bench/tasks/cron/reference/Cargo.toml"),
+                ),
+                (
+                    "src/main.rs",
+                    include_str!("../../../tools/code-bench/tasks/cron/reference/src/main.rs"),
+                ),
+                (
+                    "src/expression.rs",
+                    include_str!(
+                        "../../../tools/code-bench/tasks/cron/reference/src/expression.rs"
+                    ),
+                ),
+                (
+                    "src/schedule.rs",
+                    include_str!("../../../tools/code-bench/tasks/cron/reference/src/schedule.rs"),
+                ),
+                (
+                    "src/tzif.rs",
+                    include_str!("../../../tools/code-bench/tasks/cron/reference/src/tzif.rs"),
+                ),
+            ],
         },
         repo_json: "",
         limit_factor: 1,

@@ -1792,6 +1792,14 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("+    return n * 2", task["diff"], task)
         self.assertEqual(task["lines_changed"], 2, task)
 
+    def test_a_new_repo_task_reports_a_reference_in_folders(self):
+        # A new-repo reference is a whole project: its files sit in folders,
+        # and its size is counted over all of them.
+        reference = {"src/server.py": "def answer():\n    return 42\n"}
+        task = self.run_tasks([dict(NEW_REPO_TASK, reference=reference)])["tasks"][0]
+        self.assertIn("diff --git a/src/server.py b/src/server.py", task["reference_diff"], task)
+        self.assertEqual(task["reference_lines_changed"], 2, task)
+
     def test_a_repo_task_reports_its_reference(self):
         task = self.run_tasks([REPO_TASK])["tasks"][0]
         self.assertIn("+adds", task["reference_diff"], task)

@@ -35,5 +35,12 @@ if grep -nE '^PIP_VERSION = "[0-9]' tools/code-bench/prepare_repo_task.py; then
 fi
 grep -q 'COPY .*pip-version' "$dockerfile" ||
   fail "the Dockerfile does not copy pip-version where prepare_repo_task.py reads it"
+# The new-repo tasks build with the image's own toolchains: the TypeScript
+# one with the tsc the linters brought, the cron one with the zones tzdata
+# names.
+grep -q 'ln -s /opt/code-bench/node_modules/.bin/tsc /usr/local/bin/tsc' "$dockerfile" ||
+  fail "the Dockerfile does not put tsc on PATH for the TypeScript task"
+grep -q 'tzdata' "$dockerfile" ||
+  fail "the Dockerfile does not carry the cron task's time zones"
 
 ((failures == 0))

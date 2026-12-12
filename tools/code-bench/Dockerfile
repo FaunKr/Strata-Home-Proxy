@@ -44,11 +44,11 @@ COPY --from=node /usr/local/include/node /usr/local/include/node
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 # git for the repo task's diff, gcc as the linker for Rust, libstdc++ for
-# node. Python, pip and venv come from the base image; the linters and the
-# runner use them.
+# node, tzdata for the new-repo cron task's zone names. Python, pip and venv
+# come from the base image; the linters and the runner use them.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates iptables libstdc++6 \
-        git gcc libc6-dev \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates iptables libstdc++6 git gcc libc6-dev tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=repo-task /opt/rust /opt/rust
 COPY --from=repo-task /opt/code-bench /opt/code-bench
@@ -94,6 +94,11 @@ RUN eslint=$(sed -n 's/^eslint=//p' /build/lint-versions) \
 ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
     TSC_BIN=/opt/code-bench/node_modules/.bin/tsc \
     ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
+# The new-repo TypeScript task's build command is `tsc -p .`, as a project of
+# its own would write it: the compiler the linters already installed is on
+# PATH for `agent` and the hidden tests, at no second version.
+RUN ln -s /opt/code-bench/node_modules/.bin/tsc /usr/local/bin/tsc \
+    && tsc --version
 # The two repo tasks written in Python and TypeScript (tasks/filelock,
 # tasks/ky). Their dependencies are installed here, after the linters they
 # are measured with. The checks run as `agent`, as a real run's do: the copy
@@ -107,15 +112,26 @@ COPY tasks/ky/repo.json /build/tasks/ky/
 RUN python3 /app/prepare_repo_task.py /build/tasks/filelock - /opt/code-bench \
     && python3 /app/prepare_repo_task.py /build/tasks/ky - /opt/code-bench \
     && rm -rf /build
-# A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
-# the runner, which checks that the reference passes every one of them and an
-# empty folder passes fewer; otherwise the build fails. The build's own copies
-# of the hidden tests and the reference go afterwards: the agent must not read
-# the reference solution, and reads the hidden tests only as the runner.
+# The new-repo tasks: their hidden tests go into the image beside the runner,
+# which checks that each reference passes every one of them and an empty
+# folder passes fewer; otherwise the build fails. The build's own copies of
+# the hidden tests and the references go afterwards: the agent must not read
+# the reference solutions, and reads the hidden tests only as the runner.
+# Their builds run as `agent`, as a run's do: Python, Node's `tsc` and the
+# Rust toolchain build them in this image.
 # One COPY per folder: a COPY of several folders copies their contents.
 COPY tasks/bookmarks/hidden /build/tasks/bookmarks/hidden/
 COPY tasks/bookmarks/reference /build/tasks/bookmarks/reference/
+COPY tasks/access-log/hidden /build/tasks/access-log/hidden/
+COPY tasks/access-log/reference /build/tasks/access-log/reference/
+COPY tasks/cache-proxy/hidden /build/tasks/cache-proxy/hidden/
+COPY tasks/cache-proxy/reference /build/tasks/cache-proxy/reference/
+COPY tasks/cron/hidden /build/tasks/cron/hidden/
+COPY tasks/cron/reference /build/tasks/cron/reference/
 RUN python3 /app/prepare_new_repo_task.py /build/tasks/bookmarks /opt/code-bench \
+    && python3 /app/prepare_new_repo_task.py /build/tasks/access-log /opt/code-bench \
+    && python3 /app/prepare_new_repo_task.py /build/tasks/cache-proxy /opt/code-bench \
+    && python3 /app/prepare_new_repo_task.py /build/tasks/cron /opt/code-bench \
     && rm -rf /build
 WORKDIR /app
 ENV LISTEN_ADDR=0.0.0.0:8096 \

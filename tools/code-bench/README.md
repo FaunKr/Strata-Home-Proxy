@@ -5,8 +5,8 @@ active model solve four fixed programming tasks: three small Python tasks and
 a real feature of this repo in Rust (the *repo task*). The **extended code
 benchmark** on its own card next to it has the same model solve heavier
 tasks: two Rust bug fixes, a Python bug fix and a TypeScript feature in
-existing repositories (repo tasks) and the bookmarks HTTP service (a
-*new-repo task*). **Benchmark all models** does the same for each installed
+existing repositories (repo tasks) and four projects built from written specs
+(*new-repo tasks*). **Benchmark all models** does the same for each installed
 model in turn, on either card.
 For this a second container, `code-bench`, runs on the NAS next to the proxy:
 
@@ -223,21 +223,42 @@ puts after its own prompt, asking for clean, readable code that fits the
 conventions of the codebase. A code benchmark run has no such field, so its
 prompt and results stay comparable with earlier runs.
 
-The suite's five tasks are the four repo tasks above and the bookmarks HTTP
-service below. Every extended task may use the registry relay, and each repo
+The suite's eight tasks are the four repo tasks above and four new-repo
+tasks below. Every extended task may use the registry relay, and each repo
 task names the package names its relay refuses.
+
+The new-repo tasks span the image's three languages:
+
+- `tasks/bookmarks`: a bookmarks HTTP service with Python's built-in HTTP
+  server, SQLite, validation, pagination, `ETag`s and conditional requests.
+- `tasks/access-log`: an access-log analyser CLI in Python: nginx's combined
+  format and JSON lines, filters, UTC time buckets, top lists, CSV and JSON.
+- `tasks/cache-proxy`: a caching reverse proxy in TypeScript that honours
+  `Cache-Control`, `ETag`/`If-None-Match`, `Vary`, revalidation and coalesced
+  concurrent misses.
+- `tasks/cron`: a cron expression CLI in Rust that explains an expression and
+  names its next run times in a zone across DST, reading the machine's
+  zoneinfo files.
+
+The image builds the TypeScript project with the `tsc` it already installed
+for the linters (on `PATH` as `tsc`) and the Rust one with its toolchain, and
+carries `tzdata` for the cron task's zones. Every new-repo reference is built
+and checked as user `agent` at image build, as a run builds it.
 
 `tasks/bookmarks` is the first new-repo task: `TASK.md` is the spec and names
 the build and start commands, `hidden/` holds pytest tests that drive the
-service over HTTP, and `reference/` is a working project. At image build
+service over HTTP, and `reference/` is a working project. `tasks/access-log`,
+`tasks/cache-proxy` and `tasks/cron` follow the same shape; their hidden
+tests drive the command line or HTTP interface their `TASK.md` names and
+their references are projects of several files. At image build
 `prepare_new_repo_task.py` copies the hidden tests to
-`/opt/code-bench/new-repos/bookmarks/hidden` (root's only) and checks with the
-runner's own scoring that the reference passes every hidden test and an empty
-folder passes none; otherwise the build fails. The build's copies of the
-hidden tests and the reference are deleted afterwards (`rm -rf /build`), and
-the reference only ever ran in a folder of its own, so neither stays where
-`agent` could read it. A run gets the reference from the proxy with the rest
-of the task, for the change's size.
+`/opt/code-bench/new-repos/<name>/hidden` (root's only) and checks with the
+runner's own scoring that each reference passes every hidden test and an
+empty folder passes none; otherwise the build fails. The build's copies of
+the hidden tests and the references are deleted afterwards (`rm -rf /build`),
+and each reference only ever ran in a folder of its own, so neither stays
+where `agent` could read it. A run gets the reference from the proxy with the
+rest of the task, for the change's size.
 
 During a run the folder starts empty apart from `TASK.md`; after opencode the
 hidden tests are laid over it and run with pytest, as user `agent`. The score
@@ -248,7 +269,8 @@ To check a new-repo task without Docker (a new one, or after changing
 `prepare_new_repo_task.py` or the hidden tests): `python3
 tools/code-bench/prepare_new_repo_task.py tools/code-bench/tasks/<name> <empty
 folder>`. It runs the same checks as the image build, with the local pytest,
-in seconds.
+in seconds. The TypeScript task needs `tsc` on `PATH` at the version
+`lint-versions` pins, and the Rust one its toolchain.
 
 ## Benchmark all models
 

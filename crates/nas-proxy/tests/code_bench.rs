@@ -2421,6 +2421,68 @@ async fn a_new_repo_task_sends_its_reference_solution() {
 }
 
 #[tokio::test]
+async fn the_extended_benchmark_marks_its_tasks_for_the_registry_relay() {
+    let (s, runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let extended = runner.started.lock().unwrap().last().cloned().unwrap();
+    let tasks = extended["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty(), "{extended}");
+    for task in tasks {
+        assert_eq!(task["registry"], true, "{task}");
+        assert!(task["refused_packages"].is_array(), "{task}");
+    }
+    assert_eq!(
+        b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+    // The code benchmark's tasks stay offline: no marker, no refused list.
+    assert_eq!(b.call("code-bench-start", &SUITE_CODE).await.status(), 200);
+    let code = runner.started.lock().unwrap().last().cloned().unwrap();
+    let tasks = code["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty(), "{code}");
+    for task in tasks {
+        assert!(task.get("registry").is_none(), "{task}");
+        assert!(task.get("refused_packages").is_none(), "{task}");
+    }
+}
+
+#[tokio::test]
+async fn a_tasks_refused_packages_reach_the_run_body_unchanged() {
+    let (s, runner) = with_runner().await;
+    // No shipped task names refused packages yet, so the test sets them.
+    s.state.code_bench.set_refused_packages(
+        "bookmarks",
+        vec!["requests".to_string(), "toml_parser".to_string()],
+    );
+    let mut b = logged_in(&s.url).await;
+    assert_eq!(
+        b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    let extended = runner.started.lock().unwrap().last().cloned().unwrap();
+    let tasks = extended["tasks"].as_array().unwrap();
+    let bookmarks = tasks
+        .iter()
+        .find(|task| task["name"] == "bookmarks")
+        .unwrap_or_else(|| panic!("no bookmarks task: {extended}"));
+    assert_eq!(
+        bookmarks["refused_packages"],
+        json!(["requests", "toml_parser"]),
+        "{extended}"
+    );
+    assert_eq!(
+        b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
+        200
+    );
+    eventually_for(Duration::from_secs(10), "key revoked", || !has_key(&s)).await;
+}
+
+#[tokio::test]
 async fn the_extended_prompt_asks_for_code_that_fits_the_codebase() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;

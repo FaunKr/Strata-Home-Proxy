@@ -85,6 +85,8 @@ RUN python3 /app/prepare_new_repo_task.py /build/tasks/bookmarks /opt/code-bench
 WORKDIR /app
 ENV LISTEN_ADDR=0.0.0.0:8096 \
     PROXY_URL=http://host.docker.internal:8080 \
+    RELAY_ADDR=127.0.0.1:8097 \
+    REGISTRY_ADDR=127.0.0.1:8098 \
     OPENCODE_DISABLE_MODELS_FETCH=1 \
     OPENCODE_DISABLE_AUTOUPDATE=1
 EXPOSE 8096

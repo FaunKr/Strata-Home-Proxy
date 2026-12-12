@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Stands in for PyPI, npm and crates.io in the runner's tests.
+
+It prints the port it listens on and serves one package from each registry,
+with the public file and tarball URLs a real registry would answer, so the
+relay has URLs to rewrite. PyPI is this server's root, as it is pypi.org's;
+npm and crates.io live under the prefixes the test configures: `/npm`,
+`/index` and `/crates`.
+
+Like a real registry (or the CDN in front of it), a request's dot segments are
+resolved first, so a relay that forwarded them would reach the package. A
+request that carries `Range` gets a 206 with a Content-Range, as a real
+registry does, so a client's whole answer proves the relay dropped the
+header.
+"""
+
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "1.0.0"
+DOUBLE = "double"
+FIRELOCK = "filelock"
+KY = "ky"
+SCOPE = "@scope/double"
+
+
+def simple_page(project):
+    return (
+        "text/html; charset=utf-8",
+        f'<!DOCTYPE html>\n<html><body>\n'
+        f'<a href="https://files.pythonhosted.org/packages/{project}-1.0.tar.gz">'
+        f"{project}-1.0.tar.gz</a>\n"
+        f"</body></html>\n",
+    )
+
+
+def packument(name):
+    return (
+        "application/json",
+        json.dumps(
+            {
+                "name": name,
+                "dist-tags": {"latest": VERSION},
+                "versions": {
+                    VERSION: {
+                        "name": name,
+                        "version": VERSION,
+                        "dist": {
+                            "tarball": f"https://registry.npmjs.org/{name}/-/{name.split('/')[-1]}-{VERSION}.tgz"
+                        },
+                    }
+                },
+            }
+        ),
+    )
+
+
+ROUTES = {
+    "/simple/double/": simple_page(DOUBLE),
+    "/simple/filelock/": simple_page(FIRELOCK),
+    # PyPI's project JSON API, which a dot segment can turn a simple path into.
+    "/pypi/double/json": (
+        "application/json",
+        json.dumps({"info": {"name": DOUBLE}, "releases": {}}),
+    ),
+    "/pypi/filelock/json": (
+        "application/json",
+        json.dumps({"info": {"name": FIRELOCK}, "releases": {}}),
+    ),
+    "/files/packages/double-1.0.tar.gz": ("application/octet-stream", "double sdist\n"),
+    "/files/packages/double-1.0-py3-none-any.whl": (
+        "application/octet-stream",
+        "double wheel\n",
+    ),
+    # PEP 658 metadata: a file URL with `.metadata` at its end.
+    "/files/packages/double-1.0-py3-none-any.whl.metadata": (
+        "text/plain",
+        "Metadata-Version: 2.1\nName: double\n",
+    ),
+    "/files/packages/filelock-1.0.tar.gz": ("application/octet-stream", "filelock sdist\n"),
+    "/npm/double": packument(DOUBLE),
+    "/npm/double/-/double-1.0.0.tgz": ("application/octet-stream", "double tarball\n"),
+    "/npm/ky": packument(KY),
+    "/npm/ky/-/ky-0.33.1.tgz": ("application/octet-stream", "ky tarball\n"),
+    "/npm/@scope/double": packument(SCOPE),
+    "/npm/@scope/double/-/double-1.0.0.tgz": (
+        "application/octet-stream",
+        "scoped tarball\n",
+    ),
+    "/index/config.json": (
+        "application/json",
+        json.dumps({"dl": "https://static.crates.io/crates", "api": "https://crates.io"}),
+    ),
+    "/index/do/ub/double": (
+        "text/plain",
+        json.dumps(
+            {
+                "name": DOUBLE,
+                "vers": VERSION,
+                "deps": [],
+                "cksum": "0" * 64,
+                "features": {},
+                "yanked": False,
+            }
+        )
+        + "\n",
+    ),
+    "/crates/double/double-1.0.0.crate": (
+        "application/octet-stream",
+        "double crate\n",
+    ),
+}
+
+
+def normalised(path):
+    """`path` with its dot segments resolved as a real registry's front end
+    resolves them; a trailing slash stays, so project pages keep theirs."""
+    parts = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(part)
+    return "/" + "/".join(parts) + ("/" if path.endswith("/") and parts else "")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def serve_route(self, head):
+        route = ROUTES.get(normalised(self.path))
+        if route is None:
+            self.send_error(404, f"fake registry has no {self.path}")
+            return
+        content_type, text = route
+        data = text.encode()
+        partial = self.headers.get("Range")
+        if partial:
+            # A real registry answers part of the object; the relay must not
+            # pass the header on, so its client gets the whole one.
+            body = data[: max(1, len(data) // 2)]
+            self.send_response(206)
+            self.send_header("content-type", content_type)
+            self.send_header("content-range", f"bytes 0-{len(body) - 1}/{len(data)}")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        self.send_response(200)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        if not head:
+            self.wfile.write(data)
+
+    def do_GET(self):
+        self.serve_route(head=False)
+
+    def do_HEAD(self):
+        self.serve_route(head=True)
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    print(server.server_port, flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

@@ -6,7 +6,7 @@
 //! proxy like any client's requests, and keeps each model's last result.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -161,6 +161,8 @@ struct Task {
     /// `typescript`, which picks the linters the runner runs.
     language: &'static str,
     kind: Kind,
+    /// Package names the registry relay refuses, such as the project's own.
+    refused_packages: &'static [&'static str],
     /// Its time limit, in multiples of the per-task limit.
     limit_factor: u32,
 }
@@ -199,6 +201,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/roman/reference/roman.py"),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     Task {
@@ -216,6 +219,7 @@ const TASKS: [Task; 4] = [
                 ),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     Task {
@@ -231,6 +235,7 @@ const TASKS: [Task; 4] = [
                 include_str!("../../../tools/code-bench/tasks/lru-cache/reference/lru-cache.py"),
             )],
         },
+        refused_packages: &[],
         limit_factor: 1,
     },
     // A change in Rust in a large codebase takes a local model far longer.
@@ -240,6 +245,7 @@ const TASKS: [Task; 4] = [
         task: include_str!("../../../tools/code-bench/tasks/pc-force-endpoints/TASK.md"),
         language: "rust",
         kind: Kind::Repo,
+        refused_packages: &[],
         limit_factor: 2,
     },
 ];
@@ -256,6 +262,7 @@ const EXTENDED_TASKS: [Task; 1] = [Task {
             include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
         )],
     },
+    refused_packages: &[],
     limit_factor: 1,
 }];
 
@@ -341,6 +348,9 @@ pub struct CodeBench {
     grades: Mutex<Vec<GradeRecord>>,
     /// The tasks the judge was asked about and has not answered yet.
     grading: Mutex<HashSet<String>>,
+    /// Refused package names a test sets per task, in place of the shipped
+    /// task's own; empty in a real run.
+    refused: Mutex<HashMap<String, Vec<String>>>,
     /// A run over all models holds the requests of other keys: true while
     /// it goes. Not kept over a restart, so a restarted proxy holds no one.
     holding: watch::Sender<bool>,
@@ -405,6 +415,7 @@ impl CodeBench {
             judge_timeouts: Mutex::new(JudgeTimeouts::default()),
             grades: Mutex::new(grades),
             grading: Mutex::new(HashSet::new()),
+            refused: Mutex::new(HashMap::new()),
             holding: watch::Sender::new(false),
         };
         for (suite, changed) in [
@@ -462,6 +473,24 @@ impl CodeBench {
 
     fn judge_timeouts(&self) -> JudgeTimeouts {
         *self.judge_timeouts.lock().unwrap()
+    }
+
+    /// Sets the package names a task's registry relay refuses, so a test can
+    /// send a non-empty list while no shipped task names one yet.
+    pub fn set_refused_packages(&self, task: &str, names: Vec<String>) {
+        self.refused.lock().unwrap().insert(task.to_string(), names);
+    }
+
+    /// A task's refused package names: what a test set for it, else the
+    /// shipped list.
+    fn refused_packages(&self, task: &Task) -> Vec<String> {
+        if let Some(names) = self.refused.lock().unwrap().get(task.name) {
+            return names.clone();
+        }
+        task.refused_packages
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect()
     }
 
     /// Whether a run is on its way or going, single or over all models, in
@@ -1341,6 +1370,12 @@ async fn post_run(
                     task["files"] = json!({"TASK.md": t.task});
                     task["reference"] = reference_json(reference);
                 }
+            }
+            if suite == Suite::Extended {
+                // Only extended tasks may use the registry relay, and each
+                // names the packages it refuses.
+                task["registry"] = json!(true);
+                task["refused_packages"] = json!(state.code_bench.refused_packages(t));
             }
             task
         })

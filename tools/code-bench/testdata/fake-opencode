@@ -9,8 +9,15 @@ if sys.argv[1:] == ["--version"]:
 # The fake's own record, in a generated folder that is no part of a change.
 os.makedirs("target", exist_ok=True)
 with open("target/fake-args.json", "w") as f:
+    cargo_home = os.environ.get("CARGO_HOME")
+    try:
+        cargo_config = open(os.path.join(cargo_home, "config.toml")).read()
+    except (TypeError, OSError):
+        cargo_config = None
     json.dump({"args": sys.argv[1:], "config": json.load(open("opencode.json")), "uid": os.getuid(),
-               "cargo_home": os.environ.get("CARGO_HOME")}, f)
+               "cargo_home": cargo_home, "cargo_config": cargo_config,
+               "env": {name: os.environ.get(name) for name in
+                       ("PIP_INDEX_URL", "PIP_TRUSTED_HOST", "NPM_CONFIG_REGISTRY")}}, f)
 mode = os.environ.get("FAKE_MODE", "")
 if mode == "background":
     # Like an agent's `server &`: a child that keeps opencode's output open.

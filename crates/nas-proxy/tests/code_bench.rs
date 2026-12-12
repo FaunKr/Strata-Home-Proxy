@@ -2501,36 +2501,35 @@ async fn a_tasks_refused_packages_reach_the_run_body_unchanged() {
 }
 
 #[tokio::test]
-async fn the_toml_repo_task_refuses_its_own_crates() {
+async fn the_extended_repo_tasks_refuse_the_packages_their_repo_json_names() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
     assert_eq!(
         b.call("code-bench-start", &SUITE_EXTENDED).await.status(),
         200
     );
-    let extended = runner.started.lock().unwrap().last().cloned().unwrap();
-    let toml = extended["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|task| task["name"] == "toml-recursion-limit")
-        .unwrap_or_else(|| panic!("no toml task: {extended}"));
-    // Every crate the repository publishes, so a newer release cannot hand
-    // the agent the parser fix.
-    assert_eq!(
-        toml["refused_packages"],
-        json!([
-            "toml",
-            "toml_parser",
-            "toml_edit",
-            "toml_datetime",
-            "toml_writer",
-            "serde_spanned",
-            "serde_toml",
-        ]),
-        "{extended}"
-    );
-    assert_eq!(toml["registry"], true, "{toml}");
+    let body = runner.started.lock().unwrap().last().cloned().unwrap();
+    let mut checked = 0;
+    for task in body["tasks"].as_array().unwrap() {
+        if task["kind"] != "repo" {
+            continue;
+        }
+        let name = task["name"].as_str().unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/code-bench/tasks")
+            .join(name);
+        let text = std::fs::read_to_string(folder.join("repo.json"))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let spec: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // The list the runner is given is the one the image builds the task
+        // from, not a copy that can drift.
+        assert_eq!(
+            task["refused_packages"], spec["refused_packages"],
+            "{name}: {task}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 2, "the extended suite's two repo tasks");
     assert_eq!(
         b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
         200

@@ -27,6 +27,5 @@ What we need:
   last value read.
 
 To see it: scrape the metrics endpoint with any API key and look for the two
-names; today they are absent. The proxy's integration tests for metrics
-(`cargo test -p strata-nas-proxy --test integration metrics::`) pass today
-without either counter.
+names; today they are absent. The proxy's tests (`cargo test -p
+strata-nas-proxy`) pass today without either counter.

@@ -68,7 +68,7 @@ answers and both refusals under `crates/pc-protocol/tests/samples/`
   stopping and starting Strata, running and cancelling jobs.
 - `crates/pc-protocol/src/status.rs`, `crates/pc-protocol/src/lib.rs`.
 - Tests to follow: `crates/pc-agent/tests/agent.rs`, `strata.rs`,
-  `update.rs`, `strata_models.rs` (the samples test), and
+  `update.rs`, `strata_models.rs`, and
   `crates/pc-protocol/tests/samples.rs`. They use a faked platform and Strata
   (`crates/pc-agent/tests/common`).
 
@@ -78,9 +78,7 @@ answers and both refusals under `crates/pc-protocol/tests/samples/`
 cargo test --offline -p strata-pc-agent -p strata-pc-protocol
 ```
 
-There is no network; all crates are vendored. The tests that score this task
-are the real ones of the feature and replace the test files named above, so
-keep the names above exact.
+There is no network; all crates are vendored.
 
 All tests must pass at the end: the ones that were in the repo before you
 started as well as the ones you add. Run the whole command above, not only

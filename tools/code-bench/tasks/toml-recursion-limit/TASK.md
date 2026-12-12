@@ -16,11 +16,8 @@ What we need:
   the keys beyond it.
 - A dotted key within the limit parses exactly as before, and the next
   key/value pair or table starts its own key depth.
-- The parser's snapshot tests record the old answers for the dotted-key cases
-  at and over the limit; their expected output changes with the fix.
 
 To see it: parse `a.b = 1` with a recursion limit of 0. Today it parses
 without an error; it should report the recursion-depth error, as a nested
-value at a limit of 0 does. The parser's own snapshot tests
-(`cargo test -p toml_parser --test testsuite parse_document::`) show the
-dotted-key cases at and over the limit today.
+value at a limit of 0 does. The parser's tests (`cargo test -p toml_parser`)
+show the dotted-key cases at and over the limit today.

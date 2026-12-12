@@ -138,9 +138,13 @@ issue #428) and `tasks/toml-recursion-limit` (toml-rs/toml at 686780b).
 
 Its `repo.json` names the git URL, the commit range of the reference change
 (one commit or several, from the first to the last review fix), the test
-command, the language and, optionally, the files that are laid over as hidden
-tests; without that list they are the files the range adds or changes in a
-`tests` folder. The checkout, its vendored crates and its test lists are made
+command, the language, the number of counted tests it expects (`counted`) and,
+optionally, the files that are laid over as hidden tests; without that list
+they are the files the range adds or changes in a `tests` folder. The hidden
+list is self-contained: it holds the test modules, their harness
+(`tests/main.rs`, `tests/common/mod.rs`) and fixtures, so an agent's edit to
+the test wiring is replaced before scoring. The build fails when the computed
+counted tests are not the number `counted` pins. The checkout, its vendored crates and its test lists are made
 at image build by `prepare_repo_task.py`: it clones the URL at the pinned
 commits, puts the tree before the range into
 `/opt/code-bench/repos/<name>/checkout` as one fresh commit without history,
@@ -157,9 +161,11 @@ which passes on the plain checkout and fails once the hidden expected files
 are laid over. A test that passed on the plain checkout stays out when the
 hidden test files stop its test binary from building there, because they use
 code the change adds: it is an earlier test, not one the change makes pass.
-The build fails unless the reference passes every counted test and breaks
-none, and the untouched checkout passes fewer. An earlier test the reference
-removes or renames is not a test it breaks.
+After `task.json` exists, the build scores a fresh copy of the reference
+again against the stored list, and the plain checkout, printing both counts.
+It fails unless the reference passes every counted test and breaks none, and
+the untouched checkout passes fewer. An earlier test the reference removes or
+renames is not a test it breaks.
 
 To check a repo task without Docker (a new one, or after changing
 `prepare_repo_task.py`): `python3 tools/code-bench/prepare_repo_task.py
@@ -240,6 +246,8 @@ untrusted code. It does not reach:
 | the runner's API (cancelling or starting runs) | user `agent`, the firewall rejects the API port |
 | the NAS, the home network, the internet, the proxy's web UI | the firewall rejects everything but the `/v1` relay, Docker's DNS and loopback; the `/v1` relay forwards only `/v1/*` |
 | the repo task's real commit | no internet; the checkout has no history |
+| a repo task's checkout under `/opt/code-bench/repos/<name>/checkout` | the starting tree only, the same one a run copies into the agent's folder; the `hidden/`, `task.json` and `reference.diff` next to it are root's only (700/600) |
+| a repo task's dependency sources under `/opt/code-bench/vendor/<name>` | world-readable by design, since cargo reads them as `agent`, and they hold only the crates the task depends on, never the task's own package or the reference change: no task's fix is there |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |

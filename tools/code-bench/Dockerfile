@@ -19,7 +19,8 @@ RUN apt-get update \
 RUN rustup component add clippy
 COPY runner.py prepare_repo_task.py /build/
 # One COPY per task: a COPY of several folders copies their contents, not the
-# folders. Each task's repo.json names its URL, commit range and hidden files.
+# folders. Each task's repo.json names its URL, commit range, hidden files and
+# counted tests.
 COPY tasks/pc-force-endpoints/repo.json /build/tasks/pc-force-endpoints/
 COPY tasks/strata-tool-call-counters/repo.json /build/tasks/strata-tool-call-counters/
 COPY tasks/toml-recursion-limit/repo.json /build/tasks/toml-recursion-limit/

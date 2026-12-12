@@ -2,5 +2,19 @@
  "url": "https://github.com/FaunKr/Strata-Home-Proxy.git",
  "range": ["5732419d8ecfade460ae1e253f7f97db21c00472", "5732419d8ecfade460ae1e253f7f97db21c00472"],
  "language": "rust",
- "command": ["test", "--offline", "--no-fail-fast", "-p", "strata-pc-agent", "-p", "strata-pc-protocol"]
+ "command": ["test", "--offline", "--no-fail-fast", "-p", "strata-pc-agent", "-p", "strata-pc-protocol"],
+ "hidden": [
+  "crates/pc-agent/tests/agent.rs",
+  "crates/pc-agent/tests/common/mod.rs",
+  "crates/pc-agent/tests/strata.rs",
+  "crates/pc-agent/tests/strata_models.rs",
+  "crates/pc-agent/tests/update.rs",
+  "crates/pc-protocol/tests/samples.rs",
+  "crates/pc-protocol/tests/samples/sleep-force-refused.json",
+  "crates/pc-protocol/tests/samples/sleep-force.json",
+  "crates/pc-protocol/tests/samples/strata-kill-refused.json",
+  "crates/pc-protocol/tests/samples/strata-kill.json"
+ ],
+ "counted": 13,
+ "refused_packages": []
 }

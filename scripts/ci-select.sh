@@ -78,7 +78,9 @@ while IFS= read -r path; do
     # The code benchmark: the proxy embeds its tasks (include_str!), check.sh
     # runs the runner's tests; its image holds the runner and the repo task,
     # built from repo.json by prepare_repo_task.py.
-    tools/code-bench/tasks/*/repo.json) bench=true publish_bench=true ;;
+    # The proxy embeds each repo task's repo.json for the names its registry
+    # relay refuses (include_str!); the runner's image builds the task from it.
+    tools/code-bench/tasks/*/repo.json) packages+=(strata-nas-proxy); bench=true; publish_bench=true ;;
     # A new-repo task's hidden tests score runs, and every task's reference is
     # checked when the image is built; the proxy embeds the reference solutions
     # it sends with a run.

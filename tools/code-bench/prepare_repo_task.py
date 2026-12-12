@@ -23,10 +23,13 @@ second argument is `-`) this writes <out>/repos/<name>/:
               against
 
 The vendored crates go to <out>/vendor/<name>. Then it checks the task with
-the runner's own scoring and real cargo: the range's own change scores all
-counted tests and breaks none, the untouched checkout scores fewer.
-Otherwise it fails, and so does the image build. hidden/, task.json and
-reference.diff are for root only, so the agent cannot read what scores it.
+the runner's own scoring and real cargo: after task.json exists, a fresh copy
+of the reference is scored again against the stored counted list, and the
+plain checkout too; both counts are printed. The range's own change must
+score all counted tests and break none, and the untouched checkout fewer.
+repo.json also pins how many counted tests the task has: another number fails
+the build. hidden/, task.json and reference.diff are for root only, so the
+agent cannot read what scores it.
 
 Some fixes change tests rather than add them (snapshot files, say). So the
 counted set is fail-to-pass: a test counts when it does not pass on the
@@ -223,14 +226,13 @@ def main(task_dir, clone, out):
 
     # The range's own change with the hidden tests over it: what full marks
     # look like, as a run is scored.
-    def reference(copy):
-        git(copy, "apply", "--whitespace=nowarn", "-", stdin=change_of(clone, base, last))
-        lay_over(clone, last, paths, copy)
-
-    after, after_output = tests_with(folder, out, name, reference, command)
+    after, after_output = tests_with(
+        folder, out, name, reference(clone, base, last), command, hidden=True
+    )
     counted = counted_tests(after, before_plain, before_hidden)
     if not counted:
-        sys.exit(f"{name}: the range adds no test that fails before and passes after:\n{output[-4000:]}")
+        no_counted_tests(name, after_output)
+    check_count(name, spec, counted)
     # An earlier test the range removes or renames is no test the range breaks:
     # only those that still exist with the reference count as before.
     before_ok = {k for k, v in before_plain.items() if v == "ok"} | {
@@ -245,7 +247,7 @@ def main(task_dir, clone, out):
     )
     broken = sorted(k for k in passing_before if after.get(k) != "ok")
     if failing or broken:
-        sys.exit(f"{name}: the range itself fails {failing + broken}:\n{output[-4000:]}")
+        sys.exit(f"{name}: the range itself fails {failing + broken}:\n{after_output[-4000:]}")
 
     task_file = os.path.join(root, "task.json")
     with open(task_file, "w", encoding="utf-8") as f:
@@ -267,26 +269,69 @@ def main(task_dir, clone, out):
         f.write(change_of(clone, base, last).decode("utf-8", "replace"))
     os.chmod(reference_file, 0o600)
 
-    # The runner's own scoring, with real cargo: the range's change scores
-    # full marks and breaks nothing, the untouched checkout passes fewer.
-    task = {
-        "counted": counted,
-        "passing_before": passing_before,
-    }
-    full, _, broken = runner.repo_score(task, after)
-    if full != len(counted) or broken:
+    # The runner's own scoring on a fresh copy, after task.json exists: the
+    # gates before it read `after`, which `counted` came from, so they cannot
+    # fail. This scoring reads the stored list, in a folder of its own, and
+    # prints both it and what the untouched checkout scores.
+    with open(task_file, encoding="utf-8") as f:
+        stored = json.load(f)
+    reference_results, reference_output = tests_with(
+        folder, out, name, reference(clone, base, last), command, hidden=True
+    )
+    problem = check_scores(name, stored, reference_results, before_hidden)
+    if problem:
         os.remove(task_file)
-        sys.exit(f"{name}: the runner scores the change {full}/{len(counted)}, broken {broken}:\n{after_output}")
-    untouched, _, _ = runner.repo_score(task, before_hidden)
-    if untouched >= len(counted):
-        os.remove(task_file)
-        sys.exit(f"{name}: the untouched checkout already passes all {len(counted)} counted tests")
+        sys.exit(f"{problem}:\n{reference_output[-4000:]}")
 
     # Only the runner (root) reads what scores the agent's work.
     os.chmod(os.path.join(root, "hidden"), 0o700)
     os.chmod(task_file, 0o600)
-    print(f"{name}: {len(counted)} counted tests ({untouched} pass untouched), "
-          f"{len(passing_before)} passing before, {len(paths)} hidden files")
+    print(f"{name}: {len(passing_before)} passing before, "
+          f"{len(paths)} hidden files")
+
+
+def reference(clone, base, last):
+    """The range's own change, to apply to a fresh copy of the checkout."""
+    change = change_of(clone, base, last)
+
+    def prepare(copy):
+        git(copy, "apply", "--whitespace=nowarn", "-", stdin=change)
+
+    return prepare
+
+
+def no_counted_tests(name, after_output):
+    """The build stops when the range makes no test pass that the checkout
+    fails, naming the reference run's output."""
+    sys.exit(
+        f"{name}: the range adds no test that fails before and passes after:\n"
+        f"{after_output[-4000:]}"
+    )
+
+
+def check_count(name, spec, counted):
+    """repo.json pins how many counted tests the task has: another number
+    stops the build, so a test tree that changed is noticed."""
+    pinned = spec.get("counted")
+    if not isinstance(pinned, int) or isinstance(pinned, bool) or len(counted) != pinned:
+        sys.exit(
+            f"{name}: counted {len(counted)} tests, repo.json pins {pinned!r}: {counted}"
+        )
+
+
+def check_scores(name, task, reference_results, plain_results):
+    """The gates after task.json, with the stored counted list: a fresh copy
+    of the reference scores every counted test and breaks none, and the
+    untouched checkout scores fewer. Both counts are printed; what went wrong,
+    or None."""
+    full, total, broken = runner.repo_score(task, reference_results)
+    plain, _, _ = runner.repo_score(task, plain_results)
+    print(f"{name}: reference {full}/{total}, plain checkout {plain}/{total}")
+    if full != total or broken:
+        return f"{name}: the reference scores {full}/{total}, broken {broken}"
+    if plain >= total:
+        return f"{name}: the untouched checkout already passes all {total} counted tests"
+    return None
 
 
 def change_of(clone, base, commit):

@@ -24,5 +24,16 @@ fi
 if grep -nE '(ruff|eslint|typescript)[@=][0-9]' "$dockerfile"; then
   fail "the Dockerfile writes a linter version of its own"
 fi
+# The pip a pip repo task's venv is upgraded to: one pin, read by
+# prepare_repo_task.py, so the image and a local run agree.
+pip_version=$(sed -n '1p' tools/code-bench/pip-version)
+[[ $pip_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "pip has no version in pip-version: '$pip_version'"
+grep -q 'pip-version' tools/code-bench/prepare_repo_task.py ||
+  fail "prepare_repo_task.py does not read pip-version"
+if grep -nE '^PIP_VERSION = "[0-9]' tools/code-bench/prepare_repo_task.py; then
+  fail "prepare_repo_task.py writes a pip version of its own"
+fi
+grep -q 'COPY .*pip-version' "$dockerfile" ||
+  fail "the Dockerfile does not copy pip-version where prepare_repo_task.py reads it"
 
 ((failures == 0))

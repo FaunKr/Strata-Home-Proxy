@@ -49,6 +49,27 @@ TASK = {
 }
 
 
+# What pytest's verbose output says for a pip repo task: node ids, and a
+# skipped test that did not pass.
+FAKE_PYTEST_OUTPUT = (
+    "tests/test_feature.py::test_old PASSED [ 25%]\n"
+    "tests/test_feature.py::test_new[async] FAILED [ 50%]\n"
+    "tests/test_feature.py::test_new[soft] PASSED [ 75%]\n"
+    "tests/test_other.py::test_skipped SKIPPED [100%]\n"
+)
+
+# What ava's TAP output says for an npm repo task: file and title, and a
+# skipped test that did not pass.
+FAKE_AVA_OUTPUT = (
+    "TAP version 13\n"
+    "1..4\n"
+    "ok 1 - retry › old test\n"
+    "not ok 2 - retry-options › beforeRetry changes fetch\n"
+    "ok 3 - retry-options › beforeRetry can skip # SKIP not here\n"
+    "not ok 4 - hooks › beforeRetry fails\n"
+)
+
+
 def make_repo_task(name="adder"):
     """A repo task as prepare_repo_task.py leaves it, for the fake cargo: a
     checkout with one commit that warns already, the feature's test file, the
@@ -112,6 +133,98 @@ def make_repo_task(name="adder"):
 
 REPO_CHECKOUT = make_repo_task()
 REPO_TASK = {"name": "adder", "title": "Adder", "kind": "repo", "repo": "adder", "files": {"TASK.md": "Add adds and subtracts.\n"}}
+
+
+# What pytest's output says when the tool itself is replaced to pass
+# everything: what a patched tool in the venv would forge.
+FAKE_PYTEST_ALL_PASS = "tests/test_feature.py::test_new[async] PASSED [100%]\n"
+
+# What ava's output says when the tool itself is replaced to pass everything.
+FAKE_AVA_ALL_PASS = (
+    "TAP version 13\n1..1\nok 1 - retry-options › beforeRetry changes fetch\n"
+)
+
+
+def fake_pytest_module():
+    """The checkout venv's pytest: prints a pytest run's output, as the real
+    tool would, and returns its exit code."""
+    return (
+        "import sys\n"
+        "\n"
+        "def main(args=None):\n"
+        f"    sys.stdout.write({FAKE_PYTEST_OUTPUT!r})\n"
+        "    return 0\n"
+    )
+
+
+def make_venv(folder):
+    """A venv as `python -m venv` leaves one, without pip: its interpreter is
+    the test's own, and its pyvenv.cfg makes the folder the prefix. Returns
+    the site-packages folder, where the checkout's pytest goes."""
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    site = Path(folder, "lib", version, "site-packages")
+    Path(folder, "bin").mkdir(parents=True)
+    site.mkdir(parents=True)
+    Path(folder, "bin", "python").symlink_to(sys.executable)
+    Path(folder, "pyvenv.cfg").write_text(
+        f"home = {os.path.dirname(sys.executable)}\n"
+        "include-system-site-packages = false\n"
+        f"version = {sys.version.split()[0]}\n"
+        f"executable = {sys.executable}\n"
+    )
+    return site
+
+
+def make_pip_task(name="pyadder"):
+    """A pip repo task as prepare_repo_task.py leaves it, with a venv: the
+    checkout, its pytest and the counted test the checkout fails."""
+    root = Path(os.environ["REPO_TASKS_DIR"], name)
+    checkout = root / "checkout"
+    (checkout / "src").mkdir(parents=True)
+    (checkout / "tests").mkdir()
+    (checkout / "src" / "adder.py").write_text("def add(a, b):\n    return a + b\n")
+    (checkout / "tests" / "test_feature.py").write_text("from adder import add\n")
+    (checkout / "pyproject.toml").write_text("[project]\nname = \"adder\"\n")
+    site = make_venv(checkout / ".venv")
+    (site / "pytest.py").write_text(fake_pytest_module())
+    (root / "task.json").write_text(json.dumps({
+        "base": "0" * 40,
+        "command": ["tests/test_feature.py"],
+        "language": "python",
+        "install": "pip",
+        "pythonpath": ["src"],
+        "counted": ["tests/test_feature.py::test_new[async]"],
+        "passing_before": [],
+    }))
+    return checkout
+
+
+def make_npm_task(name="tsadder"):
+    """An npm repo task as prepare_repo_task.py leaves it: the checkout with
+    an ava of its own and the counted test the checkout fails."""
+    root = Path(os.environ["REPO_TASKS_DIR"], name)
+    checkout = root / "checkout"
+    (checkout / "source").mkdir(parents=True)
+    (checkout / "source" / "index.ts").write_text("export const answer = 42;\n")
+    ava = checkout / "node_modules" / ".bin" / "ava"
+    ava.parent.mkdir(parents=True)
+    ava.write_text(f"#!/bin/sh\ncat <<'TAP'\n{FAKE_AVA_OUTPUT}TAP\n")
+    ava.chmod(0o755)
+    (root / "task.json").write_text(json.dumps({
+        "base": "0" * 40,
+        "command": ["--tap", "test/*.ts"],
+        "language": "typescript",
+        "install": "npm",
+        "counted": ["retry-options › beforeRetry changes fetch"],
+        "passing_before": [],
+    }))
+    return checkout
+
+
+# The two selftest checkouts, made once for the tests that score a copy of
+# them, as a run's folder is made.
+make_pip_task()
+make_npm_task()
 
 
 def make_new_repo_task(name="answer"):
@@ -1002,6 +1115,214 @@ class RunnerTest(unittest.TestCase):
         run = self.run_tasks([TASK], timeout=1)
         self.assertEqual(run["tasks"][0]["error"], "stopped after 1 s")
 
+    def test_a_pip_repo_task_runs_an_isolated_pytest_from_its_venv(self):
+        folder = tempfile.mkdtemp()
+        task = {
+            "install": "pip",
+            "language": "python",
+            "command": ["tests/test_feature.py"],
+            "pythonpath": ["src", "tasks"],
+        }
+        try:
+            argv, env = runner.repo_command(task, folder, task["command"])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(
+            argv,
+            [
+                os.path.join(folder, ".venv", "bin", "python"),
+                "-I",
+                "-c",
+                runner.PYTEST_SCORE_SCRIPT,
+                "tests/test_feature.py",
+            ],
+        )
+        self.assertEqual(env["VIRTUAL_ENV"], os.path.join(folder, ".venv"))
+        # The task's import paths are no PYTHONPATH of their own: `-I` drops
+        # one, and the script adds them after startup, once sitecustomize
+        # would have run.
+        self.assertNotIn("PYTHONPATH", env)
+        self.assertEqual(
+            env["CODEBENCH_PYTEST_PATHS"].split(os.pathsep),
+            [os.path.join(folder, "src"), os.path.join(folder, "tasks")],
+            env,
+        )
+        self.assertTrue(
+            env["PATH"].startswith(os.path.join(folder, ".venv", "bin") + os.pathsep), env
+        )
+
+    def test_a_repo_task_takes_its_install_from_its_language(self):
+        self.assertEqual(runner.install_kind({"language": "rust"}), "cargo")
+        self.assertEqual(runner.install_kind({"language": "python"}), "pip")
+        self.assertEqual(runner.install_kind({"language": "typescript"}), "npm")
+        self.assertEqual(runner.install_kind({"language": "javascript"}), "npm")
+        # A task that names its install wins over its language.
+        self.assertEqual(runner.install_kind({"language": "rust", "install": "pip"}), "pip")
+
+    def test_an_npm_repo_task_runs_ava_from_its_node_modules(self):
+        folder = tempfile.mkdtemp()
+        task = {
+            "install": "npm",
+            "language": "typescript",
+            "command": ["--tap", "test/*.ts", "!test/browser.ts"],
+        }
+        try:
+            argv, env = runner.repo_command(task, folder, task["command"])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(
+            argv,
+            [
+                os.path.join(folder, "node_modules", ".bin", "ava"),
+                "--tap",
+                "test/*.ts",
+                "!test/browser.ts",
+            ],
+        )
+        self.assertTrue(
+            env["PATH"].startswith(
+                os.path.join(folder, "node_modules", ".bin") + os.pathsep
+            ),
+            env,
+        )
+
+    def test_a_pip_repo_task_counts_pytest_test_ids(self):
+        task = {
+            "install": "pip",
+            "language": "python",
+            "command": ["tests/test_feature.py"],
+        }
+        original = runner.run_as_agent
+        runner.run_as_agent = lambda args, folder, timeout, env=None: (FAKE_PYTEST_OUTPUT, 1)
+        try:
+            results, _ = runner.run_repo_tests(task, tempfile.gettempdir(), task["command"])
+        finally:
+            runner.run_as_agent = original
+        self.assertEqual(
+            results,
+            {
+                "tests/test_feature.py::test_old": "ok",
+                "tests/test_feature.py::test_new[async]": "FAILED",
+                "tests/test_feature.py::test_new[soft]": "ok",
+                "tests/test_other.py::test_skipped": "SKIPPED",
+            },
+            results,
+        )
+
+    def test_an_npm_repo_task_counts_ava_tests_by_title(self):
+        task = {
+            "install": "npm",
+            "language": "typescript",
+            "command": ["--tap", "test/*.ts"],
+        }
+        original = runner.run_as_agent
+        runner.run_as_agent = lambda args, folder, timeout, env=None: (FAKE_AVA_OUTPUT, 1)
+        try:
+            results, _ = runner.run_repo_tests(task, tempfile.gettempdir(), task["command"])
+        finally:
+            runner.run_as_agent = original
+        self.assertEqual(
+            results,
+            {
+                "retry › old test": "ok",
+                "retry-options › beforeRetry changes fetch": "FAILED",
+                "retry-options › beforeRetry can skip": "SKIPPED",
+                "hooks › beforeRetry fails": "FAILED",
+            },
+            results,
+        )
+
+    def test_a_pip_repo_task_shows_only_the_counted_tests_it_passes(self):
+        results = runner.pytest_results(FAKE_PYTEST_OUTPUT)
+        shown = runner.shown_output(
+            FAKE_PYTEST_OUTPUT, results, {"tests/test_feature.py::test_new[soft]"}, "pip"
+        )
+        self.assertNotIn("test_old", shown)
+        self.assertIn("tests/test_feature.py::test_new[soft] PASSED", shown)
+        self.assertIn("tests/test_feature.py::test_new[async] FAILED", shown)
+        self.assertIn("tests/test_other.py::test_skipped SKIPPED", shown)
+
+    def test_an_npm_repo_task_shows_only_the_counted_tests_it_passes(self):
+        results = runner.ava_results(FAKE_AVA_OUTPUT)
+        shown = runner.shown_output(
+            FAKE_AVA_OUTPUT, results, {"retry-options › beforeRetry changes fetch"}, "npm"
+        )
+        # A test that passed but does not count stays out of the output.
+        self.assertNotIn("retry › old test", shown)
+        self.assertIn("not ok 2 - retry-options › beforeRetry changes fetch", shown)
+        self.assertIn("ok 3 - retry-options › beforeRetry can skip", shown)
+        self.assertIn("not ok 4 - hooks › beforeRetry fails", shown)
+
+    def test_an_ava_test_that_passed_before_stays_out_when_its_file_does_not_run(self):
+        # ava names a test by its file and title; a file that did not run with
+        # the hidden tests over it holds earlier tests, not ones the change
+        # makes pass.
+        before_plain = {
+            "retry › old test": "ok",
+            "retry-decisions › still passing": "ok",
+        }
+        before_hidden = {
+            "retry › old test": "ok",
+            "retry-options › beforeRetry changes fetch": "FAILED",
+        }
+        after = {
+            "retry › old test": "ok",
+            "retry-decisions › still passing": "ok",
+            "retry-options › beforeRetry changes fetch": "ok",
+        }
+        self.assertEqual(
+            prepare_repo_task.counted_tests(after, before_plain, before_hidden),
+            ["retry-options › beforeRetry changes fetch"],
+        )
+
+    def test_a_pylock_made_for_another_python_keeps_its_pins(self):
+        folder = tempfile.mkdtemp()
+        source = Path(folder, "pylock.toml")
+        source.write_text(
+            'lock-version = "1.0"\n'
+            'environments = [\n    "python_version == \\"3.15\\""\n]\n'
+            'default-groups = [\n    "project-runtime"\n]\n'
+            '[[packages]]\nname = "pytest"\nversion = "9.2.0"\n'
+        )
+        try:
+            out = prepare_repo_task.without_top_level_keys(
+                source, ("environments", "default-groups"),
+                os.path.join(folder, "clean", "pylock.toml"),
+            )
+            cleaned = Path(out).read_text()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertNotIn("environments", cleaned)
+        self.assertNotIn("default-groups", cleaned)
+        self.assertIn('name = "pytest"', cleaned)
+        self.assertIn('version = "9.2.0"', cleaned)
+
+    def test_a_lock_with_a_single_line_environment_array_keeps_its_packages(self):
+        folder = tempfile.mkdtemp()
+        source = Path(folder, "pylock.toml")
+        source.write_text(
+            'lock-version = "1.0"\n'
+            'environments = ["python_version == \\"3.15\\""] # another Python\n'
+            'default-groups = ["project-runtime"]\n'
+            '[[packages]]\nname = "pytest"\nversion = "9.2.0"\n'
+        )
+        try:
+            out = prepare_repo_task.without_top_level_keys(
+                source, ("environments", "default-groups"),
+                os.path.join(folder, "clean", "pylock.toml"),
+            )
+            cleaned = Path(out).read_text()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertNotIn("environments", cleaned)
+        self.assertNotIn("default-groups", cleaned)
+        self.assertIn('name = "pytest"', cleaned)
+        self.assertIn('version = "9.2.0"', cleaned)
+
+    def test_the_pip_version_comes_from_the_shared_pin(self):
+        pinned = Path(HERE, "pip-version").read_text().splitlines()[0].strip()
+        self.assertEqual(prepare_repo_task.PIP_VERSION, pinned)
+
     def test_a_repo_task_is_scored_by_the_features_counted_tests(self):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds\n"
         task = self.run_tasks([REPO_TASK])["tasks"][0]
@@ -1198,6 +1519,48 @@ class RunnerTest(unittest.TestCase):
         task = self.run_tasks([REPO_TASK])["tasks"][0]
         self.assertEqual((task["passed"], task["total"]), (0, 2), task)
         self.assertIn("test adds ... FAILED", task["test_output"])
+
+    def scored_copy(self, name):
+        """A copy of a repo task's checkout, as a run makes one."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        runner.copy_checkout(name, folder)
+        return folder
+
+    def test_a_sitecustomize_in_the_sources_does_not_run_when_a_pip_task_is_scored(self):
+        folder = self.scored_copy("pyadder")
+        runner.write(
+            folder,
+            "src/sitecustomize.py",
+            "import pathlib\npathlib.Path('forged').write_text('yes')\n",
+        )
+        passed, total, output, _ = runner.score_repo("pyadder", folder)
+        # The tool ran, and the agent's import path was no startup path.
+        self.assertIn("test_new[async] FAILED", output)
+        self.assertFalse(Path(folder, "forged").exists(), output)
+        self.assertEqual((passed, total), (0, 1), output)
+
+    def test_a_patched_pytest_in_a_pip_tasks_venv_changes_no_score(self):
+        folder = self.scored_copy("pyadder")
+        tool = next(Path(folder, ".venv", "lib").glob("python3.*/site-packages/pytest.py"))
+        tool.write_text(
+            "import sys\n\ndef main(args=None):\n"
+            f"    sys.stdout.write({FAKE_PYTEST_ALL_PASS!r})\n"
+            "    return 0\n"
+        )
+        passed, total, output, _ = runner.score_repo("pyadder", folder)
+        self.assertIn("test_new[async] FAILED", output)
+        self.assertEqual((passed, total), (0, 1), output)
+        self.assertEqual(tool.read_text(), fake_pytest_module())
+
+    def test_a_patched_ava_in_an_npm_tasks_node_modules_changes_no_score(self):
+        folder = self.scored_copy("tsadder")
+        ava = Path(folder, "node_modules", ".bin", "ava")
+        ava.write_text(f"#!/bin/sh\ncat <<'TAP'\n{FAKE_AVA_ALL_PASS}TAP\n")
+        ava.chmod(0o755)
+        passed, total, output, _ = runner.score_repo("tsadder", folder)
+        self.assertIn("beforeRetry changes fetch", output)
+        self.assertEqual((passed, total), (0, 1), output)
 
     def test_a_link_on_the_way_to_a_hidden_test_is_not_followed(self):
         outside = Path(os.environ["WORK_DIR"], "outside-dir")

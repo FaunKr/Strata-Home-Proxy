@@ -1,0 +1,22 @@
+{
+ "url": "https://github.com/tox-dev/filelock.git",
+ "commit": "b894b171ded8498d0fddb0760804c7aa042d7b93",
+ "language": "python",
+ "install": "pip",
+ "pip_group": "test",
+ "pythonpath": ["src", "tasks"],
+ "command": ["-v", "--color=no", "-p", "no:cacheprovider", "tests/async_lock/test_finalization.py"],
+ "hidden": [
+  "tasks/capabilities.py",
+  "tests/__init__.py",
+  "tests/async_lock/__init__.py",
+  "tests/async_lock/conftest.py",
+  "tests/async_lock/test_finalization.py",
+  "tests/capability_marks.py",
+  "tests/conftest.py",
+  "tests/descriptor_helpers.py",
+  "tests/fork_helpers.py"
+ ],
+ "counted": 2,
+ "refused_packages": ["filelock"]
+}

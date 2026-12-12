@@ -12,12 +12,12 @@
 # which keeps the image smaller; a run builds with the same settings.
 FROM rust:1.97-bookworm AS repo-task
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # `cargo clippy` measures the repo tasks' warnings; the image's rustup profile
 # is minimal, so the component has to come in before the toolchain is copied.
 RUN rustup component add clippy
-COPY runner.py prepare_repo_task.py /build/
+COPY runner.py prepare_repo_task.py pip-version /build/
 # One COPY per task: a COPY of several folders copies their contents, not the
 # folders. Each task's repo.json names its URL, commit range, hidden files and
 # counted tests.
@@ -30,11 +30,24 @@ RUN python3 /build/prepare_repo_task.py /build/tasks/pc-force-endpoints - /opt/c
     && rm -rf /build \
     && cp -a "$(rustc --print sysroot)" /opt/rust
 
-FROM node:22-bookworm-slim
-# git for the repo task's diff, gcc as the linker for Rust, pip to install the
-# pytest version `pytest-version` pins (Debian's package is another).
+# Python 3.13 for the pip repo task's lock and its venv: bookworm's own 3.11
+# does not satisfy the filelock lock's environment, and the venv created at
+# build time has to keep working in this stage.
+FROM node:22-bookworm-slim AS node
+FROM python:3.13-slim-bookworm
+# Node 22 from its own image: the final image already has it for opencode and
+# the npm repo task's tests. Its runtime needs libstdc++6, installed below.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# Node's own headers, for a package that builds a native addon against them.
+COPY --from=node /usr/local/include/node /usr/local/include/node
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# git for the repo task's diff, gcc as the linker for Rust, libstdc++ for
+# node. Python, pip and venv come from the base image; the linters and the
+# runner use them.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python-is-python3 python3-pip ca-certificates iptables \
+    && apt-get install -y --no-install-recommends ca-certificates iptables libstdc++6 \
         git gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=repo-task /opt/rust /opt/rust
@@ -81,6 +94,19 @@ RUN eslint=$(sed -n 's/^eslint=//p' /build/lint-versions) \
 ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
     TSC_BIN=/opt/code-bench/node_modules/.bin/tsc \
     ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
+# The two repo tasks written in Python and TypeScript (tasks/filelock,
+# tasks/ky). Their dependencies are installed here, after the linters they
+# are measured with. The checks run as `agent`, as a real run's do: the copy
+# each one works in is handed to the agent (AGENT_USER=agent, set above), and
+# the checks need no network because a run copies the checkout with its
+# `.venv` or `node_modules`. The venv and node_modules stay in the image:
+# about 50 MB and 180 MB.
+COPY prepare_repo_task.py pip-version /app/
+COPY tasks/filelock/repo.json /build/tasks/filelock/
+COPY tasks/ky/repo.json /build/tasks/ky/
+RUN python3 /app/prepare_repo_task.py /build/tasks/filelock - /opt/code-bench \
+    && python3 /app/prepare_repo_task.py /build/tasks/ky - /opt/code-bench \
+    && rm -rf /build
 # A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
 # the runner, which checks that the reference passes every one of them and an
 # empty folder passes fewer; otherwise the build fails. The build's own copies

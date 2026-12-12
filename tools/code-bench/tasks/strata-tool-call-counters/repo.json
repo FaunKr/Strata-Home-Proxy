@@ -1,0 +1,11 @@
+{
+ "url": "https://github.com/FaunKr/Strata-Home-Proxy.git",
+ "range": ["7fba71ac8ea1a237cca90f2d55da14b179ed8289", "0e0da478170acc521ae34adcc97fdf268390b414"],
+ "language": "rust",
+ "command": ["test", "--offline", "--no-fail-fast", "-p", "strata-nas-proxy", "--test", "integration", "metrics::"],
+ "hidden": [
+  "crates/nas-proxy/tests/common/mod.rs",
+  "crates/nas-proxy/tests/fixtures/strata-metrics-llamacpp.prom",
+  "crates/nas-proxy/tests/metrics.rs"
+ ]
+}

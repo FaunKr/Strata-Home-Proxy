@@ -1,5 +1,6 @@
 {
- "commit": "5732419d8ecfade460ae1e253f7f97db21c00472",
+ "url": "https://github.com/FaunKr/Strata-Home-Proxy.git",
+ "range": ["5732419d8ecfade460ae1e253f7f97db21c00472", "5732419d8ecfade460ae1e253f7f97db21c00472"],
  "language": "rust",
  "command": ["test", "--offline", "--no-fail-fast", "-p", "strata-pc-agent", "-p", "strata-pc-protocol"]
 }

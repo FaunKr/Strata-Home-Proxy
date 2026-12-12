@@ -1077,6 +1077,43 @@ class RunnerTest(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
         self.assertIn("timed out", str(caught.exception.code))
 
+    def test_a_repo_task_counts_tests_that_fail_before_and_pass_with_the_reference(self):
+        # A snapshot test passes on the plain checkout (old expected files),
+        # fails with the hidden expected files laid over and passes with the
+        # reference; a new test fails before too. Both count; a test that
+        # passed before the hidden tests, and still passes, does not.
+        before_plain = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "ok",
+        }
+        before_hidden = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "FAILED",
+            "testsuite::parse::new": "FAILED",
+        }
+        after = {
+            "testsuite::parse::old": "ok",
+            "testsuite::parse::snapshot": "ok",
+            "testsuite::parse::new": "ok",
+            "testsuite::parse::still_failing": "FAILED",
+        }
+        self.assertEqual(
+            prepare_repo_task.counted_tests(after, before_plain, before_hidden),
+            ["testsuite::parse::new", "testsuite::parse::snapshot"],
+        )
+
+    def test_tests_that_passed_on_the_checkout_stay_out_when_the_overlay_does_not_build(self):
+        # The hidden test files need the change's own API, so no test binary
+        # builds on the checkout: the checkout's earlier tests must not count
+        # as tests the change makes pass.
+        before_plain = {"agent::old": "ok", "agent::other_old": "ok"}
+        before_hidden = {}
+        after = {"agent::old": "ok", "agent::other_old": "ok", "agent::forced": "ok"}
+        self.assertEqual(
+            prepare_repo_task.counted_tests(after, before_plain, before_hidden),
+            ["agent::forced"],
+        )
+
     def test_a_repo_task_works_on_a_fresh_copy_of_its_checkout(self):
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds subtracts\n"
         first = self.run_tasks([REPO_TASK])["tasks"][0]

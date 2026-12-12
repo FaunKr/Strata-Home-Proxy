@@ -4,8 +4,9 @@ The **Run code benchmark** button under Strata → Version & benchmark has the
 active model solve four fixed programming tasks: three small Python tasks and
 a real feature of this repo in Rust (the *repo task*). The **extended code
 benchmark** on its own card next to it has the same model solve heavier
-tasks, at first the bookmarks HTTP service (a *new-repo task*). **Benchmark
-all models** does the same for each installed model in turn, on either card.
+tasks: two Rust bug fixes in existing repositories (repo tasks) and the
+bookmarks HTTP service (a *new-repo task*). **Benchmark all models** does the
+same for each installed model in turn, on either card.
 For this a second container, `code-bench`, runs on the NAS next to the proxy:
 
 - `runner.py` accepts a run from the proxy (`POST /runs`), lets `opencode run`
@@ -48,9 +49,11 @@ For this a second container, `code-bench`, runs on the NAS next to the proxy:
   deadline, per-read timeout, answer size and request cap it bounds, and
   rewrites their file and tarball URLs to itself. pip, npm and cargo in the
   task folder point at it. Every other package of PyPI, npm and crates.io is
-  mirrored; the list of refused names comes with the repo tasks (#462/#463). A
-  request for a refused package answers 403 with a body naming the package as
-  not available in this benchmark.
+  mirrored; each extended repo task names the package names it refuses. The
+  toml task refuses every crate toml-rs publishes (`toml`, `toml_parser`,
+  `toml_edit`, `toml_datetime`, `toml_writer`, `serde_spanned`, `serde_toml`);
+  the other tasks refuse none. A request for a refused package answers 403
+  with a body naming the package as not available in this benchmark.
 - Before each run and on each request to `/health` the runner checks that it
   really is the proxy that answers under `PROXY_URL` (its login page, which
   never wakes the PC). If another service answers there, or none, it refuses
@@ -97,7 +100,7 @@ ratio is what the card shows as "1.8× reference". Test files (a `tests` or
 (`Cargo.lock`, `package-lock.json`, `yarn.lock`, …) and generated files
 (`target/`, `node_modules/`, `dist/`, `*.min.js`, …) are left out.
 
-`reference_diff` is the reference itself: a repo task's own commit, or the
+`reference_diff` is the reference itself: a repo task's commit range, or the
 files of a files or new-repo task (`tasks/<name>/reference/`), shown as a
 change against an empty folder. A files or new-repo task's reference solution
 comes with the run, so the image holds no copy of it; a repo task's is
@@ -127,33 +130,56 @@ suite runs and names it.
 
 ## The repo task
 
-`tasks/pc-force-endpoints` is the commit "PC service: forced sleep and forced
-Strata restart endpoints" (`repo.json`). At image build `prepare_repo_task.py`
-puts this repo as it was before the commit into
-`/opt/code-bench/repos/pc-force-endpoints/checkout` as one fresh commit
-without history, vendors the crates to `/opt/code-bench/vendor`, sets cargo
-offline and prebuilds the tests; the Rust toolchain sits in `/opt/rust`. It
-takes the commit's test files as the hidden tests and counts the tests the
-commit added. The build fails unless the commit's own change passes all
-counted tests and breaks none, and the untouched checkout passes fewer.
+A repo task is a change in an existing repository. The code benchmark's is
+`tasks/pc-force-endpoints`, the commit "PC service: forced sleep and forced
+Strata restart endpoints". The extended suite adds
+`tasks/strata-tool-call-counters` (this repo, the range 7fba71a^..0e0da47,
+issue #428) and `tasks/toml-recursion-limit` (toml-rs/toml at 686780b).
+
+Its `repo.json` names the git URL, the commit range of the reference change
+(one commit or several, from the first to the last review fix), the test
+command, the language and, optionally, the files that are laid over as hidden
+tests; without that list they are the files the range adds or changes in a
+`tests` folder. The checkout, its vendored crates and its test lists are made
+at image build by `prepare_repo_task.py`: it clones the URL at the pinned
+commits, puts the tree before the range into
+`/opt/code-bench/repos/<name>/checkout` as one fresh commit without history,
+vendors the locked dependencies to `/opt/code-bench/vendor/<name>`, sets
+cargo offline and prebuilds the test binaries. The Rust toolchain sits in
+`/opt/rust`. The prebuilt target carries no debug info and no incremental
+build data, and a run builds with the same settings: the image stays smaller,
+and a run builds only what the agent changed.
+
+The counted tests are fail-to-pass: those that fail on the unmodified
+checkout with the hidden test files laid over and pass with the reference
+change. That includes a test whose expected snapshot the change updates,
+which passes on the plain checkout and fails once the hidden expected files
+are laid over. A test that passed on the plain checkout stays out when the
+hidden test files stop its test binary from building there, because they use
+code the change adds: it is an earlier test, not one the change makes pass.
+The build fails unless the reference passes every counted test and breaks
+none, and the untouched checkout passes fewer. An earlier test the reference
+removes or renames is not a test it breaks.
 
 To check a repo task without Docker (a new one, or after changing
 `prepare_repo_task.py`): `python3 tools/code-bench/prepare_repo_task.py
 tools/code-bench/tasks/<name> . <empty folder>` in a clone that has the
-commit. It runs the same checks as the image build, with the local Rust
-toolchain, in about 2 minutes.
+commit, or with `-` in place of the clone to clone the task's own URL. It
+runs the same checks as the image build, with the local Rust toolchain, in a
+few minutes.
 
 A run copies the checkout into the task folder; opencode gets only
 `TASK.md`, which the proxy sends. Afterwards the runner records the diff
 against the checkout (what the agent committed included), lays the hidden
-test files over the folder and runs `cargo test`. The score is the counted
-tests that pass; tests that passed on the checkout and fail now are listed as
-broken. The image also keeps what the checkout warns already (`task.json`)
-and the commit's own change (`reference.diff`, root's only): a run charges
-only the warnings the change adds, and shows its size against the reference.
-Code that does not build scores 0 with the compiler's output. cargo's home is
-the task's own (`target/cargo-home`), so nothing reaches the next run. The
-proxy gives this task twice the limit of the others.
+test files over the folder and runs the test command. The score is the
+counted tests that pass; tests that passed on the checkout and fail now are
+listed as broken. The image also keeps what the checkout warns already
+(`task.json`) and the reference change (`reference.diff`, root's only): a run
+charges only the warnings the change adds, and shows its size against the
+reference. Code that does not build scores 0 with the compiler's output.
+cargo's home is the task's own (`target/cargo-home`), so nothing reaches the
+next run. The proxy gives the code benchmark's repo task twice the limit of
+the others.
 
 ## The extended code benchmark
 
@@ -163,6 +189,10 @@ extended run body carries one extra field, `prompt`: a sentence the runner
 puts after its own prompt, asking for clean, readable code that fits the
 conventions of the codebase. A code benchmark run has no such field, so its
 prompt and results stay comparable with earlier runs.
+
+The suite's three tasks so far are the two Rust repo tasks above and the
+bookmarks HTTP service below. Every extended task may use the registry relay,
+and each repo task names the package names its relay refuses.
 
 `tasks/bookmarks` is the first new-repo task: `TASK.md` is the spec and names
 the build and start commands, `hidden/` holds pytest tests that drive the
@@ -219,7 +249,7 @@ untrusted code. It does not reach:
 | the scoring | hidden tests only after opencode, `python -I`, a process group of their own; writing without following symlinks (`O_NOFOLLOW`); marker only from stdout |
 | processes outliving the task | opencode's process group ends with opencode, the tests' after scoring |
 | a task's config reaching root's files or another task's folder | the linters run as `agent`, in a process group of their own, on the task folder; their versions come from `lint-versions` |
-| the repo task's real fix on a registry | the run body's marker, `RegistryState.allowed()`, the canonical-path check and the exact-name refusal: only a marked task gets the relay, a path must have its registry's canonical shape, and the package name derived from it must not be one the task refuses (403, naming the package). Every other package of PyPI, npm and crates.io is mirrored; the refused names come with the repo tasks (#462/#463) |
+| the repo task's real fix on a registry | the run body's marker, `RegistryState.allowed()`, the canonical-path check and the exact-name refusal: only a marked task gets the relay, a path must have its registry's canonical shape, and the package name derived from it must not be one the task refuses (403, naming the package). Every other package of PyPI, npm and crates.io is mirrored; each extended repo task names the refused names, and the toml task refuses every crate toml-rs publishes |
 | the judge's key | the proxy calls the judge itself and never tells the runner about it: no judge field in the run body, and the relay forwards only `/v1` with the run's own key |
 
 Known gap: the code under test runs in the test run's process and can print a

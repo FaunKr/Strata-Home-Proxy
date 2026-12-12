@@ -9,11 +9,12 @@ The proxy asks for the state until the run has ended.
 A task is of one of three kinds. A *files* task brings its files and its
 hidden Python tests along. A *repo* task names a checkout baked into the
 image (REPO_TASKS_DIR, see prepare_repo_task.py): opencode works in a fresh
-copy of it, then the real feature's test files are laid over the copy and
-cargo's test run scores the tests the feature added. A *new-repo* task
-builds a project from TASK.md: its hidden pytest tests (NEW_REPO_TASKS_DIR,
-see prepare_new_repo_task.py) drive the build and start commands TASK.md
-names, black-box over the interface.
+copy of it, then the task's hidden test files are laid over the copy and
+cargo's test run scores the counted tests, those that fail on the checkout
+with the hidden tests laid over and pass with the reference change. A
+*new-repo* task builds a project from TASK.md: its hidden pytest tests
+(NEW_REPO_TASKS_DIR, see prepare_new_repo_task.py) drive the build and start
+commands TASK.md names, black-box over the interface.
 
   GET  /health               {"opencode": "<version>", "problem": <why runs can't start, or null>}
   POST /runs                 starts a run; 409 while one runs
@@ -50,6 +51,16 @@ PROXY_URL = os.environ.get("PROXY_URL", "http://host.docker.internal:8080").rstr
 OPENCODE = os.environ.get("OPENCODE_BIN", "opencode")
 PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
 CARGO = os.environ.get("CARGO_BIN", "cargo")
+# Every cargo build of a repo task, at image prep and in a run: no debug info
+# and no incremental builds. The prebuilt target is the bigger part of the
+# image, and a run and its checkout must build with the same settings, or the
+# prebuilt artifacts do not match and everything is built again.
+CARGO_BUILD_ENV = {
+    "CARGO_TERM_COLOR": "never",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+}
 # The linters every task's change is measured with, at the versions the image
 # pins (tools/code-bench/lint-versions): ruff's default rules, clippy's default
 # lints and ESLint's recommended rules plus tsc --strict.
@@ -1304,7 +1315,7 @@ def repo_task(repo):
 
 def repo_reference(repo):
     """A repo task's reference change, as prepare_repo_task.py left it: the
-    feature's own commit, for the size against the agent's change."""
+    range's own change, for the size against the agent's change."""
     try:
         with open(os.path.join(REPO_TASKS_DIR, repo, "reference.diff"), encoding="utf-8") as f:
             return f.read()
@@ -1322,8 +1333,13 @@ def copy_checkout(repo, folder):
 def cargo_env(folder):
     """cargo's settings for a repo task: a CARGO_HOME of the task's own in its
     target folder (ignored by git, gone with the folder), so nothing an agent
-    leaves there reaches the next run."""
-    return {"CARGO_HOME": os.path.join(folder, "target", "cargo-home"), "CARGO_TERM_COLOR": "never"}
+    leaves there reaches the next run, and the build settings the image
+    prebuilt with, so its artifacts match."""
+    return {
+        "CARGO_HOME": os.path.join(folder, "target", "cargo-home"),
+        "CARGO_TERM_COLOR": "never",
+        **CARGO_BUILD_ENV,
+    }
 
 
 def run_as_agent(args, folder, timeout, env=None):
@@ -1381,7 +1397,7 @@ def repo_diff(repo, folder):
 
 
 def hidden_files(repo):
-    """The feature's test files, by path in the checkout."""
+    """The task's hidden test files, by path in the checkout."""
     root = os.path.join(REPO_TASKS_DIR, repo, "hidden")
     files = {}
     for dirpath, _, names in os.walk(root):
@@ -1425,27 +1441,47 @@ def shown_output(output, results, counted):
 
 
 def score_repo(repo, folder):
-    """How many of the feature's tests pass, out of how many, cargo's output
+    """How many of the counted tests pass, out of how many, cargo's output
     and the tests that passed on the checkout and fail now."""
     task = repo_task(repo)
     counted = list(task["counted"])
+    results, output = repo_results(repo, folder)
+    if not results:
+        # Nothing ran: it does not build. The compiler's errors explain why.
+        return 0, len(counted), output[-MAX_OUTPUT_CHARS:], []
+    passed, total, broken = repo_score(task, results)
+    return passed, total, shown_output(output, results, set(counted)), broken
+
+
+def repo_results(repo, folder, command=None):
+    """Each test's outcome with the task's hidden test files laid over the
+    folder, as a run is scored, and cargo's output; no result when they do not
+    build or cannot be put in place. Without `command`, the task's own."""
     try:
         for path, text in hidden_files(repo).items():
             write(folder, path, text)
     except OSError as e:
-        return 0, len(counted), f"The hidden tests could not be put in place: {e}", []
-    output, code = run_as_agent([CARGO] + task["command"], folder, REPO_TEST_TIMEOUT, cargo_env(folder))
-    results = cargo_results(output)
+        return {}, f"The hidden tests could not be put in place: {e}"
+    output, code = run_as_agent(
+        [CARGO] + (command or repo_task(repo)["command"]),
+        folder,
+        REPO_TEST_TIMEOUT,
+        cargo_env(folder),
+    )
     if code is None:
         output += f"\nThe tests took longer than {limit_text(REPO_TEST_TIMEOUT)}."
-    if not results:
-        # Nothing ran: it does not build. The compiler's errors explain why.
-        return 0, len(counted), output[-MAX_OUTPUT_CHARS:], []
+    return cargo_results(output), output
+
+
+def repo_score(task, results):
+    """How many of a repo task's counted tests `results` pass, out of how
+    many, and the tests that passed on the checkout and fail now."""
+    counted = list(task["counted"])
     passed = sum(1 for name in counted if results.get(name) == "ok")
     broken = sorted(
         name for name in task["passing_before"] if name not in counted and results.get(name) != "ok"
     )
-    return passed, len(counted), shown_output(output, results, set(counted)), broken
+    return passed, len(counted), broken
 
 
 def files_map(value):

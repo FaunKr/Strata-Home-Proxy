@@ -1,27 +1,39 @@
 #!/usr/bin/env python3
 """Builds a repo task of the code benchmark from a real commit, at image build.
 
-  prepare_repo_task.py <task folder> <clone> <out>
+  prepare_repo_task.py <task folder> <clone|-> <out>
 
-The task folder (tasks/<name>) has repo.json: the feature's commit and the
-test command. From the clone this writes <out>/repos/<name>/:
+The task folder (tasks/<name>) has repo.json: the project's git URL, the
+commit range of the reference change and the test command, optionally the
+hidden test files and the language. From the clone (or from the URL, when the
+second argument is `-`) this writes <out>/repos/<name>/:
 
-  checkout/   the tree before the commit as a single fresh commit, crates
+  checkout/   the tree before the range as a single fresh commit, crates
               vendored, cargo offline, the test binaries prebuilt
-  hidden/     the commit's test files, laid over the agent's work to score it
+  hidden/     the test files laid over the agent's work to score it: the ones
+              repo.json names, else the files the range adds or changes under
+              a tests folder
   task.json   the base commit, the command, the language, the counted tests
-              (those the commit added), the tests that pass on the checkout
-              and the warnings the checkout already has, by the lint of the
+              (those that fail on the checkout with the hidden tests laid over
+              and pass with the reference), the tests that pass on the
+              checkout and the warnings it already has, by the lint of the
               packages the command scores; a lint that fails or times out
               fails the build
-  reference.diff  the commit's own change, which a run's size is measured
+  reference.diff  the range's own change, which a run's size is measured
               against
 
-The vendored crates go to <out>/vendor. Then it checks the task with the
-runner's own scoring and real cargo: the commit's own change scores all
+The vendored crates go to <out>/vendor/<name>. Then it checks the task with
+the runner's own scoring and real cargo: the range's own change scores all
 counted tests and breaks none, the untouched checkout scores fewer.
 Otherwise it fails, and so does the image build. hidden/, task.json and
 reference.diff are for root only, so the agent cannot read what scores it.
+
+Some fixes change tests rather than add them (snapshot files, say). So the
+counted set is fail-to-pass: a test counts when it does not pass on the
+checkout with the hidden tests laid over and passes with the reference. A
+test that passed on the plain checkout stays out when the hidden tests stop
+its test binary from building there (they need code the range adds): it is an
+earlier test, not one the change makes pass.
 """
 
 import json
@@ -55,7 +67,7 @@ def cargo_test(folder, command):
     done = subprocess.run(
         [CARGO, *command],
         cwd=folder,
-        env=dict(os.environ, CARGO_TERM_COLOR="never"),
+        env=dict(os.environ, **runner.CARGO_BUILD_ENV),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -79,10 +91,35 @@ def baseline_warnings(name, folder, language, command):
         sys.exit(f"{name}: the checkout's lint fails: {e}")
 
 
-def hidden_paths(clone, commit):
-    """The files the commit added or changed under a tests folder."""
-    names = git(clone, "diff", "--name-only", "--diff-filter=AM", f"{commit}^", commit).decode().split("\n")
-    return sorted(n for n in names if n and "tests" in n.split("/")[:-1])
+def range_ends(spec):
+    """The first and last commit of the reference change: repo.json's range,
+    or its single commit."""
+    if "range" in spec:
+        first, last = spec["range"]
+    else:
+        first = last = spec["commit"]
+    return first, last
+
+
+def hidden_paths(clone, first, last, spec, name):
+    """The files laid over the checkout as hidden tests: those repo.json
+    names, else the files the range adds or changes under a tests folder.
+    Every one must exist at the range's last commit."""
+    paths = spec.get("hidden")
+    if paths is None:
+        names = (
+            git(clone, "diff", "--name-only", "--diff-filter=AM", f"{first}^", last)
+            .decode()
+            .split("\n")
+        )
+        paths = sorted(n for n in names if n and "tests" in n.split("/")[:-1])
+    paths = sorted(paths)
+    for path in paths:
+        try:
+            git(clone, "cat-file", "-e", f"{last}:{path}")
+        except subprocess.CalledProcessError:
+            sys.exit(f"{name}: hidden file {path} is not at {last}")
+    return paths
 
 
 def lay_over(clone, commit, paths, folder):
@@ -93,10 +130,10 @@ def lay_over(clone, commit, paths, folder):
             f.write(git(clone, "show", f"{commit}:{path}"))
 
 
-def checkout(clone, commit, folder, vendor):
-    """The tree before the commit as one fresh commit; returns its id."""
+def checkout(clone, base, folder, vendor):
+    """The tree at `base` as one fresh commit; returns its id."""
     os.makedirs(folder)
-    tree = git(clone, "archive", "--format=tar", f"{commit}^")
+    tree = git(clone, "archive", "--format=tar", base)
     subprocess.run(["tar", "-x", "-C", folder], input=tree, check=True)
     # The crates from the image, never the internet.
     sources = subprocess.run(
@@ -114,55 +151,107 @@ def checkout(clone, commit, folder, vendor):
         f.write("\n[net]\noffline = true\n")
     git(folder, "init", "-q", "-b", "main")
     git(folder, "add", "-A")
-    git(folder, "commit", "-q", "-m", "The repo before the feature")
+    git(folder, "commit", "-q", "-m", "The repo before the change")
     return git(folder, "rev-parse", "HEAD").decode().strip()
+
+
+def counted_tests(after, before_plain, before_hidden):
+    """The fail-to-pass tests: they do not pass on the checkout with the
+    hidden tests laid over and pass with the reference. A test that passed on
+    the plain checkout stays out when its test binary did not build under the
+    hidden tests, since the overlay then hides only that they were tests of
+    the checkout already."""
+    before_ok = {name for name, result in before_hidden.items() if result == "ok"}
+    ran = {name.split("::", 1)[0] for name in before_hidden}
+    earlier = {
+        name
+        for name, result in before_plain.items()
+        if result == "ok" and name.split("::", 1)[0] not in ran
+    }
+    return sorted(
+        name
+        for name, result in after.items()
+        if result == "ok" and name not in before_ok and name not in earlier
+    )
+
+
+def clone_url(spec, name):
+    """The task's repository at its pinned commits, in a folder of its own."""
+    url = spec.get("url")
+    if not url:
+        sys.exit(f"{name}: repo.json names no url (pass a clone instead of `-`)")
+    folder = tempfile.mkdtemp(prefix=f"code-bench-{name}-clone-")
+    subprocess.run(
+        ["git", "clone", "--quiet", "--filter=blob:none", url, folder], check=True
+    )
+    return folder
 
 
 def main(task_dir, clone, out):
     with open(os.path.join(task_dir, "repo.json"), encoding="utf-8") as f:
         spec = json.load(f)
     name = os.path.basename(os.path.normpath(task_dir))
-    commit, command = spec["commit"], spec["command"]
+    first, last = range_ends(spec)
+    base = git(clone, "rev-parse", f"{first}^").decode().strip()
+    command = spec["command"]
     language = spec.get("language")
     root = os.path.join(out, "repos", name)
     folder = os.path.join(root, "checkout")
-    base = checkout(clone, commit, folder, os.path.join(out, "vendor"))
+    vendor = os.path.join(out, "vendor", name)
+    # The runner's own scoring reads the checkout from here, as at a run.
+    runner.REPO_TASKS_DIR = os.path.join(out, "repos")
+    base_id = checkout(clone, base, folder, vendor)
 
     # Builds the test binaries, so a run only builds what the agent changed.
-    before, output = cargo_test(folder, command)
-    if not before:
+    before_plain, output = cargo_test(folder, command)
+    if not before_plain:
         sys.exit(f"{name}: the checkout's tests do not run:\n{output[-4000:]}")
-    passing_before = sorted(k for k, v in before.items() if v == "ok")
     # What the checkout warns already, by the task's own linter rules: a
     # change is charged only the warnings beyond these. A lint that fails or
     # times out stops the build.
     warnings = baseline_warnings(name, folder, language, command)
 
-    paths = hidden_paths(clone, commit)
-    lay_over(clone, commit, paths, os.path.join(root, "hidden"))
+    paths = hidden_paths(clone, first, last, spec, name)
+    lay_over(clone, last, paths, os.path.join(root, "hidden"))
 
-    # The commit's own change: what full marks look like.
-    reference = os.path.join(out, "reference")
-    shutil.copytree(folder, reference, symlinks=True)
-    try:
-        change = git(clone, "diff", "--binary", f"{commit}^", commit)
-        git(reference, "apply", "--whitespace=nowarn", "-", stdin=change)
-        after, output = cargo_test(reference, command)
-    finally:
-        shutil.rmtree(reference)
-    counted = sorted(k for k, v in after.items() if v == "ok" and k not in before)
+    # The checkout with the hidden tests laid over, scored the way a run is:
+    # what must fail for a counted test and what the starting point passes.
+    # A test binary they cannot build on the checkout leaves no result; the
+    # test is then not known to fail, and counted_tests keeps the checkout's
+    # earlier tests out.
+    before_hidden, _ = tests_with(folder, out, name, None, command, hidden=True)
+
+    # The range's own change with the hidden tests over it: what full marks
+    # look like, as a run is scored.
+    def reference(copy):
+        git(copy, "apply", "--whitespace=nowarn", "-", stdin=change_of(clone, base, last))
+        lay_over(clone, last, paths, copy)
+
+    after, after_output = tests_with(folder, out, name, reference, command)
+    counted = counted_tests(after, before_plain, before_hidden)
     if not counted:
-        sys.exit(f"{name}: the commit adds no test that passes:\n{output[-4000:]}")
-    failing = sorted(k for k, v in after.items() if v != "ok" and k not in before)
+        sys.exit(f"{name}: the range adds no test that fails before and passes after:\n{output[-4000:]}")
+    # An earlier test the range removes or renames is no test the range breaks:
+    # only those that still exist with the reference count as before.
+    before_ok = {k for k, v in before_plain.items() if v == "ok"} | {
+        k for k, v in before_hidden.items() if v == "ok"
+    }
+    removed = (set(before_plain) | set(before_hidden)) - set(after)
+    passing_before = sorted(before_ok - set(counted) - removed)
+    failing = sorted(
+        k
+        for k, v in after.items()
+        if v != "ok" and k not in before_plain and k not in before_hidden
+    )
     broken = sorted(k for k in passing_before if after.get(k) != "ok")
     if failing or broken:
-        sys.exit(f"{name}: the commit itself fails {failing + broken}:\n{output[-4000:]}")
+        sys.exit(f"{name}: the range itself fails {failing + broken}:\n{output[-4000:]}")
 
     task_file = os.path.join(root, "task.json")
     with open(task_file, "w", encoding="utf-8") as f:
         json.dump(
             {
-                "base": base,
+                "base": base_id,
                 "command": command,
                 "language": language,
                 "counted": counted,
@@ -172,44 +261,66 @@ def main(task_dir, clone, out):
             f,
             indent=1,
         )
-    # The feature's own change: the reference a run's size is measured against.
+    # The range's own change: the reference a run's size is measured against.
     reference_file = os.path.join(root, "reference.diff")
     with open(reference_file, "w", encoding="utf-8") as f:
-        f.write(git(clone, "diff", "--no-color", f"{commit}^", commit).decode("utf-8", "replace"))
+        f.write(change_of(clone, base, last).decode("utf-8", "replace"))
     os.chmod(reference_file, 0o600)
 
-    # The runner's own scoring, with real cargo: the commit's change scores
-    # full marks and breaks nothing, the untouched checkout scores less.
-    runner.REPO_TASKS_DIR = os.path.join(out, "repos")
-    full, _, output, broken = score(name, out, change)
+    # The runner's own scoring, with real cargo: the range's change scores
+    # full marks and breaks nothing, the untouched checkout passes fewer.
+    task = {
+        "counted": counted,
+        "passing_before": passing_before,
+    }
+    full, _, broken = runner.repo_score(task, after)
     if full != len(counted) or broken:
         os.remove(task_file)
-        sys.exit(f"{name}: the runner scores the commit {full}/{len(counted)}, broken {broken}:\n{output}")
-    passed, _, _, _ = score(name, out, None)
-    if passed >= len(counted):
+        sys.exit(f"{name}: the runner scores the change {full}/{len(counted)}, broken {broken}:\n{after_output}")
+    untouched, _, _ = runner.repo_score(task, before_hidden)
+    if untouched >= len(counted):
         os.remove(task_file)
         sys.exit(f"{name}: the untouched checkout already passes all {len(counted)} counted tests")
 
     # Only the runner (root) reads what scores the agent's work.
     os.chmod(os.path.join(root, "hidden"), 0o700)
     os.chmod(task_file, 0o600)
-    print(f"{name}: {len(counted)} counted tests ({passed} pass untouched), "
+    print(f"{name}: {len(counted)} counted tests ({untouched} pass untouched), "
           f"{len(passing_before)} passing before, {len(paths)} hidden files")
 
 
-def score(name, out, change):
-    """runner.score_repo on a fresh copy of the checkout, `change` applied."""
-    folder = tempfile.mkdtemp(dir=out)
+def change_of(clone, base, commit):
+    """The reference change: `base` through `commit`, in git's apply format."""
+    return git(clone, "diff", "--binary", base, commit)
+
+
+def tests_with(folder, out, name, prepare, command, hidden=False):
+    """A fresh copy of the checkout with `prepare(copy)` applied, its tests'
+    outcomes and cargo's output; no outcomes when they do not build. With
+    `hidden`, the task's own hidden test files are laid over the copy first,
+    as a run does."""
+    copy = tempfile.mkdtemp(dir=out)
     try:
-        runner.copy_checkout(name, folder)
-        if change is not None:
-            git(folder, "apply", "--whitespace=nowarn", "-", stdin=change)
-        return runner.score_repo(name, folder)
+        runner.copy_checkout(name, copy)
+        if prepare is not None:
+            prepare(copy)
+        if hidden:
+            return runner.repo_results(name, copy, command)
+        return cargo_test(copy, command)
     finally:
-        shutil.rmtree(folder)
+        shutil.rmtree(copy)
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    task_dir, clone_arg, out = sys.argv[1:]
+    if clone_arg == "-":
+        with open(os.path.join(task_dir, "repo.json"), encoding="utf-8") as f:
+            clone = clone_url(json.load(f), os.path.basename(os.path.normpath(task_dir)))
+        try:
+            main(task_dir, clone, out)
+        finally:
+            shutil.rmtree(clone, ignore_errors=True)
+    else:
+        main(task_dir, clone_arg, out)

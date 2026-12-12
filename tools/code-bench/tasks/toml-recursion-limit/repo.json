@@ -1,0 +1,13 @@
+{
+ "url": "https://github.com/toml-rs/toml.git",
+ "range": ["686780b0646aa7d03c14c8c319b6a5439c94f673", "686780b0646aa7d03c14c8c319b6a5439c94f673"],
+ "language": "rust",
+ "command": ["test", "--offline", "--no-fail-fast", "-p", "toml_parser", "--test", "testsuite", "parse_document::"],
+ "hidden": [
+  "crates/toml_parser/tests/snapshots/testsuite__parse_document__dotted_key_array_table_header_outside_recursion_limit.txt",
+  "crates/toml_parser/tests/snapshots/testsuite__parse_document__dotted_key_at_zero_limit.txt",
+  "crates/toml_parser/tests/snapshots/testsuite__parse_document__dotted_key_inline_table_outside_recursion_limit.txt",
+  "crates/toml_parser/tests/snapshots/testsuite__parse_document__dotted_key_outside_recursion_limit.txt",
+  "crates/toml_parser/tests/snapshots/testsuite__parse_document__dotted_key_table_header_outside_recursion_limit.txt"
+ ]
+}

@@ -263,7 +263,10 @@ The model solving heavier real-world tasks with opencode in the code-bench conta
 _Avoid_: extended benchmark, second benchmark, hard benchmark
 
 **Repo task**:
-A task that changes an existing repository: the agent works in a checkout from before the change, and the change's own tests score it.
+A task that changes an existing repository, this repo or an open source
+project: the agent works in a checkout from before the change, and the
+counted tests are those that fail on the checkout with the hidden test files
+laid over and pass with the reference change.
 _Avoid_: Rust task (except as a title), real task, bug task
 
 **New-repo task**:

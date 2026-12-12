@@ -54,9 +54,10 @@ usually takes 20 seconds; on #321 the mirror sent 29 kB/s and the step took
 13 minutes, so a `ui` job still running after 10 minutes is worth a look at
 that step before you wait longer.
 
-The code-bench image's build also builds its repo task: it vendors the
-crates, prebuilds and runs the PC service's tests three times (the checkout,
-the real commit, the checkout with the commit's tests), about 2 minutes
+The code-bench image's build also builds its repo tasks: it clones each
+task's repository, vendors the crates, prebuilds and runs each task's tests
+three times (the checkout, the checkout with the hidden tests, the reference
+change), about 4 minutes for this repo's tasks and seconds for toml's,
 outside the cache. `tools/code-bench/prepare_repo_task.py` and a task's
 `repo.json` select it (`bench=true`, and `publish-bench=true` on `main`).
 

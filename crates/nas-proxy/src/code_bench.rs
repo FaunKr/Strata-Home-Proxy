@@ -180,7 +180,7 @@ enum Kind {
         reference: Reference,
     },
     /// A checkout in the runner's image (tools/code-bench/prepare_repo_task.py),
-    /// scored there by the feature's own tests.
+    /// scored there by the tests the reference change makes pass.
     Repo,
     /// A project built from TASK.md, scored black-box by the runner's hidden
     /// tests (tools/code-bench/prepare_new_repo_task.py).
@@ -251,20 +251,51 @@ const TASKS: [Task; 4] = [
 ];
 
 /// The extended code benchmark's tasks. Every one gets the same limit.
-const EXTENDED_TASKS: [Task; 1] = [Task {
-    name: "bookmarks",
-    title: "Bookmarks HTTP service (Python, new repo)",
-    task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
-    language: "python",
-    kind: Kind::NewRepo {
-        reference: &[(
-            "server.py",
-            include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
-        )],
+const EXTENDED_TASKS: [Task; 3] = [
+    Task {
+        name: "bookmarks",
+        title: "Bookmarks HTTP service (Python, new repo)",
+        task: include_str!("../../../tools/code-bench/tasks/bookmarks/TASK.md"),
+        language: "python",
+        kind: Kind::NewRepo {
+            reference: &[(
+                "server.py",
+                include_str!("../../../tools/code-bench/tasks/bookmarks/reference/server.py"),
+            )],
+        },
+        refused_packages: &[],
+        limit_factor: 1,
     },
-    refused_packages: &[],
-    limit_factor: 1,
-}];
+    // A change in Rust in a large codebase takes a local model far longer.
+    Task {
+        name: "strata-tool-call-counters",
+        title: "Tool-call counters on the metrics endpoint (Rust, this repo)",
+        task: include_str!("../../../tools/code-bench/tasks/strata-tool-call-counters/TASK.md"),
+        language: "rust",
+        kind: Kind::Repo,
+        refused_packages: &[],
+        limit_factor: 1,
+    },
+    // Every crate published from toml-rs's repository, so the relay cannot
+    // hand the agent a newer release with the parser fix.
+    Task {
+        name: "toml-recursion-limit",
+        title: "Recursion limit for dotted keys (Rust, toml-rs)",
+        task: include_str!("../../../tools/code-bench/tasks/toml-recursion-limit/TASK.md"),
+        language: "rust",
+        kind: Kind::Repo,
+        refused_packages: &[
+            "toml",
+            "toml_parser",
+            "toml_edit",
+            "toml_datetime",
+            "toml_writer",
+            "serde_spanned",
+            "serde_toml",
+        ],
+        limit_factor: 1,
+    },
+];
 
 /// The tasks of `suite` with their limits now.
 fn task_infos(state: &AppState, suite: Suite) -> Vec<CodeBenchTaskInfo> {

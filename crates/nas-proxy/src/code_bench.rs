@@ -260,7 +260,7 @@ const TASKS: [Task; 4] = [
 ];
 
 /// The extended code benchmark's tasks. Every one gets the same limit.
-const EXTENDED_TASKS: [Task; 3] = [
+const EXTENDED_TASKS: [Task; 5] = [
     Task {
         name: "bookmarks",
         title: "Bookmarks HTTP service (Python, new repo)",
@@ -296,6 +296,26 @@ const EXTENDED_TASKS: [Task; 3] = [
         language: "rust",
         kind: Kind::Repo,
         repo_json: include_str!("../../../tools/code-bench/tasks/toml-recursion-limit/repo.json"),
+        limit_factor: 1,
+    },
+    // A pip project: the checkout carries its own venv of locked dependencies.
+    Task {
+        name: "filelock",
+        title: "Dropped async lock stays held (Python, filelock)",
+        task: include_str!("../../../tools/code-bench/tasks/filelock/TASK.md"),
+        language: "python",
+        kind: Kind::Repo,
+        repo_json: include_str!("../../../tools/code-bench/tasks/filelock/repo.json"),
+        limit_factor: 1,
+    },
+    // An npm project: the checkout carries its own node_modules.
+    Task {
+        name: "ky",
+        title: "beforeRetry options (TypeScript, ky)",
+        task: include_str!("../../../tools/code-bench/tasks/ky/TASK.md"),
+        language: "typescript",
+        kind: Kind::Repo,
+        repo_json: include_str!("../../../tools/code-bench/tasks/ky/repo.json"),
         limit_factor: 1,
     },
 ];

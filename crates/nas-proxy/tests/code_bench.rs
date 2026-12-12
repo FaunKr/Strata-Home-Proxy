@@ -2361,7 +2361,7 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     // Every extended task gets the same limit: 45 min by default.
     assert_eq!(body["timeout_secs"], 2700, "{body}");
     let tasks = body["tasks"].as_array().unwrap();
-    assert_eq!(tasks.len(), 3, "{body}");
+    assert_eq!(tasks.len(), 5, "{body}");
     let bookmarks = &tasks[0];
     assert_eq!(bookmarks["name"], "bookmarks", "{bookmarks}");
     assert_eq!(bookmarks["kind"], "new-repo", "{bookmarks}");
@@ -2377,16 +2377,19 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
         "{bookmarks}"
     );
     assert!(bookmarks.get("hidden_test").is_none(), "{bookmarks}");
-    // Two Rust bug fixes in existing repositories, each with its checkout in
-    // the image and the same limit.
-    for (task, repo) in tasks[1..]
-        .iter()
-        .zip(["strata-tool-call-counters", "toml-recursion-limit"])
-    {
+    // Four repo tasks in existing repositories, each with its checkout in the
+    // image and the same limit: two Rust bug fixes, a Python bug fix and a
+    // TypeScript feature.
+    for (task, (repo, language)) in tasks[1..].iter().zip([
+        ("strata-tool-call-counters", "rust"),
+        ("toml-recursion-limit", "rust"),
+        ("filelock", "python"),
+        ("ky", "typescript"),
+    ]) {
         assert_eq!(task["name"], repo, "{task}");
         assert_eq!(task["kind"], "repo", "{task}");
         assert_eq!(task["repo"], repo, "{task}");
-        assert_eq!(task["language"], "rust", "{task}");
+        assert_eq!(task["language"], language, "{task}");
         assert_eq!(task["timeout_secs"], 2700, "{task}");
         assert_eq!(task["files"].as_object().unwrap().len(), 1, "{task}");
         assert!(
@@ -2396,7 +2399,7 @@ async fn the_extended_benchmark_sends_its_tasks_with_their_limit() {
     }
     // The card knows the tasks and their limit for the table and the dialogs.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["tasks"].as_array().unwrap().len(), 3, "{v}");
+    assert_eq!(v["tasks"].as_array().unwrap().len(), 5, "{v}");
     assert_eq!(v["tasks"][0]["name"], "bookmarks", "{v}");
     assert_eq!(v["tasks"][0]["limit_secs"], 2700, "{v}");
     // The code benchmark still sends its own four tasks.
@@ -2529,7 +2532,7 @@ async fn the_extended_repo_tasks_refuse_the_packages_their_repo_json_names() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 2, "the extended suite's two repo tasks");
+    assert_eq!(checked, 4, "the extended suite's four repo tasks");
     assert_eq!(
         b.call("code-bench-cancel", &SUITE_EXTENDED).await.status(),
         200
@@ -2730,9 +2733,9 @@ async fn an_extended_run_over_all_models_brings_the_previous_model_back() {
             .status(),
         200
     );
-    // The progress names the suite's tasks: three, with the first running.
+    // The progress names the suite's tasks: five, with the first running.
     let v = page_of(&mut b, "extended").await;
-    assert_eq!(v["all"]["tasks"], 3, "{v}");
+    assert_eq!(v["all"]["tasks"], 5, "{v}");
     assert!(
         page(&mut b).await["all"].is_null(),
         "the code card shows it too"

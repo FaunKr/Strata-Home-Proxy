@@ -1,0 +1,18 @@
+{
+ "url": "https://github.com/sindresorhus/ky.git",
+ "commit": "242c32728a4be7eacfa08bca1ae0b209444f83d1",
+ "language": "typescript",
+ "install": "npm",
+ "command": ["--tap", "--serial", "test/*.ts", "!test/browser.ts"],
+ "hidden": [
+  "test/helpers/create-http-test-server.ts",
+  "test/helpers/create-large-file.ts",
+  "test/helpers/index.ts",
+  "test/helpers/parse-body.ts",
+  "test/helpers/with-page.ts",
+  "test/helpers/with-performance.ts",
+  "test/retry-options.ts"
+ ],
+ "counted": 22,
+ "refused_packages": ["ky"]
+}

@@ -55,11 +55,13 @@ usually takes 20 seconds; on #321 the mirror sent 29 kB/s and the step took
 that step before you wait longer.
 
 The code-bench image's build also builds its repo tasks: it clones each
-task's repository, vendors the crates, prebuilds and runs each task's tests
+task's repository, installs its dependencies (vendors crates, makes a pip
+`.venv`, installs a `node_modules`), prebuilds and runs each task's tests
 three times (the checkout, the checkout with the hidden tests, the reference
-change), about 4 minutes for this repo's tasks and seconds for toml's,
-outside the cache. `tools/code-bench/prepare_repo_task.py` and a task's
-`repo.json` select it (`bench=true`, and `publish-bench=true` on `main`).
+change), about 4 minutes for this repo's Rust tasks, seconds for toml's, and
+about 10 minutes for the ky task's serial ava suite, outside the cache.
+`tools/code-bench/prepare_repo_task.py` and a task's `repo.json` select it
+(`bench=true`, and `publish-bench=true` on `main`).
 
 The `changes` job also checks a PR's commit messages for Claude session
 links (`scripts/pr-text.sh`), at no extra job. The body is checked by the

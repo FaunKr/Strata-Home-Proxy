@@ -9,12 +9,13 @@ The proxy asks for the state until the run has ended.
 A task is of one of three kinds. A *files* task brings its files and its
 hidden Python tests along. A *repo* task names a checkout baked into the
 image (REPO_TASKS_DIR, see prepare_repo_task.py): opencode works in a fresh
-copy of it, then the task's hidden test files are laid over the copy and
-cargo's test run scores the counted tests, those that fail on the checkout
-with the hidden tests laid over and pass with the reference change. A
-*new-repo* task builds a project from TASK.md: its hidden pytest tests
-(NEW_REPO_TASKS_DIR, see prepare_new_repo_task.py) drive the build and start
-commands TASK.md names, black-box over the interface.
+copy of it, then the task's hidden test files are laid over the copy and the
+task's own test tool (cargo, pytest in its venv, or ava in its node_modules)
+scores the counted tests, those that fail on the checkout with the hidden
+tests laid over and pass with the reference change. A *new-repo* task builds
+a project from TASK.md: its hidden pytest tests (NEW_REPO_TASKS_DIR, see
+prepare_new_repo_task.py) drive the build and start commands TASK.md names,
+black-box over the interface.
 
   GET  /health               {"opencode": "<version>", "problem": <why runs can't start, or null>}
   POST /runs                 starts a run; 409 while one runs
@@ -51,6 +52,15 @@ PROXY_URL = os.environ.get("PROXY_URL", "http://host.docker.internal:8080").rstr
 OPENCODE = os.environ.get("OPENCODE_BIN", "opencode")
 PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
 CARGO = os.environ.get("CARGO_BIN", "cargo")
+# A pip repo task's dependencies live in its own venv; an npm task's in its
+# own node_modules. Both are made at image prep (prepare_repo_task.py) inside
+# the checkout and copied with it, so a run needs no network.
+INSTALL_BY_LANGUAGE = {
+    "rust": "cargo",
+    "python": "pip",
+    "typescript": "npm",
+    "javascript": "npm",
+}
 # Every cargo build of a repo task, at image prep and in a run: no debug info
 # and no incremental builds. The prebuilt target is the bigger part of the
 # image, and a run and its checkout must build with the same settings, or the
@@ -547,7 +557,7 @@ class Run:
             if spec["registry"]:
                 configure_registry(folder)
             give_to_agent(folder)
-            env = cargo_env(folder) if spec["kind"] == "repo" else {}
+            env = repo_env(repo_task(spec["repo"]), folder) if spec["kind"] == "repo" else {}
             if spec["registry"]:
                 env.update(registry_env(folder))
             stats, secs, timed_out, error = self.opencode(i, folder, spec["timeout"], env)
@@ -564,7 +574,11 @@ class Run:
                 # The language the checkout is written in, from the image, and
                 # the packages its test command scores.
                 language = task.get("language")
-                packages = cargo_packages(task["command"])
+                packages = (
+                    cargo_packages(task["command"])
+                    if install_kind(task) == "cargo"
+                    else None
+                )
             else:
                 files = solution_files(folder, set(spec["files"]))
                 diff = new_file_diff(files)
@@ -1342,6 +1356,68 @@ def cargo_env(folder):
     }
 
 
+def install_kind(task):
+    """How a repo task's dependencies were installed: `cargo`, `pip` or
+    `npm`. A task names it; without a name, its language picks it."""
+    return task.get("install") or INSTALL_BY_LANGUAGE.get(task.get("language") or "")
+
+
+def python_env(folder, task):
+    """What a pip repo task's tests and opencode get: its venv first, and the
+    project's own import paths, so the tests read the agent's source rather
+    than a copy installed in the venv."""
+    venv = os.path.join(folder, ".venv")
+    paths = [os.path.join(folder, path) for path in task.get("pythonpath") or []]
+    existing = os.environ.get("PYTHONPATH")
+    if existing:
+        paths.append(existing)
+    env = {
+        "VIRTUAL_ENV": venv,
+        "PATH": os.path.join(venv, "bin") + os.pathsep + os.environ.get("PATH", ""),
+    }
+    if paths:
+        env["PYTHONPATH"] = os.pathsep.join(paths)
+    return env
+
+
+def node_env(folder):
+    """What an npm repo task's tests and opencode get: its own binaries
+    first, so `ava` and `npx` find the prepared node_modules."""
+    return {
+        "PATH": os.path.join(folder, "node_modules", ".bin")
+        + os.pathsep
+        + os.environ.get("PATH", "")
+    }
+
+
+def repo_env(task, folder):
+    """The environment of a repo task's own test tool."""
+    kind = install_kind(task)
+    if kind == "cargo":
+        return cargo_env(folder)
+    if kind == "pip":
+        return python_env(folder, task)
+    if kind == "npm":
+        return node_env(folder)
+    return {}
+
+
+def repo_command(task, folder, command):
+    """The full argv of a repo task's test command and its environment: cargo
+    for Rust, the checkout's own venv for pip (`python -m pytest`) and its
+    node_modules for npm (`ava`)."""
+    kind = install_kind(task)
+    if kind == "cargo":
+        return [CARGO, *command], cargo_env(folder)
+    if kind == "pip":
+        python = os.path.join(folder, ".venv", "bin", "python")
+        return [python, "-m", "pytest", *command], python_env(folder, task)
+    if kind == "npm":
+        ava = os.path.join(folder, "node_modules", ".bin", "ava")
+        return [ava, *command], node_env(folder)
+    raise ValueError(f"unknown install kind {kind!r}")
+
+
 def run_as_agent(args, folder, timeout, env=None):
     """Runs a command in the task folder as the agent, in a process group of
     its own; its output, its exit code (None when it ran out of time)."""
@@ -1408,6 +1484,72 @@ def hidden_files(repo):
     return files
 
 
+PYTEST_RESULT = re.compile(
+    r"^(?P<name>\S+::.+?) (?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b"
+)
+AVA_RESULT = re.compile(r"^(?P<status>not ok|ok) \d+ - (?P<title>.*)$")
+
+
+def pytest_results(output):
+    """Each test's outcome in pytest's verbose output, as its node id
+    (`tests/test_x.py::test_y[param]`)."""
+    results = {}
+    for line in output.splitlines():
+        found = PYTEST_RESULT.match(line.strip())
+        if found:
+            results[found.group("name")] = (
+                "ok" if found.group("outcome") == "PASSED" else found.group("outcome")
+            )
+    return results
+
+
+def _ava_title(line):
+    """The test title of one TAP test line, without a trailing SKIP reason."""
+    found = AVA_RESULT.match(line)
+    if not found:
+        return None
+    title = found.group("title").strip()
+    for marker in (" # SKIP", " # TODO"):
+        if marker in title:
+            title = title.split(marker, 1)[0].rstrip()
+    return title
+
+
+def ava_results(output):
+    """Each test's outcome in ava's TAP output, as the title it prints
+    (`file › test`), so tests of one file group together."""
+    results = {}
+    for line in output.splitlines():
+        title = _ava_title(line)
+        if title is None:
+            continue
+        if " # SKIP" in line:
+            results[title] = "SKIPPED"
+        else:
+            results[title] = "ok" if line.startswith("ok ") else "FAILED"
+    return results
+
+
+def parse_repo_results(kind, output):
+    """The test outcomes in a repo task's output, by its install kind."""
+    if kind == "cargo":
+        return cargo_results(output)
+    if kind == "pip":
+        return pytest_results(output)
+    if kind == "npm":
+        return ava_results(output)
+    return {}
+
+
+def result_group(name):
+    """The file or test binary a result belongs to: cargo's `binary`, pytest's
+    test file, ava's file title. A test that passed before stays out when its
+    group did not run with the hidden tests over it."""
+    if " › " in name:
+        return name.split(" › ", 1)[0]
+    return name.split("::", 1)[0]
+
+
 def cargo_results(output):
     """Each test's outcome in cargo test's output, as `<test binary>::<test>`."""
     results = {}
@@ -1428,49 +1570,68 @@ def cargo_results(output):
     return results
 
 
-def shown_output(output, results, counted):
-    """cargo's output without the passed tests the score doesn't count."""
-    passed_others = {k.split("::", 1)[1] for k, v in results.items() if v == "ok" and k not in counted}
+def shown_output(output, results, counted, kind="cargo"):
+    """The test tool's output without the passed tests the score doesn't
+    count."""
+    passed_others = {k for k, v in results.items() if v == "ok" and k not in counted}
+    passed_cargo = {k.split("::", 1)[1] for k in passed_others}
     keep = []
     for line in output.splitlines():
-        test = re.match(r"test (.+?) \.\.\. ok$", line.strip())
-        if test and test.group(1) in passed_others:
-            continue
+        if kind == "cargo":
+            test = re.match(r"test (.+?) \.\.\. ok$", line.strip())
+            if test and test.group(1) in passed_cargo:
+                continue
+        elif kind == "pip":
+            found = PYTEST_RESULT.match(line.strip())
+            if found and found.group("outcome") == "PASSED" and found.group("name") in passed_others:
+                continue
+        elif kind == "npm":
+            title = _ava_title(line)
+            if title in passed_others and line.startswith("ok "):
+                continue
         keep.append(line)
     return "\n".join(keep)[-MAX_OUTPUT_CHARS:]
 
 
+def run_repo_tests(task, folder, command=None):
+    """Each test's outcome of a repo task's test command in `folder`, and the
+    tool's output; no result when they do not build or cannot be put in
+    place."""
+    argv, env = repo_command(task, folder, command or task["command"])
+    output, code = run_as_agent(argv, folder, REPO_TEST_TIMEOUT, env)
+    if code is None:
+        output += f"\nThe tests took longer than {limit_text(REPO_TEST_TIMEOUT)}."
+    return parse_repo_results(install_kind(task), output), output
+
+
 def score_repo(repo, folder):
-    """How many of the counted tests pass, out of how many, cargo's output
-    and the tests that passed on the checkout and fail now."""
+    """How many of the counted tests pass, out of how many, the test tool's
+    output and the tests that passed on the checkout and fail now."""
     task = repo_task(repo)
     counted = list(task["counted"])
     results, output = repo_results(repo, folder)
     if not results:
-        # Nothing ran: it does not build. The compiler's errors explain why.
+        # Nothing ran: it does not build. The compiler's or collection's
+        # errors explain why.
         return 0, len(counted), output[-MAX_OUTPUT_CHARS:], []
     passed, total, broken = repo_score(task, results)
-    return passed, total, shown_output(output, results, set(counted)), broken
+    return passed, total, shown_output(output, results, set(counted), install_kind(task)), broken
 
 
-def repo_results(repo, folder, command=None):
+def repo_results(repo, folder, command=None, spec=None, hidden=True):
     """Each test's outcome with the task's hidden test files laid over the
-    folder, as a run is scored, and cargo's output; no result when they do not
-    build or cannot be put in place. Without `command`, the task's own."""
-    try:
-        for path, text in hidden_files(repo).items():
-            write(folder, path, text)
-    except OSError as e:
-        return {}, f"The hidden tests could not be put in place: {e}"
-    output, code = run_as_agent(
-        [CARGO] + (command or repo_task(repo)["command"]),
-        folder,
-        REPO_TEST_TIMEOUT,
-        cargo_env(folder),
-    )
-    if code is None:
-        output += f"\nThe tests took longer than {limit_text(REPO_TEST_TIMEOUT)}."
-    return cargo_results(output), output
+    folder, as a run is scored, and the test tool's output; no result when
+    they do not build or cannot be put in place. `spec` is the task's
+    repo.json during image prep, before task.json exists."""
+    task = spec or repo_task(repo)
+    if hidden:
+        try:
+            for path, text in hidden_files(repo).items():
+                write(folder, path, text)
+        except OSError as e:
+            return {}, f"The hidden tests could not be put in place: {e}"
+    return run_repo_tests(task, folder, command)
+
 
 
 def repo_score(task, results):

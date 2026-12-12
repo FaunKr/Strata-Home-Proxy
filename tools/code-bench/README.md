@@ -4,9 +4,10 @@ The **Run code benchmark** button under Strata → Version & benchmark has the
 active model solve four fixed programming tasks: three small Python tasks and
 a real feature of this repo in Rust (the *repo task*). The **extended code
 benchmark** on its own card next to it has the same model solve heavier
-tasks: two Rust bug fixes in existing repositories (repo tasks) and the
-bookmarks HTTP service (a *new-repo task*). **Benchmark all models** does the
-same for each installed model in turn, on either card.
+tasks: two Rust bug fixes, a Python bug fix and a TypeScript feature in
+existing repositories (repo tasks) and the bookmarks HTTP service (a
+*new-repo task*). **Benchmark all models** does the same for each installed
+model in turn, on either card.
 For this a second container, `code-bench`, runs on the NAS next to the proxy:
 
 - `runner.py` accepts a run from the proxy (`POST /runs`), lets `opencode run`
@@ -52,7 +53,8 @@ For this a second container, `code-bench`, runs on the NAS next to the proxy:
   mirrored; each extended repo task names the package names it refuses. The
   toml task refuses every crate toml-rs publishes (`toml`, `toml_parser`,
   `toml_edit`, `toml_datetime`, `toml_writer`, `serde_spanned`, `serde_toml`);
-  the other tasks refuse none. A request for a refused package answers 403
+  the filelock task refuses `filelock` and the ky task refuses `ky`; the
+  other tasks refuse none. A request for a refused package answers 403
   with a body naming the package as not available in this benchmark.
 - Before each run and on each request to `/health` the runner checks that it
   really is the proxy that answers under `PROXY_URL` (its login page, which
@@ -134,45 +136,63 @@ A repo task is a change in an existing repository. The code benchmark's is
 `tasks/pc-force-endpoints`, the commit "PC service: forced sleep and forced
 Strata restart endpoints". The extended suite adds
 `tasks/strata-tool-call-counters` (this repo, the range 7fba71a^..0e0da47,
-issue #428) and `tasks/toml-recursion-limit` (toml-rs/toml at 686780b).
+issue #428), `tasks/toml-recursion-limit` (toml-rs/toml at 686780b),
+`tasks/filelock` (tox-dev/filelock at b894b17, Python) and `tasks/ky`
+(sindresorhus/ky at 242c327, TypeScript).
 
 Its `repo.json` names the git URL, the commit range of the reference change
 (one commit or several, from the first to the last review fix), the test
-command, the language, the number of counted tests it expects (`counted`) and,
-optionally, the files that are laid over as hidden tests; without that list
-they are the files the range adds or changes in a `tests` folder. The hidden
-list is self-contained: it holds the test modules, their harness
-(`tests/main.rs`, `tests/common/mod.rs`) and fixtures, so an agent's edit to
-the test wiring is replaced before scoring. The build fails when the computed
-counted tests are not the number `counted` pins. The checkout, its vendored crates and its test lists are made
-at image build by `prepare_repo_task.py`: it clones the URL at the pinned
-commits, puts the tree before the range into
+command, the language, how its dependencies are installed (`install`) and the
+number of counted tests it expects (`counted`); it optionally names the files
+that are laid over as hidden tests. Without that list they are the files the
+range adds or changes in a `tests` folder. The hidden list is self-contained:
+it holds the test modules, their harness (`tests/main.rs`, `tests/common/mod.rs`,
+a `conftest.py` or ava's helpers) and fixtures, so an agent's edit to the test
+wiring is replaced before scoring. The build fails when the computed counted
+tests are not the number `counted` pins.
+
+`install` is `cargo` for Rust, `pip` for Python and `npm` for TypeScript; a
+task's language picks the default. `prepare_repo_task.py` clones the URL at
+the pinned commits, puts the tree before the range into
 `/opt/code-bench/repos/<name>/checkout` as one fresh commit without history,
-vendors the locked dependencies to `/opt/code-bench/vendor/<name>`, sets
-cargo offline and prebuilds the test binaries. The Rust toolchain sits in
-`/opt/rust`. The prebuilt target carries no debug info and no incremental
-build data, and a run builds with the same settings: the image stays smaller,
-and a run builds only what the agent changed.
+and installs the project's locked dependencies: it vendors the crates to
+`/opt/code-bench/vendor/<name>` and sets cargo offline, or makes a `.venv`
+from the project's `pylock.toml` (the task names its `pip_group`) and builds
+the project once, or runs `npm install` into a `node_modules`. Both dependency
+folders stay in the checkout, which a run copies with it, so the tests need no
+network. The Rust toolchain sits in `/opt/rust`; the prebuilt target carries
+no debug info and no incremental build data, and a run builds with the same
+settings, so the image stays smaller and a run builds only what the agent
+changed.
+
+The test command is the tool's own arguments: cargo's, pytest's or ava's. The
+runner prepends the tool: `cargo`, the checkout's `.venv/bin/python -m pytest`
+or its `node_modules/.bin/ava`. It reads cargo's `Running`/`test ...` lines,
+pytest's verbose node ids (`tests/test_x.py::test_y[param]`) and ava's TAP
+lines (`file › test`). The filelock task's test command runs the test file
+the fix's commit changes; the ky task's runs ava serially on the root node
+tests and leaves out the browser test file, which needs a browser the image
+does not have.
 
 The counted tests are fail-to-pass: those that fail on the unmodified
 checkout with the hidden test files laid over and pass with the reference
 change. That includes a test whose expected snapshot the change updates,
 which passes on the plain checkout and fails once the hidden expected files
 are laid over. A test that passed on the plain checkout stays out when the
-hidden test files stop its test binary from building there, because they use
-code the change adds: it is an earlier test, not one the change makes pass.
-After `task.json` exists, the build scores a fresh copy of the reference
-again against the stored list, and the plain checkout, printing both counts.
-It fails unless the reference passes every counted test and breaks none, and
-the untouched checkout passes fewer. An earlier test the reference removes or
-renames is not a test it breaks.
+hidden test files stop its test binary or test file from running there,
+because they use code the change adds: it is an earlier test, not one the
+change makes pass. After `task.json` exists, the build scores a fresh copy of
+the reference again against the stored list, and the plain checkout, printing
+both counts. It fails unless the reference passes every counted test and
+breaks none, and the untouched checkout passes fewer. An earlier test the
+reference removes or renames is not a test it breaks.
 
 To check a repo task without Docker (a new one, or after changing
 `prepare_repo_task.py`): `python3 tools/code-bench/prepare_repo_task.py
 tools/code-bench/tasks/<name> . <empty folder>` in a clone that has the
 commit, or with `-` in place of the clone to clone the task's own URL. It
-runs the same checks as the image build, with the local Rust toolchain, in a
-few minutes.
+runs the same checks as the image build, with the local toolchain. A Rust
+task takes a few minutes; the ky task's serial ava suite takes about ten.
 
 A run copies the checkout into the task folder; opencode gets only
 `TASK.md`, which the proxy sends. Afterwards the runner records the diff
@@ -182,10 +202,11 @@ counted tests that pass; tests that passed on the checkout and fail now are
 listed as broken. The image also keeps what the checkout warns already
 (`task.json`) and the reference change (`reference.diff`, root's only): a run
 charges only the warnings the change adds, and shows its size against the
-reference. Code that does not build scores 0 with the compiler's output.
-cargo's home is the task's own (`target/cargo-home`), so nothing reaches the
-next run. The proxy gives the code benchmark's repo task twice the limit of
-the others.
+reference. Code that does not build scores 0 with the compiler's or test
+tool's output. cargo's home is the task's own (`target/cargo-home`), so
+nothing reaches the next run; a pip task's venv and an npm task's
+node_modules belong to the copied folder and change nothing of the next run.
+The proxy gives the code benchmark's repo task twice the limit of the others.
 
 ## The extended code benchmark
 
@@ -196,9 +217,9 @@ puts after its own prompt, asking for clean, readable code that fits the
 conventions of the codebase. A code benchmark run has no such field, so its
 prompt and results stay comparable with earlier runs.
 
-The suite's three tasks so far are the two Rust repo tasks above and the
-bookmarks HTTP service below. Every extended task may use the registry relay,
-and each repo task names the package names its relay refuses.
+The suite's five tasks are the four repo tasks above and the bookmarks HTTP
+service below. Every extended task may use the registry relay, and each repo
+task names the package names its relay refuses.
 
 `tasks/bookmarks` is the first new-repo task: `TASK.md` is the spec and names
 the build and start commands, `hidden/` holds pytest tests that drive the
@@ -248,6 +269,8 @@ untrusted code. It does not reach:
 | the repo task's real commit | no internet; the checkout has no history |
 | a repo task's checkout under `/opt/code-bench/repos/<name>/checkout` | the starting tree only, the same one a run copies into the agent's folder; the `hidden/`, `task.json` and `reference.diff` next to it are root's only (700/600) |
 | a repo task's dependency sources under `/opt/code-bench/vendor/<name>` | world-readable by design, since cargo reads them as `agent`, and they hold only the crates the task depends on, never the task's own package or the reference change: no task's fix is there |
+| a pip repo task's dependencies under `/opt/code-bench/repos/<name>/checkout/.venv` | world-readable by design, since the tests and the agent's pip read it; it holds the project's locked dependencies and its own package built from the starting checkout, never the reference change, and the tests read the checkout through `pythonpath`, so no task's fix is there |
+| an npm repo task's dependencies under `/opt/code-bench/repos/<name>/checkout/node_modules` | world-readable by design, since ava and the agent's npm read it; it holds the packages `package.json` names, never the task's own package or the reference change, and the tests import the checkout's source: no task's fix is there |
 | the repo task's hidden tests, counted list and reference change | `hidden/`, `task.json` and `reference.diff` are root's only (700/600) |
 | a new-repo task's hidden tests | `new-repos/<name>/hidden` is root's only (700); laid over only after opencode |
 | a new-repo task's reference solution | not in the image: the build's copy under `/build` is deleted after the check; the check runs it in a folder of its own |

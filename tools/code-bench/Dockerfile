@@ -12,7 +12,7 @@
 # which keeps the image smaller; a run builds with the same settings.
 FROM rust:1.97-bookworm AS repo-task
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # `cargo clippy` measures the repo tasks' warnings; the image's rustup profile
 # is minimal, so the component has to come in before the toolchain is copied.
@@ -30,11 +30,16 @@ RUN python3 /build/prepare_repo_task.py /build/tasks/pc-force-endpoints - /opt/c
     && rm -rf /build \
     && cp -a "$(rustc --print sysroot)" /opt/rust
 
+# Python 3.13 for the pip repo task's lock and its venv: bookworm's own 3.11
+# does not satisfy the filelock lock's environment, and the venv created at
+# build time has to keep working in this stage.
+FROM python:3.13-slim-bookworm AS python
 FROM node:22-bookworm-slim
-# git for the repo task's diff, gcc as the linker for Rust, pip to install the
-# pytest version `pytest-version` pins (Debian's package is another).
+COPY --from=python /usr/local /usr/local
+# git for the repo task's diff, gcc as the linker for Rust. Python, pip and
+# venv come from the stage above; the linters and the runner use them.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python-is-python3 python3-pip ca-certificates iptables \
+    && apt-get install -y --no-install-recommends ca-certificates iptables \
         git gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=repo-task /opt/rust /opt/rust
@@ -81,6 +86,18 @@ RUN eslint=$(sed -n 's/^eslint=//p' /build/lint-versions) \
 ENV ESLINT_BIN=/opt/code-bench/node_modules/.bin/eslint \
     TSC_BIN=/opt/code-bench/node_modules/.bin/tsc \
     ESLINT_CONFIG=/opt/code-bench/eslint.config.mjs
+# The two repo tasks written in Python and TypeScript (tasks/filelock,
+# tasks/ky). Their dependencies are installed here, after the linters they
+# are measured with and before `AGENT_USER` is set: the checks run as root,
+# and a run copies the checkout with its `.venv` or `node_modules` so the
+# agent's tests need no network. The venv and node_modules stay in the image:
+# about 50 MB and 180 MB.
+COPY prepare_repo_task.py /app/
+COPY tasks/filelock/repo.json /build/tasks/filelock/
+COPY tasks/ky/repo.json /build/tasks/ky/
+RUN AGENT_USER= python3 /app/prepare_repo_task.py /build/tasks/filelock - /opt/code-bench \
+    && AGENT_USER= python3 /app/prepare_repo_task.py /build/tasks/ky - /opt/code-bench \
+    && rm -rf /build
 # A new-repo task (tasks/bookmarks): its hidden tests go into the image beside
 # the runner, which checks that the reference passes every one of them and an
 # empty folder passes fewer; otherwise the build fails. The build's own copies

@@ -80,7 +80,6 @@ fn field(text: &str, min: u32, max: u32, names: &[(&str, u32)]) -> Result<Field,
             Some((base, step_text)) => (base, Some(step(step_text)?)),
             None => (item, None),
         };
-        let step = step.unwrap_or(1);
         match base.split_once('-') {
             Some((start, end)) => {
                 let start = value(start, min, max, names)?;
@@ -88,15 +87,13 @@ fn field(text: &str, min: u32, max: u32, names: &[(&str, u32)]) -> Result<Field,
                 if start > end {
                     return Err(format!("{start}-{end} runs backwards"));
                 }
-                values.extend((start..=end).step_by(step));
+                values.extend((start..=end).step_by(step.unwrap_or(1)));
             }
             None => {
-                let single = value(base, min, max, names)?;
-                if step == 1 {
-                    values.push(single);
-                } else {
-                    values.extend((single..=max).step_by(step));
+                if step.is_some() {
+                    return Err(format!("{item:?} puts a step on a bare value"));
                 }
+                values.push(value(base, min, max, names)?);
             }
         }
     }

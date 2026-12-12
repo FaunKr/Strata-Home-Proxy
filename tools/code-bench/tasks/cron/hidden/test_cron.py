@@ -217,6 +217,35 @@ def test_a_bad_expression_is_refused():
         assert result.stdout == ""
 
 
+def test_a_step_on_a_bare_value_is_refused():
+    for expression in ("5/2 * * * *", "* * * JAN/2 *", "0 8/3 * * *"):
+        result = tool("next", "--expr", expression, "--from", "2026-01-01T00:00:00Z")
+        assert result.returncode == 2, (expression, result.stdout)
+        assert result.stderr, expression
+        assert result.stdout == ""
+
+
+def test_an_expression_that_never_runs_exits_one():
+    result = tool("next", "--expr", "0 0 30 2 *", "--from", "2026-01-01T00:00:00Z")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr
+    assert result.stdout == ""
+
+
+def test_a_numeric_offset_in_from_names_the_same_instant():
+    assert runs("0 * * * *", "2026-10-10T15:52:00+02:00", 2) == [
+        "2026-10-10T14:00:00+00:00",
+        "2026-10-10T15:00:00+00:00",
+    ]
+
+
+def test_a_count_of_one_hundred_names_one_hundred_runs():
+    found = runs("* * * * *", "2026-10-10T13:59:00Z", 100)
+    assert len(found) == 100
+    assert found[0] == "2026-10-10T14:00:00+00:00"
+    assert found[-1] == "2026-10-10T15:39:00+00:00"
+
+
 def test_an_unknown_zone_is_refused():
     for zone in ("Mars/Olympus", "../../etc/passwd", "America/Nowhere"):
         result = tool(

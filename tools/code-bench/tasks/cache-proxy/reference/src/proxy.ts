@@ -242,10 +242,8 @@ export async function handle(
   } finally {
     inFlight.delete(key);
   }
-  const stored = cache.store(path, requestHeaders, originResponse, Date.now());
-  if (stored) {
-    answerFromEntry(response, stored, 200, "MISS", Date.now());
-  } else {
-    answerFromResponse(response, originResponse, "MISS");
-  }
+  cache.store(path, requestHeaders, originResponse, Date.now());
+  // A MISS carries no Age, also when the answer was just stored: it is the
+  // origin's answer, not one this proxy kept.
+  answerFromResponse(response, originResponse, "MISS");
 }

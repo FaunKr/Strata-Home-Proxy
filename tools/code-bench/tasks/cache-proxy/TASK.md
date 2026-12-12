@@ -80,7 +80,10 @@ any stored tag.
 A `GET` whose `Cache-Control` has `no-cache`, or whose `Pragma` is
 `no-cache`, checks a stored answer with the origin even when it is fresh. A
 stale stored answer is checked with the origin as well: the proxy sends the
-origin `If-None-Match` with the stored `ETag` when there is one.
+origin `If-None-Match` with the stored `ETag` when there is one. The `304`
+without a request to the origin above is for a fresh stored answer only: a
+stale one is checked with the origin even when the client's `If-None-Match`
+matches its `ETag`.
 
 - When the origin answers `304`, the stored answer is refreshed from the
   `304`'s headers and its age starts again at `0`. A client whose

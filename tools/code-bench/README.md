@@ -173,7 +173,9 @@ started isolated) or its `node_modules/.bin/ava`. It reads cargo's
 filelock task's test command runs the test file
 the fix's commit changes; the ky task's runs ava serially on the root node
 tests and leaves out the browser test file, which needs a browser the image
-does not have.
+does not have, and one earlier test that times retries against an 800 ms
+budget: under load it fails at random, which would change the counted tests
+at image build and score a run as breaking it.
 
 The counted tests are fail-to-pass: those that fail on the unmodified
 checkout with the hidden test files laid over and pass with the reference

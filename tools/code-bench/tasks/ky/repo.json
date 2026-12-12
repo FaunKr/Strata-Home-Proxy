@@ -3,7 +3,7 @@
  "commit": "242c32728a4be7eacfa08bca1ae0b209444f83d1",
  "language": "typescript",
  "install": "npm",
- "command": ["--tap", "--serial", "test/*.ts", "!test/browser.ts"],
+ "command": ["--tap", "--serial", "--match", "!a TimeoutError raised while retrying names the request that was actually sent", "test/*.ts", "!test/browser.ts"],
  "hidden": [
   "test/helpers/create-http-test-server.ts",
   "test/helpers/create-large-file.ts",

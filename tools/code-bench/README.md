@@ -193,6 +193,16 @@ both counts. It fails unless the reference passes every counted test and
 breaks none, and the untouched checkout passes fewer. An earlier test the
 reference removes or renames is not a test it breaks.
 
+Some projects' tests time a short budget (ky's retries, the proxy's scrape
+waits) and fail at random when every core is busy. So when a test fails, the
+build and a run's scoring both run the test command once more, and a test
+passes when it passed in either run: a counted test fails, and an earlier
+test counts as broken, only when it fails twice. Before the second scoring
+run the image's `.venv` or `node_modules` is put back again, since the
+agent's code ran in the first. The output shown is the second run's. Tests
+that ran out of time are not run again; otherwise scoring a repo task can
+take up to twice `REPO_TEST_TIMEOUT_SECS`.
+
 To check a repo task without Docker (a new one, or after changing
 `prepare_repo_task.py`): `python3 tools/code-bench/prepare_repo_task.py
 tools/code-bench/tasks/<name> . <empty folder>` in a clone that has the

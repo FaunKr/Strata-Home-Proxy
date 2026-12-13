@@ -1451,6 +1451,69 @@ class RunnerTest(unittest.TestCase):
             prepare_repo_task.check_count("adder", {"counted": 1}, ["adder_tests::adds"])
         )
 
+    def test_a_failed_repo_test_run_is_run_once_more(self):
+        calls = []
+
+        def again():
+            calls.append(1)
+            return {"a": "ok", "b": "ok"}, "second"
+
+        results, output = runner.run_again_if_failed(
+            {"a": "ok", "b": "FAILED"}, "first", again
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((results, output), ({"a": "ok", "b": "ok"}, "second"))
+
+    def test_a_test_that_passed_in_either_run_passes(self):
+        merged = runner.passed_in_either(
+            {"a": "ok", "b": "FAILED", "c": "FAILED"},
+            {"a": "FAILED", "b": "ok", "c": "FAILED"},
+        )
+        self.assertEqual(merged, {"a": "ok", "b": "ok", "c": "FAILED"})
+
+    def test_a_repo_test_run_where_every_test_passed_is_not_run_again(self):
+        def again():
+            raise AssertionError("ran again")
+
+        self.assertEqual(
+            runner.run_again_if_failed({"a": "ok"}, "first", again), ({"a": "ok"}, "first")
+        )
+
+    def test_a_repo_test_run_that_ran_out_of_time_is_not_run_again(self):
+        def again():
+            raise AssertionError("ran again")
+
+        output = f"partial\n{runner.TIMED_OUT_TESTS} 20 min."
+        self.assertEqual(
+            runner.run_again_if_failed({"a": "FAILED"}, output, again),
+            ({"a": "FAILED"}, output),
+        )
+
+    def test_a_counted_test_that_passes_on_its_second_run_scores(self):
+        runs = iter([
+            ({"adder_tests::adds": "ok", "adder_tests::subtracts": "FAILED",
+              "adder::old": "FAILED"}, "first run"),
+            ({"adder_tests::adds": "FAILED", "adder_tests::subtracts": "ok",
+              "adder::old": "ok"}, "second run"),
+        ])
+        original_results, original_task, original_restore = (
+            runner.repo_results, runner.repo_task, runner.restore_dependencies
+        )
+        runner.repo_results = lambda repo, folder: next(runs)
+        runner.repo_task = lambda repo: {
+            "counted": ["adder_tests::adds", "adder_tests::subtracts"],
+            "passing_before": ["adder::old"],
+            "install": "cargo",
+        }
+        runner.restore_dependencies = lambda repo, folder: None
+        try:
+            passed, total, _, broken = runner.score_repo("adder", tempfile.mkdtemp())
+        finally:
+            runner.repo_results, runner.repo_task, runner.restore_dependencies = (
+                original_results, original_task, original_restore
+            )
+        self.assertEqual((passed, total, broken), (2, 2, []))
+
     def test_the_reference_must_score_every_stored_counted_test(self):
         # The gate after task.json reads the list from disk: a counted test
         # that does not pass with the reference stops the build.

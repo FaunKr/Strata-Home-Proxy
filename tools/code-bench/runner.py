@@ -1675,8 +1675,36 @@ def run_repo_tests(task, folder, command=None):
     argv, env = repo_command(task, folder, command or task["command"])
     output, code = run_as_agent(argv, folder, REPO_TEST_TIMEOUT, env)
     if code is None:
-        output += f"\nThe tests took longer than {limit_text(REPO_TEST_TIMEOUT)}."
+        output += f"\n{TIMED_OUT_TESTS} {limit_text(REPO_TEST_TIMEOUT)}."
     return parse_repo_results(install_kind(task), output), output
+
+
+# How a repo task's test output says the tests ran out of time: such a run is
+# not run again, which would only double the wait.
+TIMED_OUT_TESTS = "The tests took longer than"
+
+
+def passed_in_either(first, second):
+    """Two runs' test outcomes as one: a test passes when it passed in either.
+    Some projects' tests time a short budget and fail at random when every
+    core is busy; a second run tells such a test from one that fails."""
+    merged = dict(first)
+    for name, result in second.items():
+        if merged.get(name) != "ok":
+            merged[name] = result
+    return merged
+
+
+def run_again_if_failed(results, output, again):
+    """`results` and `output`, or, when a test in them failed and the tests did
+    not run out of time, both runs' outcomes as one (`passed_in_either`) and
+    the second run's output. `again` runs the tests once more."""
+    if all(result == "ok" for result in results.values()) or TIMED_OUT_TESTS in output:
+        return results, output
+    second, second_output = again()
+    if not second:
+        return results, output
+    return passed_in_either(results, second), second_output
 
 
 def score_repo(repo, folder):
@@ -1693,6 +1721,13 @@ def score_repo(repo, folder):
         # errors explain why.
         return 0, len(counted), output[-MAX_OUTPUT_CHARS:], []
     passed, total, broken = repo_score(task, results)
+    if passed < total or broken:
+        # A counted test that failed, or an earlier one, is run once more
+        # before it costs the run a point.
+        results, output = run_again_if_failed(
+            results, output, lambda: repo_results(repo, folder)
+        )
+        passed, total, broken = repo_score(task, results)
     return passed, total, shown_output(output, results, set(counted), install_kind(task)), broken
 
 

@@ -407,14 +407,24 @@ def main(task_dir, clone, out):
     # A test binary they cannot build on the checkout leaves no result; the
     # test is then not known to fail, and counted_tests keeps the checkout's
     # earlier tests out.
-    before_hidden, _ = tests_with(
-        folder, out, name, None, spec, command, hidden=True
+    # Some projects' tests time a short budget and fail at random when every
+    # core is busy: each of these runs goes once more when a test failed, and
+    # a test passes when it passed in either (runner.run_again_if_failed), as
+    # a run is scored. A counted test then fails in both runs.
+    before_hidden, _ = runner.run_again_if_failed(
+        *tests_with(folder, out, name, None, spec, command, hidden=True),
+        lambda: tests_with(folder, out, name, None, spec, command, hidden=True),
     )
 
     # The range's own change with the hidden tests over it: what full marks
     # look like, as a run is scored.
-    after, after_output = tests_with(
-        folder, out, name, reference(clone, base, last), spec, command, hidden=True
+    after, after_output = runner.run_again_if_failed(
+        *tests_with(
+            folder, out, name, reference(clone, base, last), spec, command, hidden=True
+        ),
+        lambda: tests_with(
+            folder, out, name, reference(clone, base, last), spec, command, hidden=True
+        ),
     )
     counted = counted_tests(after, before_plain, before_hidden)
     if not counted:
@@ -464,8 +474,13 @@ def main(task_dir, clone, out):
     # prints both it and what the untouched checkout scores.
     with open(task_file, encoding="utf-8") as f:
         stored = json.load(f)
-    reference_results, reference_output = tests_with(
-        folder, out, name, reference(clone, base, last), spec, command, hidden=True
+    reference_results, reference_output = runner.run_again_if_failed(
+        *tests_with(
+            folder, out, name, reference(clone, base, last), spec, command, hidden=True
+        ),
+        lambda: tests_with(
+            folder, out, name, reference(clone, base, last), spec, command, hidden=True
+        ),
     )
     problem = check_scores(name, stored, reference_results, before_hidden)
     if problem:

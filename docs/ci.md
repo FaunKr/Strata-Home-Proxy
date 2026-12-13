@@ -58,9 +58,10 @@ The code-bench image's build also builds its repo tasks: it clones each
 task's repository, installs its dependencies (vendors crates, makes a pip
 `.venv`, installs a `node_modules`), prebuilds and runs each task's tests
 three times (the checkout, the checkout with the hidden tests, the reference
-change), about 2 minutes for pc-force-endpoints, about 20 for
+change), the last two once more when a test failed (the README's *The repo
+task*): about 2 minutes for pc-force-endpoints, about 25 for
 strata-tool-call-counters (its tests run on two threads), seconds for toml's,
-and about 13 minutes for the ky task's ava suite, one file at a time, outside the cache.
+and about 13 minutes for the ky task's serial ava suite, outside the cache.
 `tools/code-bench/prepare_repo_task.py` and a task's `repo.json` select it
 (`bench=true`, and `publish-bench=true` on `main`).
 
@@ -86,7 +87,8 @@ not start the whole CI.
 - Each job runs once at a time and ends after 30 minutes, `publish-bench`
   after 90: without its layer cache the code benchmark's image builds every
   repo task again: about 37 minutes in a PR's `image` job before
-  strata-tool-call-counters moved to two threads, which adds about 11. A newer push to
+  strata-tool-call-counters moved to two threads, which adds about 11, and
+  failed test runs ran once more, which adds about 10. A newer push to
   `main` cancels a publish that is still running: only the newest commit's
   image is published. `:latest` only moves once an image is pushed in full,
   and the next push catches up on what a cancelled or failed one missed. A

@@ -176,6 +176,9 @@ tests and leaves out the browser test file, which needs a browser the image
 does not have, and one earlier test that times retries against an 800 ms
 budget: under load it fails at random, which would change the counted tests
 at image build and score a run as breaking it.
+The strata-tool-call-counters task runs the proxy's tests on two threads:
+one of its counted tests waits 5 seconds for a scraped value, and with every
+core busy it ran out of time at image build.
 
 The counted tests are fail-to-pass: those that fail on the unmodified
 checkout with the hidden test files laid over and pass with the reference

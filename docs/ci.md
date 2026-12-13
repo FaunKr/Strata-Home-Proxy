@@ -82,7 +82,9 @@ not start the whole CI.
   nothing, and `.dockerignore` keeps them out of the image. A change to
   `ci.yml` publishes both, and so does a manual run of the workflow on `main`,
   e.g. to pick up a newer base image.
-- Each job runs once at a time and ends after 30 minutes. A newer push to
+- Each job runs once at a time and ends after 30 minutes, `publish-bench`
+  after 90: without its layer cache the code benchmark's image builds every
+  repo task again, which takes about 50 minutes. A newer push to
   `main` cancels a publish that is still running: only the newest commit's
   image is published. `:latest` only moves once an image is pushed in full,
   and the next push catches up on what a cancelled or failed one missed. A

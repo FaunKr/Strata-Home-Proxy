@@ -265,7 +265,7 @@ jobs:
     concurrency:
       group: publish-bench
       cancel-in-progress: true
-    timeout-minutes: 30
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write

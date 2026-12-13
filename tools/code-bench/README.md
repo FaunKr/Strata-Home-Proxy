@@ -170,15 +170,16 @@ runner prepends the tool: `cargo`, the checkout's `.venv/bin/python` (pytest,
 started isolated) or its `node_modules/.bin/ava`. It reads cargo's
 `Running`/`test ...` lines, pytest's verbose node ids
 (`tests/test_x.py::test_y[param]`) and ava's TAP lines (`file › test`). The
-filelock task's test command runs the test file
-the fix's commit changes; the ky task's runs ava serially on the root node
-tests and leaves out the browser test file, which needs a browser the image
-does not have, and one earlier test that times retries against an 800 ms
-budget: under load it fails at random, which would change the counted tests
-at image build and score a run as breaking it; the strata-tool-call-counters
-task's runs the proxy's tests on two threads, since one of its counted tests
-waits 5 seconds for a scraped value and ran out of time at image build with
-every core busy.
+filelock task's test command runs the test file the fix's commit changes.
+The ky task's runs ava serially on the root node tests, one test file at a
+time, and leaves out the browser test file, which needs a browser the image
+does not have. Several of ky's retry tests run against a short time budget:
+with several test files running at once they failed at random, which changed
+the counted tests at image build and would score a run as breaking them. One
+of them, which retries against an 800 ms budget, is left out as well. The
+strata-tool-call-counters task runs the proxy's tests on two threads, since
+one of its counted tests waits 5 seconds for a scraped value and ran out of
+time at image build with every core busy.
 
 The counted tests are fail-to-pass: those that fail on the unmodified
 checkout with the hidden test files laid over and pass with the reference

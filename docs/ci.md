@@ -60,7 +60,7 @@ task's repository, installs its dependencies (vendors crates, makes a pip
 three times (the checkout, the checkout with the hidden tests, the reference
 change), about 2 minutes for pc-force-endpoints, about 20 for
 strata-tool-call-counters (its tests run on two threads), seconds for toml's,
-and about 10 minutes for the ky task's serial ava suite, outside the cache.
+and about 13 minutes for the ky task's ava suite, one file at a time, outside the cache.
 `tools/code-bench/prepare_repo_task.py` and a task's `repo.json` select it
 (`bench=true`, and `publish-bench=true` on `main`).
 

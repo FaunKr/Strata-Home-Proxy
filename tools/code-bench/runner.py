@@ -1668,17 +1668,6 @@ def shown_output(output, results, counted, kind="cargo"):
     return "\n".join(keep)[-MAX_OUTPUT_CHARS:]
 
 
-def run_repo_tests(task, folder, command=None):
-    """Each test's outcome of a repo task's test command in `folder`, and the
-    tool's output; no result when they do not build or cannot be put in
-    place."""
-    argv, env = repo_command(task, folder, command or task["command"])
-    output, code = run_as_agent(argv, folder, REPO_TEST_TIMEOUT, env)
-    if code is None:
-        output += f"\n{TIMED_OUT_TESTS} {limit_text(REPO_TEST_TIMEOUT)}."
-    return parse_repo_results(install_kind(task), output), output
-
-
 # How a repo task's test output says the tests ran out of time: such a run is
 # not run again, which would only double the wait.
 TIMED_OUT_TESTS = "The tests took longer than"
@@ -1695,40 +1684,60 @@ def passed_in_either(first, second):
     return merged
 
 
-def run_again_if_failed(results, output, again):
-    """`results` and `output`, or, when a test in them failed and the tests did
-    not run out of time, both runs' outcomes as one (`passed_in_either`) and
-    the second run's output. `again` runs the tests once more."""
+def run_again_if_failed(run):
+    """The test outcomes and output of `run()`; when a test failed and the
+    tests did not run out of time, `run()` goes once more and the result is
+    both runs' outcomes as one (`passed_in_either`) with the second run's
+    output. A second run with no result keeps the first."""
+    results, output = run()
     if all(result == "ok" for result in results.values()) or TIMED_OUT_TESTS in output:
         return results, output
-    second, second_output = again()
+    second, second_output = run()
     if not second:
         return results, output
     return passed_in_either(results, second), second_output
+
+
+def run_repo_tests(task, folder, command=None):
+    """Each test's outcome of a repo task's test command in `folder`, and the
+    tool's output; no result when they do not build or cannot be put in
+    place."""
+    argv, env = repo_command(task, folder, command or task["command"])
+    output, code = run_as_agent(argv, folder, REPO_TEST_TIMEOUT, env)
+    if code is None:
+        output += f"\n{TIMED_OUT_TESTS} {limit_text(REPO_TEST_TIMEOUT)}."
+    return parse_repo_results(install_kind(task), output), output
+
 
 
 def score_repo(repo, folder):
     """How many of the counted tests pass, out of how many, the test tool's
     output and the tests that passed on the checkout and fail now."""
     task = repo_task(repo)
-    # The tool that scores comes from the image, not from the agent's folder:
-    # a patched pytest or ava there decides nothing.
-    restore_dependencies(repo, folder)
     counted = list(task["counted"])
-    results, output = repo_results(repo, folder)
+    results, output = scored_results(repo, folder)
     if not results:
         # Nothing ran: it does not build. The compiler's or collection's
         # errors explain why.
         return 0, len(counted), output[-MAX_OUTPUT_CHARS:], []
     passed, total, broken = repo_score(task, results)
-    if passed < total or broken:
+    if (passed < total or broken) and TIMED_OUT_TESTS not in output:
         # A counted test that failed, or an earlier one, is run once more
-        # before it costs the run a point.
-        results, output = run_again_if_failed(
-            results, output, lambda: repo_results(repo, folder)
-        )
-        passed, total, broken = repo_score(task, results)
+        # before it costs the run a point; the agent's code ran in between,
+        # so the image's tools are put back again first.
+        second, second_output = scored_results(repo, folder)
+        if second:
+            results, output = passed_in_either(results, second), second_output
+            passed, total, broken = repo_score(task, results)
     return passed, total, shown_output(output, results, set(counted), install_kind(task)), broken
+
+
+def scored_results(repo, folder):
+    """One scoring run of a repo task: the image's own dependencies put back
+    over the folder (a patched pytest or ava there decides nothing), then the
+    tests with the hidden files laid over."""
+    restore_dependencies(repo, folder)
+    return repo_results(repo, folder)
 
 
 def repo_results(repo, folder, command=None, spec=None, hidden=True):

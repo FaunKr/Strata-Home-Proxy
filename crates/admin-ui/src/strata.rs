@@ -3750,6 +3750,13 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                 <pre class="lines">{reference}</pre>
             }
         });
+    // What the agent said last, e.g. why it stopped without a change.
+    let last_message = task.last_message.clone().map(|text| {
+        view! {
+            <p class="small strong">"The agent's last message"</p>
+            <pre class="lines">{text}</pre>
+        }
+    });
     let no_files = (task.files.is_empty() && !repo)
         .then(|| view! { <p class="hint">"The agent left no Python file."</p> });
     // Tests that passed before the change and fail after it.
@@ -3821,6 +3828,7 @@ fn CodeBenchTaskRow(task: CodeBenchTask) -> impl IntoView {
                 <p class=quality_class>{quality_text}</p>
                 <details class="advanced">
                     <summary>"Code and test output"</summary>
+                    {last_message}
                     {files}
                     {no_files}
                     {diff}

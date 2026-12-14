@@ -260,6 +260,7 @@ def baseline_warnings(name, folder, language, command, spec=None):
             language,
             packages=packages,
             strict=True,
+            checkout=folder,
         )
     except runner.LintError as e:
         sys.exit(f"{name}: the checkout's lint fails: {e}")

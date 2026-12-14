@@ -64,6 +64,10 @@ event("step_start", 1000)
 event("step_finish", 3000, tokens={"input": 500, "output": 80, "reasoning": 20})
 event("step_start", 3100)
 event("step_finish", 4100, tokens={"input": 700, "output": 100})
+if os.environ.get("FAKE_REPLY"):
+    # The model's texts to the user; the last one says why it stopped.
+    event("text", 4200, type="text", text="Looking at the code first.")
+    event("text", 4300, type="text", text=os.environ["FAKE_REPLY"])
 solution = os.environ.get("FAKE_SOLUTION")
 if solution:
     name, text = solution.split("=", 1)

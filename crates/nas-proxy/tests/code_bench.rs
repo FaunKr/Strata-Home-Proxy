@@ -822,6 +822,28 @@ async fn a_task_keeps_the_warnings_it_added_and_its_size_against_the_reference()
 }
 
 #[tokio::test]
+async fn a_task_keeps_the_agents_last_message() {
+    let (s, runner, dir) = with_runner_kept("code-bench-last-message").await;
+    let mut b = logged_in(&s.url).await;
+    b.call("code-bench-start", &SUITE_CODE).await;
+    let mut end = run("IQ3_XXS", "done");
+    end["tasks"][0]["last_message"] = json!("I could not find where the counters are read.");
+    drive_end(&s, &runner, "IQ3_XXS", end).await;
+    let v = page(&mut b).await;
+    assert_eq!(
+        v["history"][0]["runs"][0]["tasks"][0]["last_message"],
+        "I could not find where the counters are read.",
+        "{v}"
+    );
+    // The results file keeps it, so a restarted proxy shows it too.
+    let file = std::fs::read_to_string(dir.join("code-bench.json")).unwrap();
+    assert!(
+        file.contains("I could not find where the counters are read."),
+        "{file}"
+    );
+}
+
+#[tokio::test]
 async fn a_run_sends_each_tasks_reference_solution() {
     let (s, runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;

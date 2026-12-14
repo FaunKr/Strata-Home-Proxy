@@ -624,6 +624,8 @@ async function benchHistory(page, errors, name) {
     const bookmarks = extended.locator('li').filter({ hasText: 'Bookmarks HTTP service' });
     await bookmarks.locator('summary').filter({ hasText: 'Code and test output' }).click(wait);
     await bookmarks.getByText('Reference change').waitFor(wait);
+    // What the agent said last, with its change.
+    await bookmarks.getByText("The agent's last message").waitFor(wait);
     await extended.getByText('Quality: 7.5/10').first().waitFor(wait);
     // A run graded by another judge than the newest of the table says so.
     await extended.getByText('other judge, not comparable').waitFor(wait);

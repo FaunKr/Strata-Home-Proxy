@@ -1277,6 +1277,10 @@ pub struct CodeBenchTask {
     /// Output tokens over the time the model calls took.
     #[serde(default)]
     pub output_tps: Option<f64>,
+    /// The model's last text to the user, e.g. why it stopped without a
+    /// change; none when it wrote none, also in runs from before it was kept.
+    #[serde(default)]
+    pub last_message: Option<String>,
     /// Hidden tests passed, out of `total`.
     #[serde(default)]
     pub passed: u32,

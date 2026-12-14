@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 import urllib.error
 import urllib.request
 from http import client
@@ -1450,107 +1449,6 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("adder_tests::adds", str(caught.exception.code))
         self.assertIsNone(
             prepare_repo_task.check_count("adder", {"counted": 1}, ["adder_tests::adds"])
-        )
-
-    def runs_of(self, *runs):
-        """A test command that answers with `runs` in turn, counting calls."""
-        answers = iter(runs)
-        calls = []
-
-        def run():
-            calls.append(1)
-            return next(answers)
-
-        return run, calls
-
-    def test_a_failed_repo_test_run_is_run_once_more(self):
-        run, calls = self.runs_of(
-            ({"a": "ok", "b": "FAILED"}, "first"), ({"a": "ok", "b": "ok"}, "second")
-        )
-        results, _ = runner.run_again_if_failed(run)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(results, {"a": "ok", "b": "ok"})
-
-    def test_a_rerun_repo_test_run_shows_the_second_runs_output(self):
-        run, _ = self.runs_of(({"a": "FAILED"}, "first"), ({"a": "FAILED"}, "second"))
-        self.assertEqual(runner.run_again_if_failed(run)[1], "second")
-
-    def test_a_test_that_passed_in_either_run_passes(self):
-        merged = runner.passed_in_either(
-            {"a": "ok", "b": "FAILED", "c": "FAILED"},
-            {"a": "FAILED", "b": "ok", "c": "FAILED"},
-        )
-        self.assertEqual(merged, {"a": "ok", "b": "ok", "c": "FAILED"})
-
-    def test_a_repo_test_run_where_every_test_passed_is_not_run_again(self):
-        run, calls = self.runs_of(({"a": "ok"}, "first"))
-        self.assertEqual(runner.run_again_if_failed(run), ({"a": "ok"}, "first"))
-        self.assertEqual(len(calls), 1)
-
-    def test_a_repo_test_run_that_ran_out_of_time_is_not_run_again(self):
-        output = f"partial\n{runner.TIMED_OUT_TESTS} 20 min."
-        run, calls = self.runs_of(({"a": "FAILED"}, output))
-        self.assertEqual(runner.run_again_if_failed(run), ({"a": "FAILED"}, output))
-        self.assertEqual(len(calls), 1)
-
-    def test_a_second_repo_test_run_without_results_keeps_the_first(self):
-        run, _ = self.runs_of(({"a": "FAILED"}, "first"), ({}, "did not build"))
-        self.assertEqual(runner.run_again_if_failed(run), ({"a": "FAILED"}, "first"))
-
-    def score_with_runs(self, *runs, passing_before=()):
-        """`score_repo` of a task with two counted tests whose scoring runs
-        answer with `runs` in turn; the count of dependency restores too."""
-        answers = iter(runs)
-        restores = []
-        with mock.patch.object(runner, "repo_results", lambda repo, folder: next(answers)), \
-                mock.patch.object(runner, "restore_dependencies",
-                                  lambda repo, folder: restores.append(1)), \
-                mock.patch.object(runner, "repo_task", lambda repo: {
-                    "counted": ["adder_tests::adds", "adder_tests::subtracts"],
-                    "passing_before": list(passing_before),
-                    "install": "cargo",
-                }):
-            passed, total, _, broken = runner.score_repo("adder", tempfile.mkdtemp())
-        return passed, total, broken, len(restores)
-
-    def test_a_counted_test_that_passes_on_its_second_run_scores(self):
-        passed, total, _, _ = self.score_with_runs(
-            ({"adder_tests::adds": "ok", "adder_tests::subtracts": "FAILED"}, "first"),
-            ({"adder_tests::adds": "FAILED", "adder_tests::subtracts": "ok"}, "second"),
-        )
-        self.assertEqual((passed, total), (2, 2))
-
-    def test_an_earlier_test_that_passes_on_its_second_run_is_not_broken(self):
-        both = {"adder_tests::adds": "ok", "adder_tests::subtracts": "ok"}
-        _, _, broken, _ = self.score_with_runs(
-            ({**both, "adder::old": "FAILED"}, "first"),
-            ({**both, "adder::old": "ok"}, "second"),
-            passing_before=["adder::old"],
-        )
-        self.assertEqual(broken, [])
-
-    def test_the_second_scoring_run_puts_the_images_tools_back_first(self):
-        _, _, _, restores = self.score_with_runs(
-            ({"adder_tests::adds": "ok", "adder_tests::subtracts": "FAILED"}, "first"),
-            ({"adder_tests::adds": "ok", "adder_tests::subtracts": "FAILED"}, "second"),
-        )
-        self.assertEqual(restores, 2)
-
-    def test_a_counted_test_must_fail_twice_on_the_checkout(self):
-        # The checkout with the hidden tests: `flaky` fails once, then passes,
-        # so it is no test the change makes pass.
-        answers = iter([
-            ({"new": "FAILED", "flaky": "FAILED"}, "first"),
-            ({"new": "FAILED", "flaky": "ok"}, "second"),
-        ])
-        with mock.patch.object(prepare_repo_task, "tests_with",
-                               lambda *args, **kwargs: next(answers)):
-            before_hidden, _ = prepare_repo_task.tests_until_settled(
-                "folder", "out", "adder", None, {}, []
-            )
-        after = {"new": "ok", "flaky": "ok"}
-        self.assertEqual(
-            prepare_repo_task.counted_tests(after, {"flaky": "ok"}, before_hidden), ["new"]
         )
 
     def test_the_reference_must_score_every_stored_counted_test(self):

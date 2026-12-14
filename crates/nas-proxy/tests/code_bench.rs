@@ -3215,6 +3215,49 @@ async fn a_judge_that_never_answers_leaves_an_error_and_the_run_still_ends() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The judge's error on the first task of a run that ends while the judge URL
+/// is what `url_from_addr` makes of the fake judge's address.
+async fn judge_error_at(name: &str, url_from_addr: impl FnOnce(&str) -> String) -> String {
+    let (s, runner, judge, dir) = with_judge(name).await;
+    let addr = judge.addr.lock().unwrap().clone();
+    s.state
+        .settings
+        .set("CODE_BENCH_JUDGE_URL", &url_from_addr(&addr))
+        .unwrap();
+    let mut b = logged_in(&s.url).await;
+    run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;
+    let v = page(&mut b).await;
+    let error = v["history"][0]["runs"][0]["tasks"][0]["quality_error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no judge error: {v}"))
+        .to_string();
+    std::fs::remove_dir_all(&dir).unwrap();
+    error
+}
+
+#[tokio::test]
+async fn a_judge_error_names_why_the_request_failed() {
+    // A port nothing listens on: the connection is refused.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let error = judge_error_at("judge-error-cause", |_| format!("http://127.0.0.1:{port}")).await;
+    assert!(error.contains("does not answer"), "{error}");
+    assert!(error.to_lowercase().contains("refused"), "{error}");
+}
+
+#[tokio::test]
+async fn an_https_judge_is_reached_over_tls() {
+    // The fake judge speaks plain HTTP: a TLS handshake with it fails, where
+    // a client without TLS would refuse the https URL before connecting.
+    let error = judge_error_at("judge-over-tls", |addr| {
+        addr.replacen("http://", "https://", 1)
+    })
+    .await;
+    assert!(!error.contains("scheme is not http"), "{error}");
+    assert!(error.contains("corrupt message"), "{error}");
+}
+
 #[tokio::test]
 async fn the_grade_mean_is_rounded_to_one_decimal() {
     let task = graded_first_task("judge-mean-rounding", [8.0, 8.0, 8.0, 8.0, 8.1], |_| {}).await;

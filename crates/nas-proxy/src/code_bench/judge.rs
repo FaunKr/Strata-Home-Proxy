@@ -119,6 +119,20 @@ fn session_id(suite: Suite, started: u64, task: &str) -> String {
     format!("strata-code-bench-{}-{started}-{task}", suite.text())
 }
 
+/// `e` and each error that caused it, as one line: reqwest's own text names
+/// only the address ("error sending request for url"), the cause says why
+/// (refused, a certificate, a name that does not resolve).
+fn with_causes(e: &reqwest::Error) -> String {
+    let mut text = e.to_string();
+    let mut cause = std::error::Error::source(e);
+    while let Some(c) = cause {
+        text.push_str(": ");
+        text.push_str(&c.to_string());
+        cause = c.source();
+    }
+    text
+}
+
 /// One chat completion for `task`, turned into its quality block.
 async fn ask(
     client: &reqwest::Client,
@@ -145,7 +159,7 @@ async fn ask(
         }))
         .send()
         .await
-        .map_err(|e| format!("The judge does not answer: {e}"))?;
+        .map_err(|e| format!("The judge does not answer: {}", with_causes(&e)))?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("The judge answered {status}."));
@@ -297,7 +311,7 @@ pub async fn models(state: &AppState) -> Result<Vec<String>, String> {
     let resp = request
         .send()
         .await
-        .map_err(|e| format!("The judge does not answer: {e}"))?;
+        .map_err(|e| format!("The judge does not answer: {}", with_causes(&e)))?;
     if !resp.status().is_success() {
         return Err(format!("The judge answered {}.", resp.status()));
     }

@@ -106,6 +106,8 @@
   "!a user abort while Ky waits out the rest of the totalTimeout budget throws the abort reason",
   "--match",
   "!a retry delay at or above the remaining totalTimeout budget waits out the budget and then times out",
+  "--match",
+  "!RateLimit-Reset delay seconds are respected like Retry-After",
   "test/*.ts",
   "!test/browser.ts"
  ],

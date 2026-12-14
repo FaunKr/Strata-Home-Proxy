@@ -172,10 +172,12 @@ started isolated) or its `node_modules/.bin/ava`. It reads cargo's
 (`tests/test_x.py::test_y[param]`) and ava's TAP lines (`file › test`). The
 filelock task's test command runs the test file the fix's commit changes.
 The ky task's runs ava serially on the root node tests and leaves out the
-browser test file, which needs a browser the image does not have, and the
-earlier tests of ky's `test/retry*.ts` files that work with time: a
-`totalTimeout` or a numeric `timeout`, `Date.now`, `performance.now` or an
-elapsed time (50 tests, each a `--match '!<title>'`). Several of them run
+browser test file, which needs a browser the image does not have, and 51
+earlier tests of ky's `test/retry*.ts` files, each a `--match '!<title>'`.
+They were picked by keyword, as the tests with a fixed title whose body
+works with time (a `totalTimeout` or a numeric `timeout`, `Date.now`,
+`performance.now`, an elapsed time, or `withPerformance`, which waits in
+real time); some of them fake the clock and would not flake. Several run
 against a budget of a few hundred milliseconds and failed at random when
 every core was busy, which changed the counted tests at image build and
 would score a run as breaking them. The strata-tool-call-counters task runs

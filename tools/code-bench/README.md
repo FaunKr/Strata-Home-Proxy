@@ -81,10 +81,10 @@ Strata → Timeouts, otherwise a suggestion from the slowest installed model in
 for every extended task.
 
 The change is `diff`: against the checkout for a repo task, against an empty
-folder for a files or new-repo task, whose whole project is new. The
-`CARGO_HOME` the runner gives a task (`target/cargo-home`, with the package
-relay's config) is no part of it, also in a checkout whose `.gitignore` does
-not name `target/`.
+folder for a files or new-repo task, whose whole project is new. The package
+relay's cargo config the runner writes (`target/cargo-home/config.toml`) is
+no part of it, also in a checkout whose `.gitignore` does not name `target/`;
+what the agent writes beside it is.
 
 `last_message` is the model's last text in opencode's events, as the page
 shows it under *The agent's last message*: why it stopped, also when it
@@ -96,8 +96,9 @@ config changes nothing), `cargo clippy` with its default lints on Rust,
 ESLint with its recommended rules on JavaScript and `tsc --strict --noEmit`
 on TypeScript. A task names its language, and the
 tools run as `agent`, on the task folder. In a repo task they leave out what
-the checkout's `.gitignore` names, such as a build's output (ky's
-`distribution/`, which the agent's `npm run build` writes). Their versions are pinned in
+the checkout in the image ignores, such as a build's output (ky's
+`distribution/`, which the agent's `npm run build` writes); a file it tracks
+stays. Their versions are pinned in
 `tools/code-bench/lint-versions`, which the image installs from and
 `scripts/lint-versions.sh` reads (CI takes its ESLint from there too). In a
 repo task `warnings_added` holds only the warnings the change adds, compared
@@ -333,6 +334,7 @@ untrusted code. It does not reach:
 | processes outliving the task | opencode's process group ends with opencode, the tests' after scoring |
 | a task's config reaching root's files or another task's folder | the linters run as `agent`, in a process group of their own, on the task folder; their versions come from `lint-versions` |
 | the repo task's real fix on a registry | the run body's marker, `RegistryState.allowed()`, the canonical-path check and the exact-name refusal: only a marked task gets the relay, a path must have its registry's canonical shape, and the package name derived from it must not be one the task refuses (403, naming the package). Every other package of PyPI, npm and crates.io is mirrored; each extended repo task names the refused names, and the toml task refuses every crate toml-rs publishes |
+| the lint's ignore rules | a repo task's linters leave out only what the root-owned checkout in the image ignores (`git check-ignore` there, no global excludes file): a `.gitignore`, `.git/info/exclude` or `core.excludesFile` the agent writes in its folder hides no file from `warnings_added` |
 | the judge's key | the proxy calls the judge itself and never tells the runner about it: no judge field in the run body, and the relay forwards only `/v1` with the run's own key |
 
 Known gap: the code under test runs in the test run's process and can print a

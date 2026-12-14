@@ -135,6 +135,11 @@ def make_repo_task(name="adder", gitignore="/target\nfake-args.json\n", language
 
 
 REPO_CHECKOUT = make_repo_task()
+
+
+def changed_files(diff):
+    """The paths a diff in git's shape changes."""
+    return {l.split(" b/", 1)[1] for l in diff.splitlines() if l.startswith("diff --git ")}
 REPO_TASK = {"name": "adder", "title": "Adder", "kind": "repo", "repo": "adder", "files": {"TASK.md": "Add adds and subtracts.\n"}}
 
 
@@ -1626,8 +1631,7 @@ class RunnerTest(unittest.TestCase):
         diff = self.run_tasks([REPO_TASK])["tasks"][0]["diff"]
         self.assertIn("-base", diff)
         self.assertIn("+adds", diff)
-        changed = {l.split(" b/", 1)[1] for l in diff.splitlines() if l.startswith("diff --git ")}
-        self.assertEqual(changed, {"src/lib.txt"})
+        self.assertEqual(changed_files(diff), {"src/lib.txt"})
 
     def test_the_diff_leaves_out_the_cargo_home_the_runner_gives_the_task(self):
         # A Python checkout's .gitignore does not name target/, where the
@@ -1635,8 +1639,14 @@ class RunnerTest(unittest.TestCase):
         make_repo_task("untargeted", gitignore="target/fake-args.json\n")
         os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds\n"
         task = self.run_tasks([dict(REPO_TASK, repo="untargeted", registry=True)])["tasks"][0]
-        changed = {l.split(" b/", 1)[1] for l in task["diff"].splitlines() if l.startswith("diff --git ")}
-        self.assertEqual(changed, {"src/lib.txt"}, task["diff"])
+        self.assertEqual(changed_files(task["diff"]), {"src/lib.txt"}, task["diff"])
+
+    def test_what_the_agent_writes_beside_the_relay_config_stays_in_the_diff(self):
+        make_repo_task("untargeted-beside", gitignore="target/fake-args.json\n")
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({"target/cargo-home/hidden.rs": "fn mine() {}\n"})
+        task = self.run_tasks([dict(REPO_TASK, repo="untargeted-beside", registry=True)])["tasks"][0]
+        self.assertEqual(changed_files(task["diff"]), {"target/cargo-home/hidden.rs"}, task["diff"])
 
     def test_a_repo_tasks_lint_leaves_out_what_the_checkout_ignores(self):
         # A build's output, like ky's distribution/, is no part of the change.
@@ -1647,6 +1657,21 @@ class RunnerTest(unittest.TestCase):
             "src/app.js": "// warn no-unused-vars 'x' is defined but never used\n",
         })
         task = self.run_tasks([dict(REPO_TASK, repo="built")])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            ["src/app.js: no-unused-vars 'x' is defined but never used"],
+            task,
+        )
+
+    def test_ignore_rules_the_agent_adds_hide_no_warning(self):
+        # Only the checkout's own rules count: the agent's folder is its own.
+        make_repo_task("self-ignored", gitignore="/target\n", language="javascript")
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            ".gitignore": "/target\nsrc/\n",
+            "src/app.js": "// warn no-unused-vars 'x' is defined but never used\n",
+        })
+        task = self.run_tasks([dict(REPO_TASK, repo="self-ignored")])["tasks"][0]
         self.assertEqual(
             task["warnings_added"],
             ["src/app.js: no-unused-vars 'x' is defined but never used"],

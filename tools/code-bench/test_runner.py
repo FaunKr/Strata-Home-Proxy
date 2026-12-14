@@ -70,10 +70,11 @@ FAKE_AVA_OUTPUT = (
 )
 
 
-def make_repo_task(name="adder"):
+def make_repo_task(name="adder", gitignore="/target\nfake-args.json\n", language="rust"):
     """A repo task as prepare_repo_task.py leaves it, for the fake cargo: a
     checkout with one commit that warns already, the feature's test file, the
-    test lists and the feature's own change as the reference."""
+    test lists and the feature's own change as the reference. `gitignore` is
+    the checkout's .gitignore, `language` the one its linters read."""
     root = Path(os.environ["REPO_TASKS_DIR"], name)
     checkout = root / "checkout"
     (checkout / "src").mkdir(parents=True)
@@ -81,7 +82,7 @@ def make_repo_task(name="adder"):
     (checkout / "src" / "lib.txt").write_text("base\nWARN old warning\n")
     (checkout / "Cargo.toml").write_text("[package]\nname = \"adder\"\n")
     # The fake opencode's own record of its arguments is no change of the task.
-    (checkout / ".gitignore").write_text("/target\nfake-args.json\n")
+    (checkout / ".gitignore").write_text(gitignore)
     (checkout / "target").mkdir()
     (checkout / "target" / "built").write_text("prebuilt\n")
     git = ["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -97,7 +98,9 @@ def make_repo_task(name="adder"):
     (root / "task.json").write_text(json.dumps({
         "base": base,
         "command": ["test", "--offline"],
-        "language": "rust",
+        "language": language,
+        # The fake cargo scores it, whichever language its linters read.
+        "install": "cargo",
         "counted": ["adder_tests::adds", "adder_tests::subtracts"],
         "passing_before": ["adder::old", "adder::other_old", "doc-adder::src/lib.rs - add (line 3)"],
         # What the checkout warned before the change; a change's warnings are
@@ -315,6 +318,7 @@ class RunnerTest(unittest.TestCase):
         os.environ.pop("FAKE_FILES", None)
         os.environ.pop("FAKE_LINES", None)
         os.environ.pop("FAKE_LARGE_FILES", None)
+        os.environ.pop("FAKE_REPLY", None)
 
     def call(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -1624,6 +1628,39 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("+adds", diff)
         changed = {l.split(" b/", 1)[1] for l in diff.splitlines() if l.startswith("diff --git ")}
         self.assertEqual(changed, {"src/lib.txt"})
+
+    def test_the_diff_leaves_out_the_cargo_home_the_runner_gives_the_task(self):
+        # A Python checkout's .gitignore does not name target/, where the
+        # runner writes the relay's cargo config.
+        make_repo_task("untargeted", gitignore="target/fake-args.json\n")
+        os.environ["FAKE_SOLUTION"] = "src/lib.txt=adds\n"
+        task = self.run_tasks([dict(REPO_TASK, repo="untargeted", registry=True)])["tasks"][0]
+        changed = {l.split(" b/", 1)[1] for l in task["diff"].splitlines() if l.startswith("diff --git ")}
+        self.assertEqual(changed, {"src/lib.txt"}, task["diff"])
+
+    def test_a_repo_tasks_lint_leaves_out_what_the_checkout_ignores(self):
+        # A build's output, like ky's distribution/, is no part of the change.
+        make_repo_task("built", gitignore="/target\n/distribution\n", language="javascript")
+        os.environ["FAKE_MODE"] = "files"
+        os.environ["FAKE_FILES"] = json.dumps({
+            "distribution/index.js": "// warn no-undef 'URL' is not defined.\n",
+            "src/app.js": "// warn no-unused-vars 'x' is defined but never used\n",
+        })
+        task = self.run_tasks([dict(REPO_TASK, repo="built")])["tasks"][0]
+        self.assertEqual(
+            task["warnings_added"],
+            ["src/app.js: no-unused-vars 'x' is defined but never used"],
+            task,
+        )
+
+    def test_a_task_keeps_the_agents_last_message(self):
+        os.environ["FAKE_REPLY"] = "I could not find where the counters are read."
+        task = self.run_tasks([REPO_TASK])["tasks"][0]
+        self.assertEqual(task["last_message"], "I could not find where the counters are read.", task)
+
+    def test_a_task_without_a_message_from_the_agent_has_none(self):
+        task = self.run_tasks([TASK])["tasks"][0]
+        self.assertIsNone(task["last_message"], task)
 
     def test_the_diff_includes_what_the_agent_committed(self):
         os.environ["FAKE_MODE"] = "commit"

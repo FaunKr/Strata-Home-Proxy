@@ -393,6 +393,11 @@ def config(model, api_key, context):
     }
 
 
+# The CARGO_HOME the runner gives a task, in its folder: no part of the
+# agent's change.
+TASK_CARGO_HOME = "target/cargo-home"
+
+
 def registry_env(folder):
     """What points pip, npm and cargo in `folder` at the registry relay. Only
     a task the run body marked gets it; the code benchmark's tasks keep their
@@ -403,7 +408,7 @@ def registry_env(folder):
         "PIP_INDEX_URL": f"{base}/simple/",
         "PIP_TRUSTED_HOST": host,
         "NPM_CONFIG_REGISTRY": f"{base}/npm/",
-        "CARGO_HOME": os.path.join(folder, "target", "cargo-home"),
+        "CARGO_HOME": os.path.join(folder, TASK_CARGO_HOME),
     }
 
 
@@ -413,7 +418,7 @@ def configure_registry(folder):
     environment alone."""
     write(
         folder,
-        "target/cargo-home/config.toml",
+        f"{TASK_CARGO_HOME}/config.toml",
         "[source.crates-io]\n"
         'replace-with = "registry-relay"\n'
         "\n"
@@ -434,6 +439,9 @@ class Stats:
         self._step_started = None
         # What opencode's error event said, e.g. that the model is unknown.
         self.error = None
+        # The model's last text to the user: why it stopped, e.g. when it
+        # changed nothing.
+        self.last_message = None
 
     def read(self, line):
         try:
@@ -447,6 +455,10 @@ class Stats:
         if kind == "error":
             data = (event.get("error") or {}).get("data") or {}
             self.error = str(data.get("message") or event.get("error"))
+        elif kind == "text":
+            text = (event.get("part") or {}).get("text")
+            if isinstance(text, str) and text.strip():
+                self.last_message = capped(text.strip())
         elif kind == "step_start":
             self._step_started = at
         elif kind == "step_finish":
@@ -497,6 +509,8 @@ class Run:
                 "input_tokens": 0,
                 "output_tokens": 0,
                 "output_tps": None,
+                # The model's last text: why it stopped.
+                "last_message": None,
                 "passed": 0,
                 "total": 0,
                 "timed_out": False,
@@ -627,6 +641,7 @@ class Run:
                 input_tokens=stats.input_tokens,
                 output_tokens=stats.output_tokens,
                 output_tps=stats.output_tps(),
+                last_message=stats.last_message,
                 passed=passed,
                 total=total,
                 timed_out=timed_out,
@@ -1076,7 +1091,9 @@ def _relative(folder, path):
 
 def _sources(folder, endings):
     """The files under `folder` with one of `endings`, leaving out generated
-    folders and links, as relative paths with forward slashes."""
+    folders, links and, in a checkout, what its .gitignore names (a build's
+    output, such as ky's distribution/), as relative paths with forward
+    slashes."""
     paths = []
     for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if d not in GENERATED_DIRS and not d.startswith("."))
@@ -1085,7 +1102,24 @@ def _sources(folder, endings):
             if not name.endswith(endings) or os.path.islink(full):
                 continue
             paths.append(os.path.relpath(full, folder).replace(os.sep, "/"))
-    return paths
+    return _not_ignored(folder, paths)
+
+
+def _not_ignored(folder, paths):
+    """`paths` without those the checkout's .gitignore names; all of them in
+    a folder that is no checkout, or when git cannot tell."""
+    if not paths or not os.path.isdir(os.path.join(folder, ".git")):
+        return paths
+    out, code = run_as_agent(
+        GIT + ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        folder,
+        LINT_TIMEOUT,
+        GIT_ENV,
+    )
+    if code != 0:
+        return paths
+    kept = set(out.split("\0"))
+    return [p for p in paths if p in kept]
 
 
 def _json_part(output, start, end):
@@ -1384,7 +1418,7 @@ def cargo_env(folder):
     leaves there reaches the next run, and the build settings the image
     prebuilt with, so its artifacts match."""
     return {
-        "CARGO_HOME": os.path.join(folder, "target", "cargo-home"),
+        "CARGO_HOME": os.path.join(folder, TASK_CARGO_HOME),
         "CARGO_TERM_COLOR": "never",
         **CARGO_BUILD_ENV,
     }
@@ -1523,6 +1557,7 @@ def run_as_agent(args, folder, timeout, env=None):
 
 # git as the agent, without the hooks or settings of anyone else: the folder
 # is the agent's, so is what its .git says.
+GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -1531,12 +1566,16 @@ def repo_diff(repo, folder):
     laid over it; also what it committed itself."""
     base = repo_task(repo)["base"]
     excludes = [f":(exclude){p}" for p in NOT_IN_DIFF]
-    git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
-    out, code = run_as_agent(git + ["add", "-A", "--", "."] + excludes, folder, 120, GIT_ENV)
+    out, code = run_as_agent(GIT + ["add", "-A", "--", "."] + excludes, folder, 120, GIT_ENV)
     if code != 0:
         return f"(no diff: git add failed: {out.strip()[-500:]})"
+    # The task's CARGO_HOME is the runner's, also in a checkout whose
+    # .gitignore does not name target/ (the relay's config in filelock). Left
+    # out of the diff only: git add refuses a pathspec that names an ignored
+    # folder, as target/ is in most checkouts.
+    excludes.append(f":(exclude){TASK_CARGO_HOME}")
     out, code = run_as_agent(
-        git + ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base, "--", "."] + excludes,
+        GIT + ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", base, "--", "."] + excludes,
         folder,
         120,
         GIT_ENV,

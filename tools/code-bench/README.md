@@ -81,14 +81,23 @@ Strata → Timeouts, otherwise a suggestion from the slowest installed model in
 for every extended task.
 
 The change is `diff`: against the checkout for a repo task, against an empty
-folder for a files or new-repo task, whose whole project is new.
+folder for a files or new-repo task, whose whole project is new. The
+`CARGO_HOME` the runner gives a task (`target/cargo-home`, with the package
+relay's config) is no part of it, also in a checkout whose `.gitignore` does
+not name `target/`.
+
+`last_message` is the model's last text in opencode's events, as the page
+shows it under *The agent's last message*: why it stopped, also when it
+changed nothing. None when it wrote no text.
 
 The warnings are the change's linter and compiler warnings, by fixed rules:
 ruff with its default rules and `--isolated` on Python (a task's own ruff
 config changes nothing), `cargo clippy` with its default lints on Rust,
 ESLint with its recommended rules on JavaScript and `tsc --strict --noEmit`
 on TypeScript. A task names its language, and the
-tools run as `agent`, on the task folder. Their versions are pinned in
+tools run as `agent`, on the task folder. In a repo task they leave out what
+the checkout's `.gitignore` names, such as a build's output (ky's
+`distribution/`, which the agent's `npm run build` writes). Their versions are pinned in
 `tools/code-bench/lint-versions`, which the image installs from and
 `scripts/lint-versions.sh` reads (CI takes its ESLint from there too). In a
 repo task `warnings_added` holds only the warnings the change adds, compared

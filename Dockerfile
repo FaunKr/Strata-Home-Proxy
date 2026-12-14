@@ -70,7 +70,9 @@ RUN scripts/check-exe-version.sh \
         "$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/pc-agent/Cargo.toml | head -n1)"
 
 FROM debian:trixie-slim
-# The certificates the code benchmark's judge is checked against over HTTPS.
+# The system's certificates: every HTTP client of the proxy loads them when
+# it is built (the judge checks its HTTPS address against them), and without
+# them the proxy does not start.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*

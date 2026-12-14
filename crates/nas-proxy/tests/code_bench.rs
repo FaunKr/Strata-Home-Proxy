@@ -3215,14 +3215,14 @@ async fn a_judge_that_never_answers_leaves_an_error_and_the_run_still_ends() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The judge's error on every task of a run that ends while the judge URL is
-/// `url`.
-async fn judge_error_at(name: &str, url: impl FnOnce(&str) -> String) -> String {
+/// The judge's error on the first task of a run that ends while the judge URL
+/// is what `url_from_addr` makes of the fake judge's address.
+async fn judge_error_at(name: &str, url_from_addr: impl FnOnce(&str) -> String) -> String {
     let (s, runner, judge, dir) = with_judge(name).await;
     let addr = judge.addr.lock().unwrap().clone();
     s.state
         .settings
-        .set("CODE_BENCH_JUDGE_URL", &url(&addr))
+        .set("CODE_BENCH_JUDGE_URL", &url_from_addr(&addr))
         .unwrap();
     let mut b = logged_in(&s.url).await;
     run_to_end(&s, &runner, &mut b, run("IQ3_XXS", "done")).await;

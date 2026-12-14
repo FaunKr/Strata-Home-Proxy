@@ -19,7 +19,10 @@ bytes = "1.12.1"
 futures-util = "0.3.34"
 hmac = "0.12.1"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
+# rustls for the code benchmark's judge, the one address the proxy reaches
+# over HTTPS (OpenCode Go and other hosted judges); it checks certificates
+# against the system's, which the image installs (ca-certificates).
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 strata-admin-ui = { path = "../admin-ui", features = ["ssr"] }
 strata-pc-protocol = { path = "../pc-protocol" }

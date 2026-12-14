@@ -70,6 +70,10 @@ RUN scripts/check-exe-version.sh \
         "$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/pc-agent/Cargo.toml | head -n1)"
 
 FROM debian:trixie-slim
+# The certificates the code benchmark's judge is checked against over HTTPS.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/strata-nas-proxy /usr/local/bin/strata-nas-proxy
 COPY --from=build /src/target/site /usr/local/share/strata-proxy/site
 COPY --from=build /src/target/x86_64-pc-windows-gnu/release/strata-pc-agent.exe \

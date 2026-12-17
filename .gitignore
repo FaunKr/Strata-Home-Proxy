@@ -1,5 +1,6 @@
 /target
 __pycache__/
+.DS_Store
 
 # Worktrees of Claude Code subagents.
 .claude/worktrees/

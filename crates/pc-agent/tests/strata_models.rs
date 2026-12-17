@@ -1297,7 +1297,7 @@ async fn every_start_writes_a_new_key_into_every_model() {
         Some(format!("Bearer {first}").as_str())
     );
 
-    s.agent.strata().restart().await;
+    s.agent.strata().restart().await.unwrap();
     let second = config_key(&s);
     assert_ne!(second, first);
     let (code, answer) = key_answer(&s).await;
@@ -1306,6 +1306,72 @@ async fn every_start_writes_a_new_key_into_every_model() {
     assert_eq!(
         answer["generation"],
         get(&s, "/status").await["strata_key_generation"]
+    );
+}
+
+#[tokio::test]
+async fn a_job_restart_that_cannot_stop_strata_fails_and_starts_no_second_strata() {
+    let s = setup("models-stop-fails-restart").await;
+    installed(&s);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = job(&s, json!({"kind": "set_key", "api_key": NEW_KEY})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
+async fn a_job_restart_without_stop_programs_fails_and_starts_no_second_strata() {
+    let s = setup("models-no-programs-restart").await;
+    installed(&s);
+    let mut managed = s.agent.managed();
+    managed.strata_processes = Some(vec![]);
+    s.agent.set_managed(managed).unwrap();
+    // Strata runs, started by hand, and the service has no program to stop.
+    let done = job(&s, json!({"kind": "set_key", "api_key": NEW_KEY})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no Strata programs")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_stop_strata_before_switching_models_fails_and_starts_no_second_strata() {
+    let s = setup("models-stop-fails-activate").await;
+    installed(&s);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = job(&s, json!({"kind": "activate", "model": "coder-IQ1_M"})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
     );
 }
 
@@ -1736,7 +1802,7 @@ async fn switching_the_speed_projection_is_refused_where_it_does_not_fit() {
     assert_eq!(code, 409, "a job running: {answer}");
     s.fake.strata_busy.store(false, Ordering::SeqCst);
     finished(&s).await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, answer) = post(&s, "/strata/jobs", body).await;
     assert_eq!(code, 409, "Gaming: {answer}");
 }

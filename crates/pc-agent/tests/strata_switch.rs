@@ -237,6 +237,74 @@ async fn a_terminal_strata_that_does_not_start_brings_the_old_start_back() {
 }
 
 #[tokio::test]
+async fn a_failed_stop_before_the_switch_fails_the_job_and_leaves_the_old_start() {
+    let s = setup("switch-stop-fails").await;
+    let old = old_folder(&s);
+    switchable(&s);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = job(&s, "switch_to_terminal").await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.agent.managed(), old);
+    assert!(terminal_folder(&s).installation().models().is_empty());
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        s.fake.starts.load(Ordering::SeqCst),
+        0,
+        "no start attempted"
+    );
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_stop_after_the_terminal_strata_fails_and_starts_no_old_strata() {
+    let s = setup_with("switch-cleanup-stop-fails", |c| c.context_start_secs = 2).await;
+    let old = old_folder(&s);
+    switchable(&s);
+    s.fake.strata_stays_down.store(true, Ordering::SeqCst);
+    s.fake.command(
+        "strata.cmd",
+        FakeCommand {
+            hang: true,
+            ..FakeCommand::default()
+        },
+    );
+    let (code, answer) = post(&s, "/strata/jobs", json!({"kind": "switch_to_terminal"})).await;
+    assert_eq!(code, 202, "{answer}");
+    job_until(&s, "waiting for Strata", |j| {
+        j["step"]
+            .as_str()
+            .is_some_and(|step| step.contains("ready"))
+    })
+    .await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = finished(&s).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.agent.managed(), old);
+    assert!(terminal_folder(&s).installation().models().is_empty());
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        s.fake.starts.load(Ordering::SeqCst),
+        1,
+        "only the Terminal start, no old Strata next to it"
+    );
+}
+
+#[tokio::test]
 async fn the_switch_is_only_for_an_old_strata_folder() {
     let s = setup("switch-terminal").await;
     SetupLeaves::terminal(
@@ -338,7 +406,7 @@ async fn a_cancel_while_strata_is_busy_leaves_the_old_strata_serving() {
 async fn the_switch_is_refused_in_gaming_mode() {
     let s = setup("switch-gaming").await;
     old_folder(&s);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(
         refused(&s, "switch_to_terminal").await,
         "Gaming mode is on: switch it off first"
@@ -419,7 +487,7 @@ async fn gaming_mode_during_the_switch_leaves_the_old_start() {
     let old = old_folder(&s);
     switchable(&s);
     switch_waiting(&s).await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(finished(&s).await["state"], "cancelled");
     assert_eq!(s.agent.managed(), old);
     assert!(terminal_folder(&s).installation().models().is_empty());

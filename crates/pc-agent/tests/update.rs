@@ -390,8 +390,8 @@ async fn nothing_in_the_old_service_starts_strata_after_the_handover() {
     assert_eq!(code, 202, "{body}");
     s.agent.watchdog_tick().await;
     s.agent.resumed();
-    s.agent.set_gaming(true);
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
 }
@@ -420,7 +420,7 @@ async fn the_new_service_starts_strata_once_and_removes_the_marker() {
 #[tokio::test]
 async fn the_marker_starts_no_strata_in_gaming_mode() {
     let s = setup("update-marker-gaming").await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     std::fs::write(marker(&s), b"").unwrap();
     new_service_starts(&s).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
@@ -476,10 +476,9 @@ async fn a_loading_strata_that_cannot_be_stopped_refuses_the_update() {
     s.fake.stop_fails.store(true, Ordering::SeqCst);
     let (code, body) = post(&s, "/update", serde_json::json!({})).await;
     assert_eq!(code, 409, "{body}");
-    assert!(
-        body["reason"].as_str().unwrap().contains("did not stop"),
-        "{body}"
-    );
+    let reason = body["reason"].as_str().unwrap();
+    assert!(reason.contains("did not stop"), "{body}");
+    assert!(reason.contains("taskkill failed"), "{body}");
     unchanged(&s);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 1, "no second Strata");
 }
@@ -497,7 +496,25 @@ async fn without_strata_programs_to_end_a_running_strata_refuses_the_update() {
     s.agent.strata().start();
     let (code, body) = post(&s, "/update", serde_json::json!({})).await;
     assert_eq!(code, 409, "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("no Strata programs")),
+        "{body}"
+    );
     unchanged(&s);
+}
+
+#[tokio::test]
+async fn an_update_still_replaces_the_program_when_strata_is_not_running_and_the_stop_fails() {
+    let s = with_nas("update-stop-fails-off", StatusCode::OK, PROGRAM).await;
+    s.fake.strata_up.store(false, Ordering::SeqCst);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = post(&s, "/update", serde_json::json!({})).await;
+    assert_eq!(code, 202, "{body}");
+    assert_eq!(s.fake.replaced.lock().unwrap().as_deref(), Some(PROGRAM));
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
 }
 
 /// The NAS's request may end before the update does (the page that asked

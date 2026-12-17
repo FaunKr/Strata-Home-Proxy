@@ -7,7 +7,8 @@ log in. It
   against it: gaming mode on, someone used the mouse or keyboard in the
   last 10 min, or Strata is computing;
 - switches gaming mode: **on** stops Strata and blocks sleep,
-  **off** starts Strata again. The state survives a restart;
+  **off** starts Strata again. If stopping failed, **off** leaves the
+  old Strata alone and starts no second one. The state survives a restart;
 - starts Strata when it is not running, and restarts it when it does not answer
   on `/health` for 60 s (e.g. after standby). After every start
   it waits 4 min for the model to load.
@@ -25,7 +26,8 @@ Two web UI buttons go past these rules; neither wakes the PC:
   confirmation the PC service cancels a running Strata job, kills Strata hard
   (a hand-started one too) and starts its own Strata again right away, without
   waiting for the watchdog. Without a start script or with
-  `auto_start = false`, Strata stays stopped.
+  `auto_start = false`, Strata stays stopped. If Strata cannot be stopped,
+  the request names the stop error and no second Strata is started.
 
 Both wait at most `cancel_wait_secs` (60 s) for the cancelled job to end and
 then carry on anyway.
@@ -274,5 +276,6 @@ folders and the service's own folder stay, also where they lie inside
 - With the RX 6800 XT the first request after standby hangs if Strata
   stays loaded; after a restart of Strata it works. That is why
   `fresh_strata_after_standby = true` is in the template: Strata is stopped before
-  standby and restarted afterwards. Wake-up then takes 1–3 min.
+  standby and restarted afterwards. If the stop fails, Strata stays running
+  and is not started again after waking. Wake-up then takes 1–3 min.
 - A Strata that you started yourself is left alone as long as it answers.

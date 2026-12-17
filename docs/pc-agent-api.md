@@ -277,9 +277,11 @@ alone while it loads, and `/status` reports it as running meanwhile
   was started again since the kill. `false` without a start script, with
   `auto_start = false`, after a failed start, or when a new job takes over
   Strata.
-- `409` (`Refused` with reason): gaming mode on, or the service is updating. If
-  the update only begins during the wait or the pause after the kill, the
-  service refuses too and doesn't start Strata; the updated service does.
+- `409` (`Refused` with reason): gaming mode on, the service is updating,
+  or Strata could not be stopped; then the old Strata keeps running and no
+  second one starts. If the update only begins during the wait or the pause
+  after the kill, the service refuses too and doesn't start Strata; the
+  updated service does.
 
 The proxy sends it only when it considers the PC neither asleep nor waking, and
 never wakes the PC for it. A service without this endpoint answers 404.
@@ -309,8 +311,9 @@ waking from standby, gaming mode switched off).
 - `409` (`Refused` with a reason): not now (Strata is handling a request, a
   Strata job or an update is running; a request that began during the
   download counts too), set up without `nas_url`, or a running Strata could
-  not be stopped or still answered after the stop ("Strata did not stop");
-  then nothing was swapped and no second Strata is started next to it.
+  not be stopped or still answered after the stop ("Strata did not stop",
+  with the stop error when stopping failed); then nothing was swapped and no
+  second Strata is started next to it.
 - `500` (`Refused`): download or replacement failed; the old service keeps
   running. A failed download leaves Strata alone; after a failed replacement
   the old service starts the Strata it stopped again.
@@ -339,7 +342,9 @@ model's files themselves (see *Model downloads* in
 ## `POST /gaming` (for the web UI)
 
 Request: `GamingRequest`, response: `PcStatus`. On: stop Strata, block
-sleeping. Off: start Strata, allow sleeping.
+sleeping. Off: start Strata, allow sleeping. If stopping Strata on fails,
+off leaves the running Strata alone and starts no second one. The same
+holds for the fresh start after standby when the stop before it failed.
 
 ## `GET /strata-log` (for the *Output* tab in the *Strata* area)
 
@@ -363,7 +368,9 @@ The service sets up and manages Strata itself. Every job calls fixed
 programs with values from Strata's own tables; a request never contains
 commands or paths. At most one job runs; while it runs, the service refuses
 sleeping and the watchdog stays quiet. Turning gaming on cancels it; a
-started download resumes next time.
+started download resumes next time. When a job cannot stop Strata, the job
+fails with the stop error, the old Strata keeps running and no second Strata
+is started.
 
 ### `GET /strata`
 

@@ -22,12 +22,12 @@ use strata_pc_agent::{
 #[tokio::test]
 async fn a_restart_stops_and_starts_strata_unless_gaming_mode_is_on() {
     let s = setup("process-restart").await;
-    s.agent.strata().restart().await;
+    s.agent.strata().restart().await.unwrap();
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 1);
 
-    s.agent.set_gaming(true);
-    s.agent.strata().restart().await;
+    s.agent.set_gaming(true).await;
+    s.agent.strata().restart().await.unwrap();
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 3, "gaming on, restart");
     assert_eq!(
         s.fake.starts.load(Ordering::SeqCst),
@@ -40,7 +40,7 @@ async fn a_restart_stops_and_starts_strata_unless_gaming_mode_is_on() {
 async fn a_restart_waits_the_settle_pause_between_stop_and_start() {
     let s = setup_with("process-settle", |c| c.stop_settle_ms = 300).await;
     let agent = s.agent.clone();
-    let restart = tokio::spawn(async move { agent.strata().restart().await });
+    let restart = tokio::spawn(async move { agent.strata().restart().await.unwrap() });
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "still settling");
@@ -260,17 +260,30 @@ async fn a_restart_outside_a_job_leaves_strata_to_a_job_begun_in_its_pause() {
 }
 
 #[tokio::test]
+async fn a_restart_outside_a_job_that_cannot_stop_strata_starts_no_second_strata() {
+    let s = setup("process-restart-stop-fails").await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    s.agent.strata().restart_unless_job_runs().await;
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn a_start_during_a_restart_s_pause_is_the_only_one() {
     let s = setup_with("process-start-in-pause", |c| c.stop_settle_ms = 300).await;
     let agent = s.agent.clone();
-    let restart = tokio::spawn(async move { agent.strata().restart().await });
+    let restart = tokio::spawn(async move { agent.strata().restart().await.unwrap() });
     tokio::time::sleep(Duration::from_millis(100)).await;
     // As gaming mode switched off now starts Strata.
     s.agent.strata().start();
     restart.await.unwrap();
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 1);
 
-    s.agent.strata().restart().await;
+    s.agent.strata().restart().await.unwrap();
     assert_eq!(
         s.fake.starts.load(Ordering::SeqCst),
         2,
@@ -282,8 +295,8 @@ async fn a_start_during_a_restart_s_pause_is_the_only_one() {
 async fn in_gaming_mode_a_job_s_restart_says_strata_stays_off() {
     let s = setup("process-gaming-step").await;
     let job = testing::job(&s.agent);
-    s.agent.set_gaming(true);
-    s.agent.strata().restart_for(&job).await;
+    s.agent.set_gaming(true).await;
+    s.agent.strata().restart_for(&job).await.unwrap();
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
     assert_eq!(
         get(&s, "/strata/job").await["step"],

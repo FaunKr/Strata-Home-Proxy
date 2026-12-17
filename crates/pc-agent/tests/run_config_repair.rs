@@ -404,7 +404,7 @@ async fn in_gaming_mode_the_paths_move_at_the_start_without_a_job() {
     let pc = updated_twice(&s, &["iq3_xxs"]);
     setup_writes(&s, &pc, "iq3_xxs", None);
     engine_says(&s, &engine_answer(&pc.engine(NEW_ENGINE)), None);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     strata::manage_configs_at_start(&s.agent).await.await;
     assert_eq!(get(&s, "/strata/job").await, Value::Null);
     assert!(setups(&s).is_empty());

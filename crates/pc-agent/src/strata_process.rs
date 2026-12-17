@@ -155,6 +155,7 @@ impl<'a> StrataProcess<'a> {
             Ok(run) => run,
             Err(e) => return failed(e.to_string()),
         };
+        agent.note_strata_started();
         let local = Terminal::served_config(&args).is_some() && host == crate::strata::RELAY_HOST;
         *agent.strata_local.lock().unwrap() = Some(local);
         let output = Arc::clone(&agent.output);
@@ -191,51 +192,74 @@ impl<'a> StrataProcess<'a> {
         true
     }
 
-    /// Ends the programs the managed values name as Strata. False when
-    /// there are none or ending them failed.
-    pub fn stop(&self) -> bool {
+    /// Ends the programs the managed values name as Strata. `Ok(false)`
+    /// when there are none, `Ok(true)` when they were ended, and `Err` with
+    /// the reason when ending them failed; Strata may still run then.
+    pub fn stop(&self) -> Result<bool, String> {
         let agent = self.agent;
-        agent.times.0.lock().unwrap().stop = Some(Instant::now());
-        agent.output.stopping();
         tracing::info!("Stopping Strata");
         let managed = agent.managed();
         let processes = managed.processes(&agent.cfg);
         if processes.is_empty() {
             tracing::info!("No Strata programs set, nothing to stop");
-            return false;
+            self.record_stopped();
+            return Ok(false);
         }
         if let Err(e) = agent.platform().stop_strata(processes) {
-            tracing::error!("Stopping Strata failed: {e}");
-            return false;
+            let message = format!("Stopping Strata failed: {e}");
+            tracing::error!("{message}");
+            return Err(message);
         }
-        true
+        self.record_stopped();
+        Ok(true)
+    }
+
+    /// Like [`stop`](Self::stop), but with no configured programs to stop
+    /// while Strata still runs or loads, this fails instead of treating
+    /// nothing as stopped, so no second Strata starts next to it.
+    pub async fn stop_checked(&self) -> Result<bool, String> {
+        let no_programs = self.agent.managed().processes(&self.agent.cfg).is_empty();
+        if no_programs && (self.loading() || self.agent.strata_healthy().await) {
+            let message = "Stopping Strata failed: no Strata programs are set to stop".to_string();
+            tracing::error!("{message}");
+            return Err(message);
+        }
+        self.stop()
+    }
+
+    /// Notes that Strata is stopped: later starts no longer count as a
+    /// start in front of a stop, and an open load ends short.
+    fn record_stopped(&self) {
+        let agent = self.agent;
+        agent.times.0.lock().unwrap().stop = Some(Instant::now());
+        agent.output.stopping();
     }
 
     /// Ends Strata; while an expert profile learns, cleanly: Ctrl+Break
     /// first, so the engine saves what it learned, and a hard end only when
     /// Strata has not ended within `clean_stop_secs` or the signal could
-    /// not be sent. False as [`stop`](Self::stop).
-    pub async fn stop_cleanly(&self) -> bool {
+    /// not be sent. As [`stop`](Self::stop), with its error when ending
+    /// Strata failed.
+    pub async fn stop_cleanly(&self) -> Result<bool, String> {
         let agent = self.agent;
         if !agent.expert.any_learning() || !agent.output.reading() {
-            return self.stop();
+            return self.stop_checked().await;
         }
-        agent.times.0.lock().unwrap().stop = Some(Instant::now());
-        agent.output.stopping();
         tracing::info!("Stopping Strata cleanly, so the engine saves the expert profile it learns");
         if let Err(e) = agent.platform().break_strata() {
             tracing::warn!("Ctrl+Break not sent to Strata: {e:#}");
-            return self.stop();
+            return self.stop_checked().await;
         }
         let deadline = Instant::now() + agent.cfg.clean_stop();
         while agent.output.reading() {
             if Instant::now() >= deadline {
                 tracing::warn!("Strata did not end after Ctrl+Break, ending it");
-                return self.stop();
+                return self.stop_checked().await;
             }
             tokio::time::sleep(LOAD_CHECK.min(agent.cfg.clean_stop())).await;
         }
-        true
+        self.record_stopped();
+        Ok(true)
     }
 
     /// Strata was started within `within`.
@@ -288,20 +312,25 @@ impl<'a> StrataProcess<'a> {
     }
 
     /// Stops Strata (cleanly while a profile learns) and starts it again
-    /// unless gaming mode is on.
-    pub async fn restart(&self) {
-        self.stop_cleanly().await;
+    /// unless gaming mode is on. A failed stop leaves Strata running and
+    /// starts nothing.
+    pub async fn restart(&self) -> Result<(), String> {
+        self.stop_cleanly().await?;
         self.start_again().await;
+        Ok(())
     }
 
     /// A restart outside a job, by the watchdog or the config check at the
     /// service's start: none while a job runs, and no start after the
-    /// pause if a job began meanwhile, as the job handles Strata then.
+    /// pause if a job began meanwhile, as the job handles Strata then. A
+    /// failed stop starts nothing.
     pub async fn restart_unless_job_runs(&self) {
         if self.agent.jobs.running() {
             return;
         }
-        self.stop();
+        if self.stop_checked().await.is_err() {
+            return;
+        }
         tokio::time::sleep(self.agent.cfg.stop_settle()).await;
         if self.agent.jobs.running() {
             tracing::info!("A Strata job has begun, it starts Strata itself");
@@ -313,14 +342,15 @@ impl<'a> StrataProcess<'a> {
     }
 
     /// Restarts Strata for `job`, with a step that says what happens: in
-    /// gaming mode Strata only stops and starts with the change later.
-    pub async fn restart_for(&self, job: &JobContext) {
+    /// gaming mode Strata only stops and starts with the change later. A
+    /// failed stop fails the job and starts nothing.
+    pub async fn restart_for(&self, job: &JobContext) -> Result<(), Step> {
         job.step(if self.agent.gaming() {
             "Stopping Strata; it starts with the change when gaming mode ends"
         } else {
             "Restarting Strata"
         });
-        self.restart().await;
+        self.restart().await.map_err(Step::Failed)
     }
 
     /// Waits until Strata has no request at work, so a restart cuts none
@@ -338,8 +368,7 @@ impl<'a> StrataProcess<'a> {
     /// Restarts Strata once it has no request at work.
     pub async fn restart_when_idle(&self, job: &JobContext) -> Result<(), Step> {
         self.wait_idle(job).await?;
-        self.restart_for(job).await;
-        Ok(())
+        self.restart_for(job).await
     }
 
     /// Restarts Strata once it is idle, after a job changed its config.
@@ -374,10 +403,10 @@ impl<'a> StrataProcess<'a> {
         let output = self.agent.output.last_lines(KEPT_LINES);
         job.cleanup(async {
             job.step(restore_step);
-            let restored = restore().await;
-            if restored.is_ok() {
-                self.restart().await;
-            }
+            let restored = match restore().await {
+                Ok(()) => self.restart().await.map_err(Step::Failed),
+                Err(step) => Err(step),
+            };
             // Strata's own words explain the failure, also next to a
             // failed restore.
             job.show_lines(output);

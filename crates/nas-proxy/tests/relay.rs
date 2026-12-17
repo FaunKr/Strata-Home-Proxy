@@ -233,6 +233,12 @@ async fn requests_keep_the_old_path_until_strata_runs_in_the_new_mode() {
         0,
         "Strata straight"
     );
+    // The request started a background read of Strata's finished requests:
+    // let it take the old path before Strata listens on the PC only.
+    eventually("finished requests read", || {
+        s.pc.finished_requests_reads.load(Ordering::SeqCst) >= 1
+    })
+    .await;
 
     s.pc.relay.store(true, Ordering::SeqCst);
     s.state.ask_pc(&s.state.agent()).await.unwrap();

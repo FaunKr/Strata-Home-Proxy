@@ -155,6 +155,7 @@ impl<'a> StrataProcess<'a> {
             Ok(run) => run,
             Err(e) => return failed(e.to_string()),
         };
+        agent.note_strata_started();
         let local = Terminal::served_config(&args).is_some() && host == crate::strata::RELAY_HOST;
         *agent.strata_local.lock().unwrap() = Some(local);
         let output = Arc::clone(&agent.output);

@@ -390,8 +390,8 @@ async fn nothing_in_the_old_service_starts_strata_after_the_handover() {
     assert_eq!(code, 202, "{body}");
     s.agent.watchdog_tick().await;
     s.agent.resumed();
-    s.agent.set_gaming(true);
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
 }
@@ -420,7 +420,7 @@ async fn the_new_service_starts_strata_once_and_removes_the_marker() {
 #[tokio::test]
 async fn the_marker_starts_no_strata_in_gaming_mode() {
     let s = setup("update-marker-gaming").await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     std::fs::write(marker(&s), b"").unwrap();
     new_service_starts(&s).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);

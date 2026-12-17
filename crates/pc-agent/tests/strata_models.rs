@@ -1802,7 +1802,7 @@ async fn switching_the_speed_projection_is_refused_where_it_does_not_fit() {
     assert_eq!(code, 409, "a job running: {answer}");
     s.fake.strata_busy.store(false, Ordering::SeqCst);
     finished(&s).await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, answer) = post(&s, "/strata/jobs", body).await;
     assert_eq!(code, 409, "Gaming: {answer}");
 }

@@ -342,9 +342,9 @@ model's files themselves (see *Model downloads* in
 ## `POST /gaming` (for the web UI)
 
 Request: `GamingRequest`, response: `PcStatus`. On: stop Strata, block
-sleeping. Off: start Strata, allow sleeping. If the stop on failed, off
-leaves the running Strata alone and starts no second one. The same holds
-for the fresh start after standby when the stop before it failed.
+sleeping. Off: start Strata, allow sleeping. If stopping Strata on fails,
+off leaves the running Strata alone and starts no second one. The same
+holds for the fresh start after standby when the stop before it failed.
 
 ## `GET /strata-log` (for the *Output* tab in the *Strata* area)
 

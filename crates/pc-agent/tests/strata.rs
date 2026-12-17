@@ -375,7 +375,7 @@ async fn install_sets_up_the_strata_terminal_and_serves_the_new_model() {
         Some(format!("Bearer {key}").as_str())
     );
     // Stopping ends every program of the Terminal's folder.
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let stopped = s.fake.stopped.lock().unwrap().clone().unwrap();
     assert_eq!(stopped.len(), 1);
     assert!(stopped[0].starts_with(&home), "{stopped:?}");
@@ -600,7 +600,7 @@ async fn a_running_job_keeps_the_pc_awake_and_the_watchdog_away() {
 async fn gaming_mode_refuses_jobs() {
     let s = setup("strata-gaming").await;
     installable(&s);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, answer) = post(&s, "/strata/jobs", install()).await;
     assert_eq!(code, 409);
     assert!(
@@ -871,10 +871,10 @@ async fn gaming_on_cancels_a_running_job() {
         !s.fake.runs_of("python").is_empty()
     })
     .await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(finished(&s).await["state"], "cancelled");
     // A new start with the same values continues the download.
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(false).await;
     installable(&s);
     let (code, _) = post(&s, "/strata/jobs", install()).await;
     assert_eq!(code, 202);

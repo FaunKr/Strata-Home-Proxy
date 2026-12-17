@@ -26,7 +26,7 @@ async fn a_restart_stops_and_starts_strata_unless_gaming_mode_is_on() {
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 1);
 
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     s.agent.strata().restart().await.unwrap();
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 3, "gaming on, restart");
     assert_eq!(
@@ -295,7 +295,7 @@ async fn a_start_during_a_restart_s_pause_is_the_only_one() {
 async fn in_gaming_mode_a_job_s_restart_says_strata_stays_off() {
     let s = setup("process-gaming-step").await;
     let job = testing::job(&s.agent);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     s.agent.strata().restart_for(&job).await.unwrap();
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
     assert_eq!(

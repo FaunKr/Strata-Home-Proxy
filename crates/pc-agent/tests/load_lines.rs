@@ -42,7 +42,7 @@ async fn start(s: &Setup, setup: &SetupLeaves, id: &str, lines: &[String], ends:
         .set_managed(Managed {
             strata_start: Some(script),
             strata_args: vec![],
-            strata_processes: Some(vec![]),
+            strata_processes: Some(vec!["strata.cmd".into()]),
             ..Default::default()
         })
         .unwrap();

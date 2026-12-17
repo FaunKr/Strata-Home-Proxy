@@ -406,7 +406,7 @@ async fn a_cancel_while_strata_is_busy_leaves_the_old_strata_serving() {
 async fn the_switch_is_refused_in_gaming_mode() {
     let s = setup("switch-gaming").await;
     old_folder(&s);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(
         refused(&s, "switch_to_terminal").await,
         "Gaming mode is on: switch it off first"
@@ -487,7 +487,7 @@ async fn gaming_mode_during_the_switch_leaves_the_old_start() {
     let old = old_folder(&s);
     switchable(&s);
     switch_waiting(&s).await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(finished(&s).await["state"], "cancelled");
     assert_eq!(s.agent.managed(), old);
     assert!(terminal_folder(&s).installation().models().is_empty());

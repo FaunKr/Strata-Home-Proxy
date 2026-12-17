@@ -483,7 +483,7 @@ impl Agent {
         }
     }
 
-    pub fn set_gaming(&self, enabled: bool) {
+    pub async fn set_gaming(&self, enabled: bool) {
         if self.gaming.swap(enabled, Ordering::SeqCst) == enabled {
             return;
         }
@@ -505,7 +505,7 @@ impl Agent {
             if self.jobs.cancel() {
                 tracing::info!("Gaming mode on: Strata job cancelled");
             }
-            match self.strata().stop() {
+            match self.strata().stop_checked().await {
                 Ok(_) => self.gaming_stop_failed.store(false, Ordering::SeqCst),
                 Err(e) => {
                     tracing::warn!("Gaming mode on, Strata stays running: {e}");
@@ -572,11 +572,17 @@ impl Agent {
     pub fn resumed(&self) {
         tracing::info!("PC is back from standby");
         self.watchdog.lock().unwrap().unhealthy_since = None;
-        let stop_failed = self.standby_stop_failed.swap(false, Ordering::SeqCst);
+        let stop_failed = self.standby_stop_failed.load(Ordering::SeqCst);
         let just_started = self.strata().started_within(RESUME_GAP);
         if self.cfg.fresh_strata_after_standby && !self.gaming() && !just_started && !stop_failed {
             self.strata().start();
         }
+    }
+
+    /// A new Strata started: the flag from a failed pre-standby stop no
+    /// longer describes whether one still needs to start.
+    pub(crate) fn note_strata_started(&self) {
+        self.standby_stop_failed.store(false, Ordering::SeqCst);
     }
 
     /// Runs before standby; ends Strata when `fresh_strata_after_standby` is set.
@@ -751,7 +757,7 @@ async fn restart_pc(agent: &Arc<Agent>) {
 }
 
 async fn gaming(State(agent): State<Arc<Agent>>, Json(req): Json<GamingRequest>) -> Json<PcStatus> {
-    agent.set_gaming(req.enabled);
+    agent.set_gaming(req.enabled).await;
     Json(agent.status().await)
 }
 

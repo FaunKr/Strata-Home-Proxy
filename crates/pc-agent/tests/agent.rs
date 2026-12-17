@@ -134,7 +134,7 @@ async fn gaming_mode_stops_strata_blocks_sleep_and_survives_restart() {
     let again = s.restarted();
     assert!(again.gaming());
 
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(false).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 1);
     assert!(s.fake.strata_up.load(Ordering::SeqCst));
     let again = s.restarted();
@@ -142,11 +142,26 @@ async fn gaming_mode_stops_strata_blocks_sleep_and_survives_restart() {
 }
 
 #[tokio::test]
+async fn gaming_mode_off_without_stop_programs_starts_no_second_strata() {
+    let s = setup_with("gaming-no-programs", |c| c.strata_processes = vec![]).await;
+    // Strata runs, started by hand, and the service has no program to stop.
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
+    assert!(!s.agent.gaming());
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn gaming_mode_off_after_a_failed_stop_starts_no_second_strata() {
     let s = setup("gaming-stop-fails").await;
     s.fake.stop_fails.store(true, Ordering::SeqCst);
-    s.agent.set_gaming(true);
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
     assert!(!s.agent.gaming());
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
@@ -237,12 +252,12 @@ async fn managed_values_come_before_the_configuration() {
         cfg.strata_args = vec!["--from-the-toml".into()];
     })
     .await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert_eq!(
         s.fake.stopped.lock().unwrap().clone().unwrap(),
         ["C:\\Strata\\"]
     );
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(false).await;
     let (program, args) = s.fake.started.lock().unwrap().clone().unwrap();
     assert_eq!(program, PathBuf::from("C:\\Strata\\run-qwen.bat"));
     // Arguments from the TOML belong to its start script, not the managed one.
@@ -252,8 +267,8 @@ async fn managed_values_come_before_the_configuration() {
 #[tokio::test]
 async fn without_managed_values_the_configuration_applies() {
     let s = setup("unmanaged").await;
-    s.agent.set_gaming(true);
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
     let (program, _) = s.fake.started.lock().unwrap().clone().unwrap();
     assert_eq!(program, PathBuf::from("START-HERE.bat"));
     assert_eq!(
@@ -284,9 +299,9 @@ async fn without_a_start_script_the_service_runs_but_leaves_strata_alone() {
     assert_eq!(code, 200);
 
     // Gaming on and off works and starts or ends nothing.
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     assert!(s.agent.gaming());
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(false).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
 }
@@ -304,8 +319,8 @@ async fn managed_start_script_applies_without_one_in_the_configuration() {
         std::fs::write(dir.join("strata-managed.json"), managed.to_string()).unwrap();
     })
     .await;
-    s.agent.set_gaming(true);
-    s.agent.set_gaming(false);
+    s.agent.set_gaming(true).await;
+    s.agent.set_gaming(false).await;
     let (program, _) = s.fake.started.lock().unwrap().clone().unwrap();
     assert_eq!(program, PathBuf::from("C:\\Strata\\run-qwen.bat"));
 }
@@ -351,7 +366,7 @@ async fn forced_sleep_overrides_activity_a_busy_strata_and_gaming_mode() {
 #[tokio::test]
 async fn forced_sleep_leaves_gaming_mode_on() {
     let s = setup("force-sleep-gaming").await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, body) = post(&s, "/sleep/force", json!({})).await;
     assert_eq!(code, 200, "{body}");
     assert_eq!(body["gaming_mode"], true);
@@ -377,6 +392,26 @@ async fn fresh_strata_after_standby_applies_to_a_forced_sleep() {
     .await;
     assert_eq!(s.fake.suspends.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_second_resume_after_a_failed_stop_standby_starts_no_second_strata() {
+    let s = setup_with("sleep-stop-fails-twice", |c| {
+        c.fresh_strata_after_standby = true
+    })
+    .await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = sleep_answer(&s).await;
+    assert_eq!(code, 200, "{body}");
+    eventually("standby", || s.fake.suspends.load(Ordering::SeqCst) == 1).await;
+    s.agent.resumed();
+    s.agent.resumed();
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
 }
 
 #[tokio::test]
@@ -490,7 +525,7 @@ async fn forced_restart_with_auto_start_off_leaves_strata_stopped() {
 #[tokio::test]
 async fn forced_restart_is_refused_in_gaming_mode() {
     let s = setup("force-restart-gaming").await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, body) = post(&s, "/strata/kill", json!({})).await;
     assert_eq!(code, 409);
     assert_eq!(body["reason"], "Gaming mode is on");
@@ -570,7 +605,7 @@ async fn restart_is_refused_while_strata_works() {
 #[tokio::test]
 async fn restart_is_refused_in_gaming_mode() {
     let s = setup("restart-gaming").await;
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     let (code, body) = restart_answer(&s).await;
     assert_eq!(code, 409);
     assert_eq!(body["reason"], "Gaming mode is on");
@@ -626,7 +661,7 @@ async fn gaming_mode_switched_on_before_the_restart_calls_it_off() {
     let s = setup("restart-gaming-later").await;
     let (code, _) = restart_answer(&s).await;
     assert_eq!(code, 200);
-    s.agent.set_gaming(true);
+    s.agent.set_gaming(true).await;
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(s.fake.restarts.load(Ordering::SeqCst), 0);
     assert_eq!(

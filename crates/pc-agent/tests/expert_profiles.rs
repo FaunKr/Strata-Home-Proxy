@@ -545,7 +545,7 @@ async fn stop_while_learning_sends_ctrl_break_first() {
     installed(&s);
     job(&s, learn("coder-IQ1_M", "coding")).await;
     strata_running(&s);
-    assert!(s.agent.strata().stop_cleanly().await);
+    assert!(s.agent.strata().stop_cleanly().await.unwrap());
     assert_eq!(s.fake.breaks.load(Ordering::SeqCst), 1);
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0, "no hard kill");
 }
@@ -558,7 +558,7 @@ async fn stop_while_learning_ends_hard_after_the_clean_stop_wait() {
     strata_running(&s);
     s.fake.strata_ignores_break.store(true, Ordering::SeqCst);
     let started = std::time::Instant::now();
-    s.agent.strata().stop_cleanly().await;
+    s.agent.strata().stop_cleanly().await.unwrap();
     assert!(
         started.elapsed() >= Duration::from_secs(1),
         "clean_stop_secs waited"
@@ -572,7 +572,7 @@ async fn stop_without_learning_ends_hard_at_once() {
     let s = setup("expert-hard-stop").await;
     installed(&s);
     strata_running(&s);
-    s.agent.strata().stop_cleanly().await;
+    s.agent.strata().stop_cleanly().await.unwrap();
     assert_eq!(s.fake.breaks.load(Ordering::SeqCst), 0);
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
 }

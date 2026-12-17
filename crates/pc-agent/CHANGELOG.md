@@ -4,6 +4,10 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.7.2
+
+- When the PC service cannot stop Strata, Strata jobs and *Force restart Strata* fail with that error and leave the running Strata alone instead of starting a second one.
+
 ## 1.7.1
 
 - Model downloads from Hugging Face and other HTTPS hosts work: the PC service could not open HTTPS connections, so every download fell back to Strata's setup.

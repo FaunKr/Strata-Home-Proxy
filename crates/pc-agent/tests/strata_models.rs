@@ -1297,7 +1297,7 @@ async fn every_start_writes_a_new_key_into_every_model() {
         Some(format!("Bearer {first}").as_str())
     );
 
-    s.agent.strata().restart().await;
+    s.agent.strata().restart().await.unwrap();
     let second = config_key(&s);
     assert_ne!(second, first);
     let (code, answer) = key_answer(&s).await;
@@ -1306,6 +1306,48 @@ async fn every_start_writes_a_new_key_into_every_model() {
     assert_eq!(
         answer["generation"],
         get(&s, "/status").await["strata_key_generation"]
+    );
+}
+
+#[tokio::test]
+async fn a_job_restart_that_cannot_stop_strata_fails_and_starts_no_second_strata() {
+    let s = setup("models-stop-fails-restart").await;
+    installed(&s);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = job(&s, json!({"kind": "set_key", "api_key": NEW_KEY})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_stop_strata_before_switching_models_fails_and_starts_no_second_strata() {
+    let s = setup("models-stop-fails-activate").await;
+    installed(&s);
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let done = job(&s, json!({"kind": "activate", "model": "coder-IQ1_M"})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("taskkill failed")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
     );
 }
 

@@ -114,7 +114,18 @@ async fn stop_strata(agent: &Arc<Agent>) -> Result<bool, UpdateError> {
         || UpdateError::Refused("Strata did not stop; the PC service was not updated".into());
     let process = agent.strata();
     let was_running = process.loading() || agent.strata_healthy().await;
-    if !process.stop() && was_running {
+    let stopped = match process.stop() {
+        Ok(stopped) => stopped,
+        Err(e) if !was_running => {
+            tracing::warn!("{e}, but Strata was not running");
+            false
+        }
+        Err(e) => {
+            tracing::warn!("{e}; Strata could not be stopped, no update");
+            return Err(did_not_stop());
+        }
+    };
+    if !stopped && was_running {
         tracing::warn!("Strata could not be stopped, no update");
         return Err(did_not_stop());
     }

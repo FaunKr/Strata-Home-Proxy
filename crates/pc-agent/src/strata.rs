@@ -882,7 +882,7 @@ async fn serve_first(
 ) -> Result<Option<String>, Step> {
     // A Strata started by hand ends with the old values, the new one starts
     // with the managed ones.
-    agent.strata().stop();
+    agent.strata().stop()?;
     manage(agent).await;
     agent
         .set_managed(managed_start(agent, strata, id))
@@ -999,7 +999,7 @@ async fn activate(job: &JobContext, id: &str) -> Result<Option<String>, Step> {
     let agent = job.agent();
     agent.strata().wait_idle(job).await?;
     job.step("Starting Strata with the new model");
-    agent.strata().stop_cleanly().await;
+    agent.strata().stop_cleanly().await?;
     let Managed {
         strata_start,
         strata_args,
@@ -1056,7 +1056,7 @@ async fn update(job: &JobContext) -> Result<Option<String>, Step> {
     };
     job.command(pull, false).await?;
     agent.strata().wait_idle(job).await?;
-    agent.strata().stop();
+    agent.strata().stop()?;
     let spec = CommandSpec {
         program: dir.join("START-HERE.bat"),
         args: vec!["--update".into()],
@@ -1078,7 +1078,7 @@ async fn update_terminal(job: &JobContext) -> Result<Option<String>, Step> {
     let agent = job.agent();
     let terminal = Terminal::of(&agent.cfg);
     agent.strata().wait_idle(job).await?;
-    agent.strata().stop_cleanly().await;
+    agent.strata().stop_cleanly().await?;
     job.step("Updating the engine and the Strata Terminal (download and test start)");
     let updated = ask_terminal_events(job, terminal.update(), terminal::updated).await;
     let repaired = after_update(job, updated.is_ok()).await;
@@ -1380,7 +1380,7 @@ async fn measure(job: &JobContext, id: &str) -> Result<StrataBenchmark, Step> {
     // A Strata that is still loading gets no second start; one that hangs
     // ends first.
     if !agent.strata_healthy().await && !agent.strata().loading() {
-        agent.strata().restart().await;
+        agent.strata().restart().await?;
     }
     job.wait_for("Waiting until Strata is ready", Some(READY_TIMEOUT), || {
         agent.strata_healthy()
@@ -1536,7 +1536,7 @@ async fn tune(
     let status = agent.cfg.state_dir().join(TUNE_STATUS_FILE);
     let _ = std::fs::remove_file(&status);
     agent.strata().wait_idle(job).await?;
-    agent.strata().stop_cleanly().await;
+    agent.strata().stop_cleanly().await?;
     job.step("Starting the tuner");
     let started = Instant::now();
     let ran = {
@@ -1943,7 +1943,12 @@ async fn switch_to_terminal(
             .map_or_else(Step::Failed, |()| stopped));
     }
     job.step("Starting Strata on the Strata Terminal");
-    agent.strata().stop();
+    if let Err(stopped) = agent.strata().stop() {
+        // The old Strata still runs; only the Terminal's run config goes.
+        return Err(switch
+            .undo(agent, &terminal)
+            .map_or_else(Step::Failed, |()| Step::Failed(stopped)));
+    }
     // The start writes its new key into the service's Strata: the Terminal's.
     let started = agent
         .set_managed(managed_start(agent, &terminal, id))
@@ -1964,12 +1969,16 @@ async fn switch_to_terminal(
     let output = agent.output.last_lines(KEPT_LINES);
     job.cleanup(async {
         job.step("Starting the old Strata again");
-        agent.strata().stop();
+        let stopped = agent.strata().stop();
         let undone = switch.undo(agent, &terminal);
-        agent.strata().start_again().await;
+        if stopped.is_ok() {
+            agent.strata().start_again().await;
+        }
         // Strata's own words explain the failure.
         job.show_lines(output);
-        undone
+        undone?;
+        stopped?;
+        Ok(())
     })
     .await
     .map_err(Step::Failed)?;
@@ -2087,7 +2096,7 @@ async fn set_key(job: &JobContext) -> Result<Option<String>, Step> {
     let agent = job.agent();
     agent.strata().wait_idle(job).await?;
     job.step("Starting Strata with a new key");
-    agent.strata().restart_for(job).await;
+    agent.strata().restart_for(job).await?;
     Ok(None)
 }
 

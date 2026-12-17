@@ -25,7 +25,8 @@ Two web UI buttons go past these rules; neither wakes the PC:
   confirmation the PC service cancels a running Strata job, kills Strata hard
   (a hand-started one too) and starts its own Strata again right away, without
   waiting for the watchdog. Without a start script or with
-  `auto_start = false`, Strata stays stopped.
+  `auto_start = false`, Strata stays stopped. If Strata cannot be stopped,
+  the request names the stop error and no second Strata is started.
 
 Both wait at most `cancel_wait_secs` (60 s) for the cancelled job to end and
 then carry on anyway.

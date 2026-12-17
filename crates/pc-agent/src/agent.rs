@@ -422,7 +422,7 @@ impl Agent {
         self.refuse_while_updating()?;
         tracing::warn!("Strata is restarted by force");
         let process = self.strata();
-        process.stop();
+        process.stop()?;
         // An update beginning now hands over to the updated service, which
         // starts Strata then.
         let started = process
@@ -497,7 +497,7 @@ impl Agent {
             if self.jobs.cancel() {
                 tracing::info!("Gaming mode on: Strata job cancelled");
             }
-            self.strata().stop();
+            let _ = self.strata().stop();
         } else {
             self.strata().start();
         }
@@ -565,7 +565,7 @@ impl Agent {
     /// Runs before standby; ends Strata when `fresh_strata_after_standby` is set.
     fn before_standby(&self) {
         if self.cfg.fresh_strata_after_standby {
-            self.strata().stop();
+            let _ = self.strata().stop();
         }
     }
 
@@ -711,7 +711,7 @@ async fn restart_pc(agent: &Arc<Agent>) {
         return;
     }
     tracing::warn!("Restarting the PC for a Planned restart");
-    agent.strata().stop_cleanly().await;
+    let stopped = agent.strata().stop_cleanly().await;
     let platform_agent = Arc::clone(agent);
     let result = tokio::task::spawn_blocking(move || platform_agent.platform.restart()).await;
     match result.map_err(anyhow::Error::from).and_then(|r| r) {
@@ -719,7 +719,7 @@ async fn restart_pc(agent: &Arc<Agent>) {
         Err(e) => tracing::error!("Restart failed: {e}"),
     }
     agent.restarting.store(false, Ordering::SeqCst);
-    if !agent.gaming() {
+    if !agent.gaming() && stopped.is_ok() {
         agent.strata().start();
     }
 }

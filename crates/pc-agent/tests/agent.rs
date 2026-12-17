@@ -366,6 +366,26 @@ async fn forced_restart_kills_and_starts_strata_also_when_it_hangs() {
 }
 
 #[tokio::test]
+async fn forced_restart_surfaces_a_failed_stop_and_starts_no_second_strata() {
+    let s = setup("force-restart-stop-fails").await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = post(&s, "/strata/kill", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("taskkill failed")),
+        "{body}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn the_status_shows_a_freshly_started_strata_as_running() {
     let s = setup_with("force-restart-loading", |c| c.load_time_secs = 30).await;
     s.fake.strata_stays_down.store(true, Ordering::SeqCst);
@@ -576,7 +596,7 @@ async fn a_stopped_strata_does_not_count_as_running_within_its_load_time() {
     let (code, _) = post(&s, "/strata/kill", json!({})).await;
     assert_eq!(code, 200);
     assert_eq!(status_json(&s).await["strata_running"], true);
-    s.agent.strata().stop();
+    let _ = s.agent.strata().stop();
     assert_eq!(status_json(&s).await["strata_running"], false);
 }
 

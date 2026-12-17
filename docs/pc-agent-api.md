@@ -311,8 +311,9 @@ waking from standby, gaming mode switched off).
 - `409` (`Refused` with a reason): not now (Strata is handling a request, a
   Strata job or an update is running; a request that began during the
   download counts too), set up without `nas_url`, or a running Strata could
-  not be stopped or still answered after the stop ("Strata did not stop");
-  then nothing was swapped and no second Strata is started next to it.
+  not be stopped or still answered after the stop ("Strata did not stop",
+  with the stop error when stopping failed); then nothing was swapped and no
+  second Strata is started next to it.
 - `500` (`Refused`): download or replacement failed; the old service keeps
   running. A failed download leaves Strata alone; after a failed replacement
   the old service starts the Strata it stopped again.
@@ -341,7 +342,9 @@ model's files themselves (see *Model downloads* in
 ## `POST /gaming` (for the web UI)
 
 Request: `GamingRequest`, response: `PcStatus`. On: stop Strata, block
-sleeping. Off: start Strata, allow sleeping.
+sleeping. Off: start Strata, allow sleeping. If the stop on failed, off
+leaves the running Strata alone and starts no second one. The same holds
+for the fresh start after standby when the stop before it failed.
 
 ## `GET /strata-log` (for the *Output* tab in the *Strata* area)
 

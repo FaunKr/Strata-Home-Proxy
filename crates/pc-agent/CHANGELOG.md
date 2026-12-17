@@ -6,7 +6,8 @@ the versions an update brings; each line is written for the user. Rules:
 
 ## 1.7.2
 
-- When the PC service cannot stop Strata, Strata jobs and *Force restart Strata* fail with that error and leave the running Strata alone instead of starting a second one.
+- When the PC service cannot stop Strata, Strata jobs and *Force restart Strata* fail with that error, and gaming mode or standby leave the running Strata alone instead of starting a second one.
+- A PC service update that cannot stop a running Strata refuses with the stop error.
 
 ## 1.7.1
 

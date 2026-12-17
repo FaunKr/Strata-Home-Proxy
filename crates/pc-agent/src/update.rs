@@ -110,11 +110,14 @@ async fn refuse_while_strata_works(agent: &Agent) -> Result<(), UpdateError> {
 /// stopped, or still answers, refuses the update and is left as it is, so
 /// no second Strata starts next to it.
 async fn stop_strata(agent: &Arc<Agent>) -> Result<bool, UpdateError> {
-    let did_not_stop =
-        || UpdateError::Refused("Strata did not stop; the PC service was not updated".into());
+    let did_not_stop = |reason: &str| {
+        UpdateError::Refused(format!(
+            "Strata did not stop ({reason}); the PC service was not updated"
+        ))
+    };
     let process = agent.strata();
     let was_running = process.loading() || agent.strata_healthy().await;
-    let stopped = match process.stop() {
+    let stopped = match process.stop_checked().await {
         Ok(stopped) => stopped,
         Err(e) if !was_running => {
             tracing::warn!("{e}, but Strata was not running");
@@ -122,18 +125,19 @@ async fn stop_strata(agent: &Arc<Agent>) -> Result<bool, UpdateError> {
         }
         Err(e) => {
             tracing::warn!("{e}; Strata could not be stopped, no update");
-            return Err(did_not_stop());
+            return Err(did_not_stop(&e));
         }
     };
     if !stopped && was_running {
+        let reason = "no Strata programs are set to stop";
         tracing::warn!("Strata could not be stopped, no update");
-        return Err(did_not_stop());
+        return Err(did_not_stop(reason));
     }
     let limit = tokio::time::Instant::now() + agent.cfg.update_stop_wait();
     while agent.strata_healthy().await {
         if tokio::time::Instant::now() >= limit {
             tracing::warn!("Strata still answers after the stop, no update");
-            return Err(did_not_stop());
+            return Err(did_not_stop("Strata still answers after the stop"));
         }
         tokio::time::sleep(POLL).await;
     }

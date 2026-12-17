@@ -882,7 +882,7 @@ async fn serve_first(
 ) -> Result<Option<String>, Step> {
     // A Strata started by hand ends with the old values, the new one starts
     // with the managed ones.
-    agent.strata().stop()?;
+    agent.strata().stop_checked().await?;
     manage(agent).await;
     agent
         .set_managed(managed_start(agent, strata, id))
@@ -1056,7 +1056,7 @@ async fn update(job: &JobContext) -> Result<Option<String>, Step> {
     };
     job.command(pull, false).await?;
     agent.strata().wait_idle(job).await?;
-    agent.strata().stop()?;
+    agent.strata().stop_checked().await?;
     let spec = CommandSpec {
         program: dir.join("START-HERE.bat"),
         args: vec!["--update".into()],
@@ -1943,7 +1943,7 @@ async fn switch_to_terminal(
             .map_or_else(Step::Failed, |()| stopped));
     }
     job.step("Starting Strata on the Strata Terminal");
-    if let Err(stopped) = agent.strata().stop() {
+    if let Err(stopped) = agent.strata().stop_checked().await {
         // The old Strata still runs; only the Terminal's run config goes.
         return Err(switch
             .undo(agent, &terminal)
@@ -1969,7 +1969,7 @@ async fn switch_to_terminal(
     let output = agent.output.last_lines(KEPT_LINES);
     job.cleanup(async {
         job.step("Starting the old Strata again");
-        let stopped = agent.strata().stop();
+        let stopped = agent.strata().stop_checked().await;
         let undone = switch.undo(agent, &terminal);
         if stopped.is_ok() {
             agent.strata().start_again().await;

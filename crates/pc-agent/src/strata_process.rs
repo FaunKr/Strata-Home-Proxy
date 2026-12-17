@@ -213,6 +213,19 @@ impl<'a> StrataProcess<'a> {
         Ok(true)
     }
 
+    /// Like [`stop`](Self::stop), but with no configured programs to stop
+    /// while Strata still runs or loads, this fails instead of treating
+    /// nothing as stopped, so no second Strata starts next to it.
+    pub async fn stop_checked(&self) -> Result<bool, String> {
+        let no_programs = self.agent.managed().processes(&self.agent.cfg).is_empty();
+        if no_programs && (self.loading() || self.agent.strata_healthy().await) {
+            let message = "Stopping Strata failed: no Strata programs are set to stop".to_string();
+            tracing::error!("{message}");
+            return Err(message);
+        }
+        self.stop()
+    }
+
     /// Notes that Strata is stopped: later starts no longer count as a
     /// start in front of a stop, and an open load ends short.
     fn record_stopped(&self) {
@@ -229,18 +242,18 @@ impl<'a> StrataProcess<'a> {
     pub async fn stop_cleanly(&self) -> Result<bool, String> {
         let agent = self.agent;
         if !agent.expert.any_learning() || !agent.output.reading() {
-            return self.stop();
+            return self.stop_checked().await;
         }
         tracing::info!("Stopping Strata cleanly, so the engine saves the expert profile it learns");
         if let Err(e) = agent.platform().break_strata() {
             tracing::warn!("Ctrl+Break not sent to Strata: {e:#}");
-            return self.stop();
+            return self.stop_checked().await;
         }
         let deadline = Instant::now() + agent.cfg.clean_stop();
         while agent.output.reading() {
             if Instant::now() >= deadline {
                 tracing::warn!("Strata did not end after Ctrl+Break, ending it");
-                return self.stop();
+                return self.stop_checked().await;
             }
             tokio::time::sleep(LOAD_CHECK.min(agent.cfg.clean_stop())).await;
         }
@@ -314,7 +327,7 @@ impl<'a> StrataProcess<'a> {
         if self.agent.jobs.running() {
             return;
         }
-        if self.stop().is_err() {
+        if self.stop_checked().await.is_err() {
             return;
         }
         tokio::time::sleep(self.agent.cfg.stop_settle()).await;

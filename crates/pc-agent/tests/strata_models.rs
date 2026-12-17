@@ -1331,6 +1331,30 @@ async fn a_job_restart_that_cannot_stop_strata_fails_and_starts_no_second_strata
 }
 
 #[tokio::test]
+async fn a_job_restart_without_stop_programs_fails_and_starts_no_second_strata() {
+    let s = setup("models-no-programs-restart").await;
+    installed(&s);
+    let mut managed = s.agent.managed();
+    managed.strata_processes = Some(vec![]);
+    s.agent.set_managed(managed).unwrap();
+    // Strata runs, started by hand, and the service has no program to stop.
+    let done = job(&s, json!({"kind": "set_key", "api_key": NEW_KEY})).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert!(
+        done["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no Strata programs")),
+        "{done}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn a_job_that_cannot_stop_strata_before_switching_models_fails_and_starts_no_second_strata() {
     let s = setup("models-stop-fails-activate").await;
     installed(&s);

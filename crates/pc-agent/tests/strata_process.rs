@@ -260,6 +260,19 @@ async fn a_restart_outside_a_job_leaves_strata_to_a_job_begun_in_its_pause() {
 }
 
 #[tokio::test]
+async fn a_restart_outside_a_job_that_cannot_stop_strata_starts_no_second_strata() {
+    let s = setup("process-restart-stop-fails").await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    s.agent.strata().restart_unless_job_runs().await;
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn a_start_during_a_restart_s_pause_is_the_only_one() {
     let s = setup_with("process-start-in-pause", |c| c.stop_settle_ms = 300).await;
     let agent = s.agent.clone();

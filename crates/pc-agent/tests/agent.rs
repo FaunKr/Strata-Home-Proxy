@@ -72,6 +72,22 @@ async fn fresh_strata_after_standby_restarts_it_around_sleep() {
 }
 
 #[tokio::test]
+async fn a_failed_stop_before_sleep_starts_no_second_strata_after_standby() {
+    let s = setup_with("sleep-stop-fails", |c| c.fresh_strata_after_standby = true).await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = sleep_answer(&s).await;
+    assert_eq!(code, 200, "{body}");
+    eventually("standby", || s.fake.suspends.load(Ordering::SeqCst) == 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn sleep_is_refused_while_someone_works() {
     let s = setup("user").await;
     *s.fake.idle.lock().unwrap() = Duration::from_secs(30);
@@ -123,6 +139,21 @@ async fn gaming_mode_stops_strata_blocks_sleep_and_survives_restart() {
     assert!(s.fake.strata_up.load(Ordering::SeqCst));
     let again = s.restarted();
     assert!(!again.gaming());
+}
+
+#[tokio::test]
+async fn gaming_mode_off_after_a_failed_stop_starts_no_second_strata() {
+    let s = setup("gaming-stop-fails").await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    s.agent.set_gaming(true);
+    s.agent.set_gaming(false);
+    assert!(!s.agent.gaming());
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
 }
 
 #[tokio::test]
@@ -349,6 +380,25 @@ async fn fresh_strata_after_standby_applies_to_a_forced_sleep() {
 }
 
 #[tokio::test]
+async fn a_failed_stop_before_forced_sleep_starts_no_second_strata_after_standby() {
+    let s = setup_with("force-sleep-stop-fails", |c| {
+        c.fresh_strata_after_standby = true
+    })
+    .await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = post(&s, "/sleep/force", json!({})).await;
+    assert_eq!(code, 200, "{body}");
+    eventually("standby", || s.fake.suspends.load(Ordering::SeqCst) == 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
 async fn forced_restart_kills_and_starts_strata_also_when_it_hangs() {
     let s = setup("force-restart").await;
     // Strata runs but does not answer.
@@ -378,6 +428,26 @@ async fn forced_restart_surfaces_a_failed_stop_and_starts_no_second_strata() {
         "{body}"
     );
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
+    );
+}
+
+#[tokio::test]
+async fn forced_restart_without_stop_programs_refuses_and_starts_no_second_strata() {
+    let s = setup_with("force-restart-no-programs", |c| c.strata_processes = vec![]).await;
+    // Strata runs, started by hand, and the service has no program to stop.
+    let (code, body) = post(&s, "/strata/kill", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("no Strata programs")),
+        "{body}"
+    );
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
     assert!(
         s.fake.strata_up.load(Ordering::SeqCst),
@@ -580,6 +650,38 @@ async fn a_restart_windows_did_not_carry_out_starts_strata_again() {
         status_json(&s).await["restart"],
         true,
         "status answers again"
+    );
+}
+
+#[tokio::test]
+async fn a_planned_restart_after_a_failed_stop_starts_no_second_strata() {
+    let s = setup_with("restart-stop-fails", |c| c.restart_given_up_secs = 1).await;
+    s.fake.stop_fails.store(true, Ordering::SeqCst);
+    let (code, body) = restart_answer(&s).await;
+    assert_eq!(code, 200, "{body}");
+    eventually("restart", || s.fake.restarts.load(Ordering::SeqCst) == 1).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let resp = client()
+            .get(format!("{}/status", s.url))
+            .bearer_auth("secret")
+            .send()
+            .await
+            .unwrap();
+        if resp.status().is_success() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "status did not answer again"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(s.fake.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0, "no second Strata");
+    assert!(
+        s.fake.strata_up.load(Ordering::SeqCst),
+        "the old Strata keeps running"
     );
 }
 

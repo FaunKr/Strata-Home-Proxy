@@ -110,6 +110,12 @@ pub struct Agent {
     /// A Planned restart was taken: `/status` answers 503 until the PC is
     /// down, so the proxy counts it as asleep.
     restarting: AtomicBool,
+    /// Gaming mode's stop failed: Strata still runs, so switching gaming
+    /// off must not start a second one.
+    gaming_stop_failed: AtomicBool,
+    /// The stop before standby failed: Strata still runs, so resuming must
+    /// not start a fresh one.
+    standby_stop_failed: AtomicBool,
     pub(crate) output: Arc<StrataOutput>,
     pub jsonschema_limits: crate::jsonschema::LimitsSetting,
     /// The limits of a model download, which tests can shorten.
@@ -189,6 +195,8 @@ impl Agent {
             updating: AtomicBool::new(false),
             power_pending: AtomicBool::new(false),
             restarting: AtomicBool::new(false),
+            gaming_stop_failed: AtomicBool::new(false),
+            standby_stop_failed: AtomicBool::new(false),
             output,
             jsonschema_limits: Default::default(),
             model_download_limits: Default::default(),
@@ -422,7 +430,7 @@ impl Agent {
         self.refuse_while_updating()?;
         tracing::warn!("Strata is restarted by force");
         let process = self.strata();
-        process.stop()?;
+        process.stop_checked().await?;
         // An update beginning now hands over to the updated service, which
         // starts Strata then.
         let started = process
@@ -497,7 +505,15 @@ impl Agent {
             if self.jobs.cancel() {
                 tracing::info!("Gaming mode on: Strata job cancelled");
             }
-            let _ = self.strata().stop();
+            match self.strata().stop() {
+                Ok(_) => self.gaming_stop_failed.store(false, Ordering::SeqCst),
+                Err(e) => {
+                    tracing::warn!("Gaming mode on, Strata stays running: {e}");
+                    self.gaming_stop_failed.store(true, Ordering::SeqCst);
+                }
+            }
+        } else if self.gaming_stop_failed.swap(false, Ordering::SeqCst) {
+            tracing::warn!("Gaming mode off, Strata stays as it was after the failed stop");
         } else {
             self.strata().start();
         }
@@ -556,16 +572,26 @@ impl Agent {
     pub fn resumed(&self) {
         tracing::info!("PC is back from standby");
         self.watchdog.lock().unwrap().unhealthy_since = None;
+        let stop_failed = self.standby_stop_failed.swap(false, Ordering::SeqCst);
         let just_started = self.strata().started_within(RESUME_GAP);
-        if self.cfg.fresh_strata_after_standby && !self.gaming() && !just_started {
+        if self.cfg.fresh_strata_after_standby && !self.gaming() && !just_started && !stop_failed {
             self.strata().start();
         }
     }
 
     /// Runs before standby; ends Strata when `fresh_strata_after_standby` is set.
-    fn before_standby(&self) {
+    async fn before_standby(&self) {
         if self.cfg.fresh_strata_after_standby {
-            let _ = self.strata().stop();
+            let failed = match self.strata().stop_checked().await {
+                Ok(_) => false,
+                Err(e) => {
+                    tracing::warn!("Strata stays running into standby: {e}");
+                    true
+                }
+            };
+            self.standby_stop_failed.store(failed, Ordering::SeqCst);
+        } else {
+            self.standby_stop_failed.store(false, Ordering::SeqCst);
         }
     }
 
@@ -690,7 +716,7 @@ fn power_action(agent: &Arc<Agent>, action: PowerAction) {
 }
 
 async fn standby(agent: &Arc<Agent>) {
-    agent.before_standby();
+    agent.before_standby().await;
     let platform_agent = Arc::clone(agent);
     let result = tokio::task::spawn_blocking(move || platform_agent.platform.suspend()).await;
     if let Err(e) = result.map_err(anyhow::Error::from).and_then(|r| r) {

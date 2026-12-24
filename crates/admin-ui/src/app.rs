@@ -171,7 +171,7 @@ fn Brand() -> impl IntoView {
         <span class="brand-mark">
             <Icon icon=Icon::Layers size=18 />
         </span>
-        <span class="brand-name">"Strata Proxy"</span>
+        <span class="brand-name">"Strata Home Proxy"</span>
     }
 }
 

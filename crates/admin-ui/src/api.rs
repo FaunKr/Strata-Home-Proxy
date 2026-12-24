@@ -1704,8 +1704,8 @@ pub struct HistoryDay {
     /// The first day of the bar in the NAS's time zone, e.g. `2026-10-19`;
     /// for the first bar not before the range's first day.
     pub date: String,
-    /// The bar as the page names it: `Sat 17 Oct`, `12 Oct` for a week from
-    /// that day, `Oct 2026`.
+    /// The bar as the page names it: `2026-10-17` for a day or a week from
+    /// that day, `2026-10` for a month.
     pub label: String,
     pub awake_h: f64,
     pub gaming_h: f64,

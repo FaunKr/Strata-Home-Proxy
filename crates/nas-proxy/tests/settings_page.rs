@@ -658,3 +658,16 @@ async fn the_judge_key_is_kept_secret() {
     let html = b.page("/admin/strata/connection").await;
     assert!(!html.contains("judge-secret"), "{html}");
 }
+
+#[tokio::test]
+async fn a_judge_that_cannot_answer_leaves_the_page_whole() {
+    let s = setup(true, |_| {}).await;
+    let b = logged_in(&s.url).await;
+    // The default setup names no judge, so the model choices cannot load.
+    // The connection page still arrives as the page it is, not as a 400
+    // (#478).
+    let (status, html) = b.page_with_status("/admin/strata/connection").await;
+    assert_eq!(status, 200, "{html}");
+    assert!(html.contains("Strata address"), "{html}");
+    assert!(html.contains("id=\"judge-models\""), "{html}");
+}

@@ -1658,9 +1658,9 @@ impl Browser {
         resp.json::<String>().await.unwrap()
     }
 
-    /// The page's HTML. A page that does not finish fails the test with
-    /// what arrived so far, e.g. the shell with "Loading …" (#69).
-    pub async fn page(&self, path: &str) -> String {
+    /// The page's status and HTML. A page that does not finish fails the
+    /// test with what arrived so far, e.g. the shell with "Loading …" (#69).
+    pub async fn page_with_status(&self, path: &str) -> (reqwest::StatusCode, String) {
         use futures_util::StreamExt;
         let mut req = reqwest::Client::new().get(format!("{}{path}", self.base));
         if let Some(c) = &self.cookie {
@@ -1671,19 +1671,25 @@ impl Browser {
         let Ok(resp) = tokio::time::timeout_at(deadline, req.send()).await else {
             panic!("{path}: no answer");
         };
-        let mut body = resp
-            .unwrap_or_else(|e| panic!("{path}: {e}"))
-            .bytes_stream();
+        let resp = resp.unwrap_or_else(|e| panic!("{path}: {e}"));
+        let status = resp.status();
+        let mut body = resp.bytes_stream();
         loop {
             match tokio::time::timeout_at(deadline, body.next()).await {
                 Ok(Some(chunk)) => html.extend_from_slice(&chunk.unwrap()),
-                Ok(None) => return String::from_utf8(html).unwrap(),
+                Ok(None) => return (status, String::from_utf8(html).unwrap()),
                 Err(_) => panic!(
                     "{path} does not finish, so far:\n{}",
                     String::from_utf8_lossy(&html)
                 ),
             }
         }
+    }
+
+    /// The page's HTML; `page_with_status` also gives its status.
+    pub async fn page(&self, path: &str) -> String {
+        let (_, html) = self.page_with_status(path).await;
+        html
     }
 }
 

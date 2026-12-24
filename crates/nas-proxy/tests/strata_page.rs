@@ -530,7 +530,7 @@ async fn each_tab_has_its_own_path() {
     let b = logged_in(&s.url).await;
     for (path, content) in [
         ("/admin/strata", "Load another model"),
-        ("/admin/strata/output", "Console output"),
+        ("/admin/strata/output", "Strata output"),
         ("/admin/strata/version", "Run benchmark"),
         (
             "/admin/strata/connection",

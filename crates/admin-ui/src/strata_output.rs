@@ -51,7 +51,7 @@ pub fn OutputTab() -> impl IntoView {
     view! {
         <section class="card">
             <div class="card-head">
-                <h2>"Console output"</h2>
+                <h2>"Strata output"</h2>
                 {move || {
                     let waiting = notice.with(|n| n.is_some_and(|n| n != OutputNotice::Running));
                     let (text, class) = if lost.get() {

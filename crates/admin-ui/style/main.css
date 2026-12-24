@@ -507,7 +507,9 @@ dialog.confirm.wide { max-width: 760px; }
   background-color: var(--surface-2);
   background-image: repeating-linear-gradient(45deg, var(--line) 0 3px, transparent 3px 6px);
 }
-.day-label { font-size: 0.72rem; color: var(--muted); text-align: center; }
+/* The ISO date is wider than a thin bar on a phone; it wraps instead of
+   widening the bar (#482). */
+.day-label { font-size: 0.72rem; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
 /* A year by week has 53 bars: they stay thin and need no names each. */
 .bars.dense { gap: 2px; }
 .bars.dense .bar { min-width: 2px; }

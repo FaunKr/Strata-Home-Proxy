@@ -190,10 +190,11 @@ fn bucket_end(start: Date, bucket: HistoryBucket) -> Option<Date> {
 }
 
 fn bucket_label(day: Date, bucket: HistoryBucket) -> String {
+    // The bars carry the same ISO dates the page's fields use, so the page
+    // never shows two formats for one day (#482).
     let format = match bucket {
-        HistoryBucket::Day => "%a %d %b",
-        HistoryBucket::Week => "%d %b",
-        HistoryBucket::Month => "%b %Y",
+        HistoryBucket::Day | HistoryBucket::Week => "%Y-%m-%d",
+        HistoryBucket::Month => "%Y-%m",
     };
     day.strftime(format).to_string()
 }
@@ -521,7 +522,7 @@ mod tests {
     fn an_empty_history_leaves_every_hour_unknown() {
         let days = two_days(&[]);
         assert_eq!(labels(&days), ["2026-10-18", "2026-10-19"]);
-        assert_eq!(days[0].label, "Sun 18 Oct");
+        assert_eq!(days[0].label, "2026-10-18");
         for day in &days {
             assert_eq!(hours(day), (0.0, 0.0, 0.0, 24.0));
         }
@@ -721,7 +722,7 @@ mod tests {
             HistoryBucket::Week,
         );
         assert_eq!(labels(&bars), ["2026-10-07", "2026-10-12"]);
-        assert_eq!(bars[0].label, "07 Oct");
+        assert_eq!(bars[0].label, "2026-10-07");
         // Wednesday to Sunday, then a whole week.
         assert_eq!(total(&bars[0]), 5.0 * 24.0);
         assert_eq!(total(&bars[1]), 7.0 * 24.0);
@@ -758,7 +759,7 @@ mod tests {
             HistoryBucket::Month,
         );
         assert_eq!(labels(&bars), ["2026-01-15", "2026-02-01", "2026-03-01"]);
-        assert_eq!(bars[1].label, "Feb 2026");
+        assert_eq!(bars[1].label, "2026-02");
         // The awake time from 31 January runs 12 hours into February.
         assert_eq!(hours(&bars[0]), (12.0, 0.0, 0.0, 16.0 * 24.0 + 12.0));
         assert_eq!(hours(&bars[1]), (12.0, 0.0, 28.0 * 24.0 - 12.0, 0.0));

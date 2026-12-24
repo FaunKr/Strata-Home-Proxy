@@ -15,6 +15,8 @@ pub use strata_pc_protocol::{
 use crate::server::{
     backend, clear_cookie, client_ip, request_host, require_login, set_cookie, token,
 };
+#[cfg(feature = "ssr")]
+use leptos_router::location::RequestUrl;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Session {
@@ -1558,7 +1560,20 @@ pub async fn cancel_code_bench(suite: CodeBenchSuite) -> Result<(), ServerFnErro
 #[server(prefix = "/admin/api", endpoint = "judge-models")]
 pub async fn get_judge_models() -> Result<Vec<String>, ServerFnError> {
     require_login(false).await?;
-    backend()?.judge_models().await.map_err(bad_request)
+    // A judge that cannot answer must not leave a 400 on a page it renders
+    // during SSR: the page's status is fixed when its first chunk leaves, so
+    // it cannot be corrected afterwards, and the page still has to arrive as
+    // the page it is (#478). A page render is the one context with a
+    // RequestUrl; over the endpoint the 400 still says why the choices are
+    // empty.
+    let page_render = use_context::<RequestUrl>().is_some();
+    backend()?.judge_models().await.map_err(|e| {
+        if page_render {
+            ServerFnError::new(e)
+        } else {
+            bad_request(e)
+        }
+    })
 }
 
 /// Which benchmark a run is of: the speed benchmark, the code benchmark or

@@ -82,8 +82,9 @@ Every button press ends up in the history as "from the web UI".
     then activates the previously active one again. The list shows decode and
     prompt tokens/s per model, with the context, speed projection and Strata
     version it was measured with, the fastest first, with *Make active*.
-  - The **code benchmark**: the active model solves three Python tasks with
-    opencode in the container `code-bench` next to the proxy (`CODE_BENCH_URL`
+  - The **code benchmark**: the active model solves three Python tasks and one
+    repo task, a real feature of this repo in Rust, with opencode in the
+    container `code-bench` next to the proxy (`CODE_BENCH_URL`
     points to it). Hidden tests grade the result; shown are tests, time,
     steps, tokens and tokens/s per task, expandable with code and test output.
     Details: [code benchmark](../tools/code-bench/README.md).

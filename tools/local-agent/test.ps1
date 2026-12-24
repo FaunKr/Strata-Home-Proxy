@@ -11,6 +11,12 @@ $here = $PSScriptRoot
 $runner = Join-Path $here 'local-agent.ps1'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('local-agent-test-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path (Join-Path $tmp 'bin'))
+# Without symlinks: macOS's temp dir sits under the /var -> /private/var link,
+# and the worker's cwd (fake-claude's $PWD) is the resolved one, so the tests
+# compare the resolved path (as test.sh does with `pwd -P`).
+if (-not $IsWindows) {
+    $tmp = (& bash -c 'cd "$0" && pwd -P' $tmp).Trim()
+}
 
 $env:APPDATA = Join-Path $tmp 'appdata'
 $env:LOCALAPPDATA = Join-Path $tmp 'localappdata'

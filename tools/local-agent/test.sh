@@ -248,7 +248,7 @@ expect_fallback() {
 test_fallback_gaming() {
   health '{"status": 503, "tag": "gaming"}'
   expect_fallback "gaming mode" "fall back"
-  [[ $(wc -l <"$FAKE_PROXY_SCENARIO.requests") == 1 ]] || fail "gaming mode retried"
+  [[ $(wc -l <"$FAKE_PROXY_SCENARIO.requests") -eq 1 ]] || fail "gaming mode retried"
 }
 
 test_fallback_wake_timeout_retries_once() {
@@ -259,7 +259,7 @@ test_fallback_wake_timeout_retries_once() {
   rm -r "$FAKE_PROXY_SCENARIO.requests" "$FAKE_CLAUDE_RECORD"
   new_repo -2
   expect_fallback "did not wake" "fall back"
-  [[ $(wc -l <"$FAKE_PROXY_SCENARIO.requests") == 2 ]] || fail "not retried exactly once"
+  [[ $(wc -l <"$FAKE_PROXY_SCENARIO.requests") -eq 2 ]] || fail "not retried exactly once"
 }
 
 test_fallback_setup_errors() {
@@ -390,7 +390,7 @@ test_watch() {
   [[ $(grep -c '^warning:' "$progress") == 0 ]] || fail "warning despite compaction"
   # Without --watch the run says only when it starts and ends.
   la run "task"
-  [[ $(wc -l <<<"$out") == 2 ]] || fail "output without --watch: $out"
+  [[ $(wc -l <<<"$out") -eq 2 ]] || fail "output without --watch: $out"
 }
 
 # Whether a run holds a place in the queue.

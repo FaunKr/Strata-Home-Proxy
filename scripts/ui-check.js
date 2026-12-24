@@ -60,11 +60,28 @@ async function login(page) {
   await page.waitForSelector('#repeat', { state: 'detached' });
 }
 
+// Goes to a page and waits until it is hydrated. The server-rendered HTML
+// holds the buttons and forms, but their state (a checked input, the overview)
+// only arrives once hydration runs, and a click before that is a DOM no-op the
+// check then waits out. Every authenticated admin page renders the Frame,
+// which opens the overview stream while it loads, so that request is the
+// page's hydration signal. The login pages have no Frame yet, so login() and
+// the phone login keep their plain goto.
+async function nav(page, url, reload = false) {
+  const hydrated = page
+    .waitForRequest(r => r.url().includes('/admin/api/overview-stream'), { timeout: 30000 })
+    .then(() => true, () => false);
+  if (reload) await page.reload({ waitUntil: 'domcontentloaded' });
+  else await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if (!(await hydrated)) throw new Error(`${url} did not hydrate: no overview stream request within 30 s`);
+  await page.waitForTimeout(300);
+}
+
 // A new build of the version the PC runs is no update; the fake PC still
 // reports a build suffix, as older services do, and the card hides it. The
 // card hides the older versions behind the toggle otherwise.
 async function sameVersion(page, errors, name) {
-  await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+  await nav(page, base + '/admin/pc');
   await page.waitForTimeout(1500);
   const hidden = !(await page.getByText('Fixes gaming mode staying on').isVisible());
   const program = fs.readFileSync(process.env.PROGRAM);
@@ -88,7 +105,7 @@ async function sendRequests(page, errors) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/access', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/access');
     await page.waitForTimeout(1500);
     await page.fill('#key-name', 'Chat app');
     await page.getByRole('button', { name: 'Create key' }).click(wait);
@@ -130,7 +147,7 @@ async function requestDetails(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/requests', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/requests');
     await page.waitForTimeout(1500);
     const first = page.locator('tbody.request').first();
     const prefill = first.locator('tr.request-more').getByText('1600.0 tok/s');
@@ -157,7 +174,7 @@ async function requestCharts(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/requests', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/requests');
     await page.waitForTimeout(1500);
     const dots = page.locator('.chart circle');
     const count = async () => {
@@ -186,7 +203,7 @@ const consoleErrors = [];
 async function check(page, errors, name, area, texts, shot) {
   errors.length = 0;
   consoleErrors.length = 0;
-  await page.goto(base + area.split(' ')[0], { waitUntil: 'domcontentloaded' });
+  await nav(page, base + area.split(' ')[0]);
   // The overview stream stays open, so the network is never idle; this
   // gives hydration and the first stream update time.
   await page.waitForTimeout(1500);
@@ -267,7 +284,7 @@ async function forced(page, errors) {
   const sees = async text => page.getByText(text).first().waitFor(wait);
 
   await step('Force restart Strata: confirm and result', 'restart', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await restart.click(wait);
     await dialog.getByText('killed hard').waitFor(wait);
     await dialog.getByRole('button', { name: 'Restart Strata' }).click();
@@ -294,8 +311,11 @@ async function forced(page, errors) {
     if (await restart.count()) throw new Error('Force restart Strata shows in gaming mode');
   });
   await step('a failed job keeps its card with the error until closed', 'failed-job', async () => {
+    // The gaming step above left the PC in gaming mode; the failed job's
+    // card only shows on an awake PC.
+    await fakePc('awake');
     await fetch(`${process.env.FAKE_PC}/fake/last-job?state=failed`, { method: 'POST' });
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await sees("DeepSeek's engine is not available for this computer yet. Nothing has been downloaded.");
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: 'Close' }).click(wait);
@@ -305,39 +325,40 @@ async function forced(page, errors) {
   await step('a PC without Strata sets up Strata alone, then offers the first model', 'first-install', async () => {
     const strataState = state => fetch(`${process.env.FAKE_PC}/fake/strata?state=${state}`, { method: 'POST' });
     await strataState('none');
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await sees('Then you choose the first model');
     if (await page.locator('select[id="Install-size"]').count()) throw new Error('the setup asks for a model');
     await strataState('first');
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await sees('Choose the first model');
     await page.locator('select[id="AddModel-size"]').waitFor(wait);
     await strataState('installed');
   });
   await step('the model form offers picture reading, ticked by default', 'pictures', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     const tick = page.locator('input[id$="-pictures"]').first();
     await tick.waitFor(wait);
     await sees('Lets the model read pictures');
     if (!(await tick.isChecked())) throw new Error('the Pictures tick is off by default');
   });
   await step("a size that reads no pictures offers no tick and shows Strata's words", 'pictures-size', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(1500);
     await page.locator('#AddModel-size').selectOption('deepseek-v4.1-flash-UD-Q8_K_XL');
     await sees('On this PC: does not fit');
     await page.locator('#AddModel-pictures').waitFor({ state: 'detached', ...wait });
   });
   await step("the models list shows each model's picture state", 'pictures-state', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await sees('Pictures: on (GPU)');
     await sees('Pictures: on (CPU)');
     await sees('Pictures: off');
   });
   await step('the picture reading switch asks, then the model shows its new state', 'pictures-switch', async () => {
-    // No Strata job starts in gaming mode, which the steps above left on.
+    // Switching picture reading starts a Strata job, and in gaming mode no
+    // job starts.
     await fakePc('awake');
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     // The first row: another one's text can name IQ3_XXS too.
     const row = page.locator('li.model', { hasText: 'IQ3_XXS' }).first();
     const switchOff = row.getByRole('button', { name: 'Switch picture reading off' });
@@ -354,28 +375,26 @@ async function forced(page, errors) {
       if (job?.kind === 'set_pictures' && job.state === 'done') break;
       await page.waitForTimeout(500);
     }
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await row.getByText('Pictures: off').waitFor(wait);
     await row.getByRole('button', { name: 'Switch picture reading on' }).waitFor(wait);
-    await fakePc('gaming');
   });
   await step('the delete question names what Delete frees', 'delete-frees', async () => {
     await fakePc('awake');
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     const row = page.locator('li.model', { hasText: 'swift-IQ2_XS' }).first();
     await row.getByRole('button', { name: 'Delete' }).click(wait);
     await dialog.getByText('This frees 20.0 GB on the PC').waitFor(wait);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await fakePc('gaming');
   });
   await step("a model's own contexts are offered past 256K", 'own-contexts', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     const picker = page.locator('#swift-IQ2_XS-new-context');
     await picker.locator('option', { hasText: '512K tokens' }).waitFor({ state: 'attached', ...wait });
   });
   await step('Restart at next sleep: planned, then cancelled', 'planned-restart', async () => {
     await fakePc('awake');
-    await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin');
     await page.getByRole('button', { name: 'Restart at next sleep' }).click(wait);
     await sees('Restart planned');
     await page.locator('.restart').getByRole('button', { name: 'Cancel' }).click();
@@ -383,7 +402,7 @@ async function forced(page, errors) {
     await fakePc('gaming');
   });
   await step('Force sleep in the gaming state', 'gaming-overview', async () => {
-    await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin');
     await force.click(wait);
     await dialog.getByText('Gaming mode is on. The PC sleeps anyway').waitFor(wait);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -402,13 +421,13 @@ async function forced(page, errors) {
     if (await force.count()) throw new Error('Force sleep still shows while asleep');
   });
   await step('no Force restart Strata while asleep', 'asleep-strata', async () => {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.locator('.strata-state .badge').waitFor(wait);
     if (await restart.count()) throw new Error('Force restart Strata shows while asleep');
   });
   // The phone pass starts from an awake PC again.
   await fakePc('awake');
-  await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
+  await nav(page, base + '/admin');
   await page.getByRole('button', { name: 'Sleep now' }).waitFor({ timeout: 30000 });
   return findings;
 }
@@ -472,7 +491,7 @@ async function pcServiceUpdate(page, errors, name) {
     // refusal and the running update arrive without waiting out the default.
     // The short retry lets the next plan run right after a refused sleep.
     await save([['IDLE_CHECK_SECS', '1'], ['SLEEP_RETRY_SECS', '1']]);
-    await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/pc');
     await page.getByRole('button', { name: 'Update to 0.3.1' }).waitFor(wait);
     await page.getByRole('button', { name: 'Update before next sleep' }).waitFor(wait);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -480,18 +499,18 @@ async function pcServiceUpdate(page, errors, name) {
   });
   await step('an armed plan keeps the main button and shows Cancel', 'planned', async () => {
     await arm();
-    await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/pc');
     await sees('Update planned before next sleep');
     await page.getByRole('button', { name: 'Update to 0.3.1' }).waitFor(wait);
     await page.getByRole('button', { name: 'Cancel' }).waitFor(wait);
     await shot('planned-card');
-    await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin');
     await sees('PC service update planned');
   });
   await step('a refused planned update shows its reason', 'refused', async () => {
     await fake('update', 'mode=refuse');
     await save([['IDLE_TIMEOUT_SECS', '1']]);
-    await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/pc');
     await sees('Last try refused: Strata is processing a request');
     // The main button stays next to the plan's line.
     await page.getByRole('button', { name: 'Update to 0.3.1' }).waitFor(wait);
@@ -501,15 +520,15 @@ async function pcServiceUpdate(page, errors, name) {
   await step('the hero says the planned update runs', 'running', async () => {
     await fake('update', 'mode=slow');
     await arm();
-    await page.goto(base + '/admin', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin');
     await sees('Updating the PC service …');
     await sees('The PC sleeps once the new version answers.');
     await shot('running-hero');
-    await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/pc');
     await sees('The PC service restarts with the new version …');
     // End the slow update now, so the next pass starts from the old version.
     await fake('update', 'mode=finish');
-    await page.goto(base + '/admin/pc', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/pc');
     await sees('Up to date');
   });
   await save([['IDLE_TIMEOUT_SECS', '900'], ['IDLE_CHECK_SECS', '15'], ['SLEEP_RETRY_SECS', '60']]);
@@ -527,7 +546,7 @@ async function optimizationPrompt(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.getByRole('button', { name: 'Optimization prompt' }).first().click(wait);
     const dialog = page.locator('dialog[open]');
     const text = dialog.locator('textarea');
@@ -559,7 +578,7 @@ async function benchHistory(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/version');
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /^▸ IQ3_XXS/ }).click(wait);
     const earlier = page.locator('tr.bench-earlier');
@@ -663,7 +682,7 @@ async function oldFolder(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/version');
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: 'Remove old Strata folder' }).click(wait);
     const dialog = page.locator('dialog.confirm');
@@ -688,7 +707,7 @@ async function judgePreset(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/connection', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/connection');
     await page.waitForTimeout(1500);
     const input = page.locator('#setting-CODE_BENCH_JUDGE_URL');
     await input.waitFor(wait);
@@ -714,7 +733,7 @@ async function publicName(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/connection', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/connection');
     await page.waitForTimeout(1500);
     const section = page.locator('#strata-connection');
     const toggle = section.getByRole('switch', { name: 'Hide model name' });
@@ -729,7 +748,7 @@ async function publicName(page, errors, name) {
     await section.getByRole('button', { name: 'Save' }).click(wait);
     await section.getByText('Saved', { exact: true }).waitFor(wait);
 
-    await page.goto(base + '/admin/access', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/access');
     await page.waitForTimeout(1500);
     const client = `Script ${name}`;
     await page.fill('#key-name', client);
@@ -740,7 +759,7 @@ async function publicName(page, errors, name) {
     if (await row.inputValue() !== 'show') throw new Error('the new key does not show the real name');
     await row.selectOption('hide');
     await page.waitForTimeout(1500);
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/access', true);
     await page.waitForTimeout(1500);
     if (await page.getByLabel(`Model name for ${client}`).inputValue() !== 'hide') {
       throw new Error('the key list did not keep Hide');
@@ -765,7 +784,7 @@ async function relay(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata/connection', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/connection');
     await page.waitForTimeout(1500);
     const toggle = page.getByLabel('Relay through the PC service');
     await toggle.check(wait);
@@ -778,15 +797,17 @@ async function relay(page, errors, name) {
     await page.getByText('Off: the proxy reaches Strata directly').waitFor(wait);
     // In gaming mode the switch is disabled and says why.
     await fetch(`${process.env.FAKE_PC}/fake/pc?state=gaming`, { method: 'POST' });
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/connection', true);
     await page.getByText('Gaming mode is on: switch it off to switch relay mode.').waitFor(wait);
     if (await toggle.isEnabled()) throw new Error('the relay switch can be used in gaming mode');
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_relay-gaming.jpg`, type: 'jpeg', quality: 60 });
     }
-    await fetch(`${process.env.FAKE_PC}/fake/pc?state=awake`, { method: 'POST' });
   } catch (e) {
     issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  } finally {
+    // Whatever this check saw, the next one starts from an awake PC.
+    await fetch(`${process.env.FAKE_PC}/fake/pc?state=awake`, { method: 'POST' });
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
   console.log(`${issue ? 'FAIL' : 'ok  '} ${name} relay mode${issue ? '\n     ' + issue : ''}`);
@@ -802,7 +823,7 @@ async function engineOptions(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.getByRole('button', { name: 'Engine settings' }).first().click(wait);
     const dialog = page.locator('dialog[open]');
     const field = dialog.locator('#IQ3_XXS-engine-options');
@@ -861,7 +882,7 @@ async function energyUnit(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(1500);
     const group = page.getByRole('group', { name: 'Energy per' });
     const k = group.getByRole('button', { name: '1k', exact: true });
@@ -876,7 +897,7 @@ async function energyUnit(page, errors, name) {
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_energy-unit.jpg`, type: 'jpeg', quality: 60, fullPage: true });
     }
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata', true);
     await page.waitForTimeout(1500);
     const again = page.getByRole('group', { name: 'Energy per' });
     if (!(await pressed(again.getByRole('button', { name: '1M', exact: true })))) {
@@ -895,6 +916,11 @@ async function energyUnit(page, errors, name) {
     }
   } catch (e) {
     issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  } finally {
+    // Back to 1k whatever the switch saw: the stored choice is what every
+    // later check of this page runs in.
+    const units = page.getByRole('group', { name: 'Energy per' });
+    await units.getByRole('button', { name: '1k', exact: true }).click({ timeout: 3000 }).catch(() => {});
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
   console.log(`${issue ? 'FAIL' : 'ok  '} ${name} energy unit switch${issue ? '\n     ' + issue : ''}`);
@@ -909,7 +935,7 @@ async function tune(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await page.goto(base + '/admin/strata', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata');
     await page.getByText('Last tune (quick, coding)').first().waitFor(wait);
     await page.getByRole('button', { name: 'Tune', exact: true }).first().click(wait);
     const dialog = page.locator('dialog[open]');
@@ -999,7 +1025,7 @@ async function codeBench(page, errors) {
   const extended = page.locator('section[data-bench=extended]');
 
   findings += await step('the extended card runs with the active model', 'extended', async () => {
-    await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/version');
     await page.waitForTimeout(2000);
     await extended.getByRole('button', { name: 'Run extended benchmark' }).click(wait);
     const dialog = page.locator('dialog.confirm');
@@ -1012,7 +1038,7 @@ async function codeBench(page, errors) {
   });
 
   findings += await step('the dialog and a run over all models', 'all', async () => {
-    await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+    await nav(page, base + '/admin/strata/version');
     // The model count comes from the Strata answer the area visit above left;
     // give the card time to read it before opening the dialog.
     await page.waitForTimeout(2000);
@@ -1075,7 +1101,7 @@ async function codeBench(page, errors) {
         const upstream = state.padEnd(40, '0');
         await fetch(`${process.env.FAKE_PC}/fake/summary?mode=${mode}&upstream=${upstream}`, { method: 'POST' });
         // The first visit starts the summary; a refused one shows on the next.
-        if (mode === 'fail') await page.goto(base + '/admin/strata/version', { waitUntil: 'domcontentloaded' });
+        if (mode === 'fail') await nav(page, base + '/admin/strata/version');
         findings += await check(page, errors, name, `/admin/strata/version (${state})`, texts, `_admin_strata_version-${state}`);
       }
       // The phone pass starts again from the first upstream and a written summary.

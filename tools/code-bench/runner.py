@@ -1084,12 +1084,14 @@ def cargo_packages(command):
 
 def _relative(folder, path):
     """`path` under `folder`, with forward slashes: as a tool names it when it
-    is relative already, and relative to the folder when it is absolute."""
+    is relative already, and relative to the folder when it is absolute. Both
+    sides are resolved first: on macOS the folder sits under the /var ->
+    /private/var link while the tools name the resolved path."""
     if not path:
         return "?"
     if not os.path.isabs(path):
         return path.replace(os.sep, "/")
-    relative = os.path.relpath(path, folder)
+    relative = os.path.relpath(os.path.realpath(path), os.path.realpath(folder))
     return path if relative.startswith("..") else relative.replace(os.sep, "/")
 
 

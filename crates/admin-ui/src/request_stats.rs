@@ -108,7 +108,7 @@ pub fn request_stats(rows: &[RequestRow], key: Option<&str>) -> RequestStats {
         }
     }
     let speed =
-        |tokens: u64, ms: f64| (tokens > 0 && ms > 0.0).then(|| tokens as f64 * 1000.0 / ms);
+        |tokens: u64, ms: f64| (tokens > 0 && ms > 0.0).then_some(tokens as f64 * 1000.0 / ms);
     let models: Vec<ModelAverages> = sums
         .into_iter()
         .enumerate()
@@ -119,7 +119,7 @@ pub fn request_stats(rows: &[RequestRow], key: Option<&str>) -> RequestStats {
             prefill_tok_s: speed(s.prefill_tokens, s.prefill_ms),
             generation_tok_s: speed(s.generation_tokens, s.generation_ms),
             first_token_ms: (s.with_first_token > 0)
-                .then(|| s.first_token_ms_total as f64 / s.with_first_token as f64),
+                .then_some(s.first_token_ms_total as f64 / s.with_first_token as f64),
         })
         .collect();
     let color = |model: &str| {

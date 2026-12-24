@@ -210,6 +210,10 @@ a.badge { min-height: 32px; }
 label { display: block; font-weight: 600; margin-bottom: 4px; }
 label.inline { display: inline; font-weight: normal; margin: 0; }
 
+/* The browser's 13 px tick is below any tap target; 24 px keeps the box
+   itself tappable, and on phones the label beside it grows to 44 (#480). */
+input[type="checkbox"] { width: 24px; height: 24px; vertical-align: middle; }
+
 input[type="text"], input[type="password"], select {
   display: block;
   width: 100%;
@@ -692,3 +696,18 @@ input[type="date"] {
 .broken-row { border-top: 1px solid var(--line); padding-top: 12px; }
 .broken-row h3 { margin: 0; font-size: 1rem; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .broken-row .btn { margin-top: 12px; }
+
+/* Tap targets on the touch layout: 44 px is the comfortable minimum on a
+   touch screen, and the checkbox row grows with it; the desktop keeps its
+   density. Last in the file so these win over the base rules above. */
+@media (max-width: 760px) {
+  .brand { min-width: 44px; min-height: 44px; justify-content: center; }
+  input[type="checkbox"] + label.inline {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .per-bar summary, .update-commits summary { min-height: 44px; }
+  .update-changes a { min-height: 44px; line-height: 44px; }
+  .bench-table th[scope="row"] button.link, .bench-table button.link.danger { min-height: 44px; }
+}

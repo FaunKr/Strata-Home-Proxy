@@ -298,10 +298,10 @@ mod windows {
             && caps.MaxFanRPM > 0;
         (
             // Tenths of a degree Celsius.
-            (data.Temperature > 0).then(|| data.Temperature as f32 / 10.0),
+            (data.Temperature > 0).then_some(data.Temperature as f32 / 10.0),
             (data.FanRPM > 0 || fan_known).then_some(data.FanRPM),
             // Tenths of a percent of the power limit.
-            (data.Power > 0).then(|| data.Power as f32 / 10.0),
+            (data.Power > 0).then_some(data.Power as f32 / 10.0),
         )
     }
 

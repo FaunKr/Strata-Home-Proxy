@@ -10,7 +10,9 @@
   --accent-strong: #5b21b6;
   --accent-soft: #efe8fd;
   --on-accent: #ffffff;
-  --ok: #15803d;
+  /* On --ok-soft this is 4.6:1, past WCAG AA's 4.5:1 for the badges; a
+     lighter green fails by a hair (#479). */
+  --ok: #147c39;
   --ok-soft: #e3f4e8;
   --warn: #9a5806;
   --warn-soft: #fdf1dc;

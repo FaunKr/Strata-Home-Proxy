@@ -107,6 +107,12 @@ Questions already decided: `docs/adr/`.
   `connect_timeout`** (like `STRATA_CONNECT_TIMEOUT` in `pc-agent/src/agent.rs`).
   Windows retries a refused connection to localhost for about 2 s;
   without a limit every query to a stopped Strata waits that long.
+- **A fake Strata answer that a feature turns on cites where Strata makes it.**
+  When a test fakes what Strata or its engine prints (a `--help`, a script's
+  line) and the feature decides by it, a comment names the Strata source that
+  prints it, as found there. The engine's `usage()` lists only some options
+  (`--conversation-spill-persist` is read in `main` without one), so a help
+  written to fit the feature lets every test pass while no PC matches it.
 - **When a field becomes optional, the review goes through every reader.** Whoever
   assumed a value so far needs a path for "missing" that fits the
   state (a missing start script does not mean "PC is asleep").

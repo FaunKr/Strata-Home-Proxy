@@ -30,6 +30,7 @@ pub mod strata;
 pub mod strata_output;
 #[cfg(feature = "hydrate")]
 mod stream;
+pub mod today_stats;
 pub mod transport;
 
 pub use app::{App, shell};

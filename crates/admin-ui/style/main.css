@@ -583,7 +583,29 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 .led.r { background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.65); }
 .led.b { background: #8b5cf6; box-shadow: 0 0 6px rgba(139, 92, 246, 0.65); }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; padding: 24px; }
+/* The hero: the design's gradient card — the state and its facts on the
+   left, the ring counting down to sleep and the button on the right. */
+.hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 20px 22px;
+  background: linear-gradient(115deg, var(--accent-soft) 0%, var(--surface-2) 48%, var(--surface) 100%);
+}
+.hero > * + * { margin-top: 0; }
+.hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hfacts { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 12px; }
+.hf { font-size: 0.76rem; color: var(--muted); }
+.hf b { display: block; font-size: 0.95rem; color: var(--text); font-family: var(--mono); font-weight: 700; }
+.hero-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.ring { position: relative; width: 78px; height: 78px; flex: 0 0 78px; }
+.ring svg { transform: rotate(-90deg); display: block; }
+.ring .rv { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+.ring .rv b { font-size: 0.98rem; font-family: var(--mono); }
+.ring .rv span { font-size: 0.56rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
 .hero-main { display: flex; gap: 16px; align-items: center; }
 .hero-icon { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; flex: none; }
 .hero-state { font-size: 1.7rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.2; }
@@ -618,11 +640,59 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 .chip:hover { background: var(--surface-2); border-color: var(--line); }
 .chip[aria-pressed="true"], .chip[aria-pressed="true"]:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.tile { padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
-.tile > * + * { margin-top: 0; }
-.tile h2 { font-size: 0.8rem; font-weight: 600; color: var(--muted); margin: 0; text-transform: uppercase; letter-spacing: 0.04em; }
-.tile-value { font-size: 1.15rem; font-weight: 650; overflow-wrap: anywhere; }
+/* The amber strip under the deck: an update waiting or one that failed. */
+.attention {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-size: 0.87rem;
+}
+.attention b { font-weight: 750; }
+.attention .grow { flex: 1; }
+
+/* The four "today" tiles under the hero. */
+.kpirow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.ktile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ktile .kl { font-size: 0.66rem; font-weight: 750; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.ktile .kv2 { font-size: 1.3rem; font-weight: 750; letter-spacing: -0.02em; font-family: var(--mono); }
+.ktile .kv2 small { font-size: 0.76rem; font-weight: 600; color: var(--muted); font-family: inherit; }
+.ktile .ks { font-size: 0.74rem; color: var(--muted); }
+.delta { display: inline-flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
+.delta.bad { background: var(--bad-soft); color: var(--bad); }
+.delta.good { background: var(--ok-soft); color: var(--ok); }
+.delta.flat { background: var(--idle-soft); color: var(--idle); }
+
+/* The wall: the week and the events side by side, the speeds under them. */
+.wall { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.wall .c3 { grid-column: span 3; }
+.wall .c6 { grid-column: span 6; }
+
+/* A sparkline: the thin line with its soft area under it. */
+.spark { width: 100%; height: 30px; display: block; }
+.spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.spark .area { fill: var(--accent-soft); stroke: none; }
+
+/* The speed bars: one row per model, the bar over the fastest model's. */
+.cbar { display: grid; grid-template-columns: 92px minmax(0, 1fr) 92px; gap: 8px; align-items: center; font-size: 0.82rem; padding: 5px 0; }
+.cbar > span:first-child { overflow-wrap: anywhere; }
+.cbar .track { height: 10px; background: var(--idle-soft); border-radius: 5px; overflow: hidden; }
+.cbar .fill { height: 100%; background: var(--accent); border-radius: 5px; }
+.cbar .fill.soft { background: var(--accent); opacity: 0.45; }
+.cbar .num { font-size: 0.78rem; color: var(--text); }
+.cbar .num small { color: var(--muted); }
 
 .hardware { display: flex; flex-direction: column; gap: 12px; }
 .hw-row h3 { margin: 0 0 6px; }
@@ -634,7 +704,7 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 .check { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .check:first-child { border-top: 0; }
 .check .label { flex: 1; }
-.check a, .tile a { display: inline-flex; align-items: center; min-height: 32px; }
+.check a { display: inline-flex; align-items: center; min-height: 32px; }
 .check.done .label { color: var(--muted); text-decoration: line-through; }
 .tick { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; }
 .check.done .tick { background: var(--ok-soft); color: var(--ok); }
@@ -796,7 +866,8 @@ input[type="date"] {
 /* --- Narrower screens --- */
 
 @media (max-width: 960px) {
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpirow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wall .c3 { grid-column: span 6; }
   .hw-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 

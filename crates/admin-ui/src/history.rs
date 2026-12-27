@@ -144,7 +144,8 @@ fn Picker(range: RwSignal<String>, from: String, to: String) -> impl IntoView {
     }
 }
 
-/// The last 7 days on the Overview, with the way to the whole history.
+/// The last 7 days on the Overview, with the way to the whole history. On
+/// the wall it takes the half-width `c3` slot.
 #[component]
 pub fn WeekCard(week: HistoryView) -> impl IntoView {
     let totals = week.totals;
@@ -155,7 +156,7 @@ pub fn WeekCard(week: HistoryView) -> impl IntoView {
         "Nothing recorded yet".to_string()
     };
     view! {
-        <section class="card week" aria-labelledby="week-heading">
+        <section class="card week c3" aria-labelledby="week-heading">
             <div class="card-head">
                 <h2 id="week-heading">"Last 7 days"</h2>
                 <a href="/admin/history" class="button secondary">"History"</a>

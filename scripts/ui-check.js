@@ -341,7 +341,9 @@ async function forced(page, errors) {
     await nav(page, base + '/admin/strata');
     await sees("DeepSeek's engine is not available for this computer yet. Nothing has been downloaded.");
     await page.waitForTimeout(1500);
-    await page.getByRole('button', { name: 'Close' }).click(wait);
+    // Scoped to the card: the drawer's close button, titled "Close settings",
+    // matches the name "Close" too while the drawer is open.
+    await page.locator('section.failed-job').getByRole('button', { name: 'Close' }).click(wait);
     await page.locator('section.failed-job').waitFor({ state: 'detached', ...wait });
     await fetch(`${process.env.FAKE_PC}/fake/last-job?state=done`, { method: 'POST' });
   });

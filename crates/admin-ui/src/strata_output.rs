@@ -49,6 +49,9 @@ pub fn OutputTab() -> impl IntoView {
         }
     };
     view! {
+        <div class="page-head">
+            <h1>"Output"</h1>
+        </div>
         <section class="card">
             <div class="card-head">
                 <h2>"Strata output"</h2>

@@ -239,7 +239,7 @@ fn Body(
         {lost}
         {job}
         <Deck overview=overview.clone() live rows rows_lost />
-        <Attention overview=overview.clone() />
+        <Attention overview=overview.clone() actions />
         <Hero overview=overview.clone() live rows=rows actions />
         <KpiRow overview=overview.clone() rows />
         <div class="quick">
@@ -350,8 +350,11 @@ fn Deck(
         let power_led = match overview.pc {
             PcView::Awake | PcView::Gaming => "g",
             PcView::Waking => "b",
-            _ => "",
+            PcView::Asleep => "a",
+            PcView::Unknown => "",
         };
+        // Asleep, the deck dims: the design's off-duty state, no new colour.
+        let dim = matches!(overview.pc, PcView::Asleep);
         let power_sub = match &overview.sleep {
             SleepView::At(at) => {
                 let left = at.saturating_sub(now);
@@ -474,7 +477,7 @@ fn Deck(
         };
 
         view! {
-            <section class="deck v-violet" aria-label="At a glance">
+            <section class="deck v-violet" class:v-dim=dim aria-label="At a glance">
                 <DCell
                     label="Power"
                     led=power_led
@@ -512,40 +515,87 @@ fn Deck(
     }
 }
 
-/// The amber strip under the deck: the PC service has an update waiting or
-/// one failed. The door to both is the settings drawer's PC group.
+/// The amber strip under the deck: what needs the user now. A failed update
+/// comes first; then the PC asleep — the design gives that state its own
+/// strip, with the Wake now button; then an update waiting. The door to the
+/// updates is the settings drawer's PC group.
 #[component]
-fn Attention(overview: Overview) -> impl IntoView {
+fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
     let drawer = expect_context::<DrawerState>();
-    let strip = overview.pc_service.as_ref().and_then(|service| {
-        if let Some(error) = &service.update_error {
-            return Some(("The PC service update failed.".to_string(), error.clone()));
-        }
-        let version = service.available.as_deref().unwrap_or("A new version");
-        if service.update_available {
-            let mut detail = "Install it to bring the PC up to date.".to_string();
-            if service.changes.iter().any(|c| c.needs_step) {
-                detail.push_str(" It needs a step on the PC.");
-            }
-            return Some((format!("PC service {version} is ready."), detail));
-        }
-        None
-    });
+    let wake = actions.wake;
+    let can_wake = overview.setup.mac_known && overview.setup.configured;
+    let service = overview.pc_service.as_ref();
+    let strip = attention(
+        overview.pc,
+        service.and_then(|s| s.update_error.as_deref()),
+        service.and_then(|s| s.available.as_deref()),
+        service.is_some_and(|s| s.update_available),
+        service.is_some_and(|s| s.changes.iter().any(|c| c.needs_step)),
+    );
     view! {
-        {strip.map(|(title, detail)| view! {
+        {strip.map(|(title, detail, asleep)| view! {
             <div class="attention" role="status">
                 <b>{title}</b>
                 <span class="grow">{detail}</span>
-                <button
-                    type="button"
-                    class="secondary small"
-                    on:click=move |_| drawer.open(Group::Pc)
-                >
-                    "See what's new"
-                </button>
+                {asleep.then(|| view! {
+                    <button
+                        type="button"
+                        class="small"
+                        disabled=move || !can_wake || wake.pending().get()
+                        on:click=move |_| {
+                            wake.dispatch(Wake {});
+                        }
+                    >
+                        "Wake now"
+                    </button>
+                })}
+                {(!asleep).then(|| view! {
+                    <button
+                        type="button"
+                        class="secondary small"
+                        on:click=move |_| drawer.open(Group::Pc)
+                    >
+                        "See what's new"
+                    </button>
+                })}
             </div>
         })}
     }
+}
+
+/// Which strip the attention slot shows, if anything: a failed update first,
+/// the PC asleep second — its strip brings the Wake now button, the trailing
+/// `true` — and an update waiting last. `None` when nothing needs the user.
+fn attention(
+    pc: PcView,
+    update_error: Option<&str>,
+    available: Option<&str>,
+    update_available: bool,
+    needs_step: bool,
+) -> Option<(String, String, bool)> {
+    if let Some(error) = update_error {
+        return Some((
+            "The PC service update failed.".to_string(),
+            error.to_string(),
+            false,
+        ));
+    }
+    if matches!(pc, PcView::Asleep) {
+        return Some((
+            "The PC is asleep.".to_string(),
+            "The next request wakes it automatically.".to_string(),
+            true,
+        ));
+    }
+    if update_available {
+        let version = available.unwrap_or("A new version");
+        let mut detail = "Install it to bring the PC up to date.".to_string();
+        if needs_step {
+            detail.push_str(" It needs a step on the PC.");
+        }
+        return Some((format!("PC service {version} is ready."), detail, false));
+    }
+    None
 }
 
 /// The four "today" tiles under the hero, the design's kpirow. Energy and
@@ -1385,5 +1435,61 @@ mod client {
                 t.clear();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::attention;
+    use crate::api::PcView;
+
+    #[test]
+    fn a_failed_update_shows_its_strip_before_the_sleeping_pc() {
+        let (title, detail, wake) = attention(
+            PcView::Asleep,
+            Some("checksum mismatch"),
+            None,
+            false,
+            false,
+        )
+        .expect("a strip");
+        assert_eq!(title, "The PC service update failed.");
+        assert_eq!(detail, "checksum mismatch");
+        assert!(!wake);
+    }
+
+    #[test]
+    fn a_sleeping_pc_shows_its_strip_with_the_wake_button() {
+        let (title, detail, wake) =
+            attention(PcView::Asleep, None, None, false, false).expect("a strip");
+        assert_eq!(title, "The PC is asleep.");
+        assert!(!detail.is_empty());
+        assert!(wake);
+    }
+
+    #[test]
+    fn an_awake_pc_with_an_update_waiting_shows_the_version_and_its_step() {
+        let (title, detail, wake) =
+            attention(PcView::Awake, None, Some("0.3.1"), true, true).expect("a strip");
+        assert_eq!(title, "PC service 0.3.1 is ready.");
+        assert!(detail.contains("It needs a step on the PC."));
+        assert!(!wake);
+    }
+
+    #[test]
+    fn an_update_without_a_version_still_names_itself() {
+        let (title, _, wake) = attention(PcView::Gaming, None, None, true, false).expect("a strip");
+        assert_eq!(title, "PC service A new version is ready.");
+        assert!(!wake);
+    }
+
+    #[test]
+    fn a_pc_that_needs_nothing_shows_no_strip() {
+        assert!(attention(PcView::Awake, None, None, false, false).is_none());
+    }
+
+    #[test]
+    fn a_version_waiting_without_the_flag_stays_off_the_strip() {
+        assert!(attention(PcView::Unknown, None, Some("1.0"), false, false).is_none());
     }
 }

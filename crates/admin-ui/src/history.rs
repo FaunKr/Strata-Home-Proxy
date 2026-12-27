@@ -30,6 +30,9 @@ pub fn HistoryPage() -> impl IntoView {
         |range| async move { get_history(range).await },
     );
     view! {
+        <div class="page-head">
+            <h1>"History"</h1>
+        </div>
         <Transition fallback=|| view! { <p class="hint">"Loading …"</p> }>
             {move || Suspend::new(async move {
                 match history.await {

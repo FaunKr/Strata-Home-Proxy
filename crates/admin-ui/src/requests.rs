@@ -47,6 +47,9 @@ pub fn RequestsTab() -> impl IntoView {
     });
     let stats = Memo::new(move |_| chosen.with(|k| rows.with(|r| request_stats(r, k.as_deref()))));
     view! {
+        <div class="page-head">
+            <h1>"Requests"</h1>
+        </div>
         <section class="card">
             <div class="card-head">
                 <h2>"Speeds by model"</h2>

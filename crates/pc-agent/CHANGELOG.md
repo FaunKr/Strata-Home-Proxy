@@ -4,6 +4,10 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.8.1
+
+- *Keep conversations across restarts* now works for every model whose engine supports it, Qwen4 included: before, no model counted as one, so the Strata page listed all of them under *Not for*.
+
 ## 1.8.0
 
 - *Keep conversations across restarts* on the Strata page: Strata keeps its conversation cache on the SSD for every model whose engine supports it, so a long conversation picks up after a restart, a reboot or standby without reading its whole prompt again.

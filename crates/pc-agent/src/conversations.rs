@@ -5,8 +5,9 @@
 //! in `<folder>\fp-<model fingerprint>\` and adopts it at its next start;
 //! `--conversation-spill-dir <folder>` names the folder, so this service
 //! knows where it is. Both go into the `args` (and `args_written`) of every
-//! model whose engine names the option in its `--help`, read once per
-//! Terminal build and engine program. Each saved conversation is a
+//! model whose engine program holds the option's text (the engine reads it
+//! without listing it in its `--help`), checked once per Terminal build and
+//! engine program. Each saved conversation is a
 //! `conv-N.session` with a `conv-N.meta` the engine touches on every write
 //! and read; the hourly cleanup deletes both files once the `.meta` is older
 //! than the chosen hours. Switching off takes the options out and deletes
@@ -45,17 +46,21 @@ pub fn folder(cfg: &crate::Config) -> PathBuf {
 }
 
 /// Which engine programs (a run config's `exe`) of one Terminal build take
-/// [`PERSIST_FLAG`], as their `--help` says.
+/// [`PERSIST_FLAG`], as their program file says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct EngineHelps {
+struct EngineChecks {
     build: String,
     takes: BTreeMap<String, bool>,
+    /// Checked in the program file; 1.8.0 read the `--help`, which never
+    /// lists the option, so its records are dropped.
+    #[serde(default)]
+    checked_in_program: bool,
 }
 
 /// What the service knows of the engines; the agent keeps one.
 pub struct Engines {
     path: PathBuf,
-    read: Mutex<EngineHelps>,
+    read: Mutex<EngineChecks>,
 }
 
 impl Engines {
@@ -63,7 +68,8 @@ impl Engines {
         let path = state_dir.join(ENGINES_FILE);
         let read = std::fs::read_to_string(&path)
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| serde_json::from_str::<EngineChecks>(&text).ok())
+            .filter(|read| read.checked_in_program)
             .unwrap_or_default();
         Self {
             path,
@@ -72,7 +78,7 @@ impl Engines {
     }
 
     /// Whether engine `exe` of Terminal build `build` takes the option;
-    /// `None` before its help was read.
+    /// `None` before its program was checked.
     fn takes(&self, build: &str, exe: &str) -> Option<bool> {
         let read = self.read.lock().unwrap();
         (read.build == build)
@@ -83,9 +89,10 @@ impl Engines {
     fn note(&self, build: &str, exe: &str, takes: bool) {
         let mut read = self.read.lock().unwrap();
         if read.build != build {
-            *read = EngineHelps {
+            *read = EngineChecks {
                 build: build.to_string(),
                 takes: BTreeMap::new(),
+                checked_in_program: true,
             };
         }
         read.takes.insert(exe.to_string(), takes);
@@ -96,7 +103,7 @@ impl Engines {
     }
 }
 
-/// Reads the `--help` of every engine of the installed models whose help
+/// Checks the program of every engine of the installed models that
 /// is not known yet for this Terminal build; only while the switch is on.
 pub async fn read_engines(agent: &Agent) {
     if !agent.managed().conversations().keep {
@@ -124,28 +131,27 @@ pub async fn read_engines(agent: &Agent) {
     for (exe, config) in unknown {
         let lines = crate::strata::output_within(
             agent,
-            &terminal.engine_help(&config),
+            &terminal.engine_keeps(&config),
             crate::strata::OPTIONS_TIMEOUT,
         )
         .await
         .unwrap_or_default();
-        match crate::terminal::read_engine_help(&lines) {
-            Some(help) => {
-                let takes = help.contains(PERSIST_FLAG);
+        match crate::terminal::read_engine_keeps(&lines) {
+            Some(takes) => {
                 tracing::info!(
                     "Engine {exe} {} saved conversations",
                     if takes { "keeps" } else { "does not keep" }
                 );
                 agent.conversations.note(&build, &exe, takes);
             }
-            None => tracing::warn!("The help of engine {exe} could not be read"),
+            None => tracing::warn!("The program of engine {exe} could not be checked"),
         }
     }
 }
 
 /// Brings every model's run config to the switch: the options for each
 /// model whose engine takes them while it is on, none while it is off. A
-/// model whose engine's help is not known yet stays as it is. Gives the ids
+/// model whose engine was not checked yet stays as it is. Gives the ids
 /// whose run config changed.
 pub fn manage(agent: &Agent, install: &Installation) -> Vec<String> {
     if install.kind() != Kind::Terminal {

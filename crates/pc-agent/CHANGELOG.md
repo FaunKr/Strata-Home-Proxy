@@ -4,6 +4,12 @@ What each version brings, newest first. The web UI's PC service card shows
 the versions an update brings; each line is written for the user. Rules:
 `docs/pc-service.md`.
 
+## 1.8.0
+
+- *Keep conversations across restarts* on the Strata page: Strata keeps its conversation cache on the SSD for every model whose engine supports it, so a long conversation picks up after a restart, a reboot or standby without reading its whole prompt again.
+- Saved conversations not used for the chosen time (6 hours to 7 days, or never) are deleted every hour, and turning the switch off deletes them all.
+- While conversations are kept, the PC service stops Strata cleanly (also for gaming mode, standby and its own updates), so the engine writes the conversations it has not saved yet.
+
 ## 1.7.2
 
 - When the PC service cannot stop Strata, Strata jobs and *Force restart Strata* fail with that error, and gaming mode or standby leave the running Strata alone instead of starting a second one.

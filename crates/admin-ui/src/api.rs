@@ -1212,6 +1212,21 @@ pub async fn set_relay(on: bool) -> Result<(), ServerFnError> {
     backend()?.set_relay(on).await.map_err(bad_request)
 }
 
+/// Turns *Keep conversations across restarts* on or off and sets its
+/// cleanup choice (hours, 0 never): a job on the PC that restarts Strata
+/// once it is idle. Never wakes the PC.
+#[server(prefix = "/admin/api", endpoint = "strata-conversations")]
+pub async fn set_conversation_cache(
+    keep: bool,
+    delete_after_hours: u32,
+) -> Result<(), ServerFnError> {
+    require_login(false).await?;
+    backend()?
+        .set_conversation_cache(keep, delete_after_hours)
+        .await
+        .map_err(bad_request)
+}
+
 /// A forced Strata restart: the PC service cancels a running job, kills
 /// Strata and starts it again where it can. Never wakes the PC.
 #[server(prefix = "/admin/api", endpoint = "strata-force-restart")]

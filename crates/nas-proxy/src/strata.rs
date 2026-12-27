@@ -44,6 +44,10 @@ const TOO_OLD: &str = "The PC service cannot manage Strata yet. Please update th
 const RELAY_ASLEEP: &str = "The PC is asleep: wake it on the Overview to switch relay mode.";
 const RELAY_TOO_OLD: &str = "The PC service is too old for relay mode: update it in the PC area.";
 const RELAY_GAMING: &str = "Gaming mode is on: switch it off to switch relay mode.";
+const SAVED_ASLEEP: &str =
+    "The PC is asleep: wake it on the Overview to change saved conversations.";
+const SAVED_UNREPORTED: &str = "The PC service reports no saved conversations: update it in the PC area, or switch Strata to the Strata Terminal under Models.";
+const SAVED_CHOICE: &str = "delete_after_hours: choose never (0), 6, 24, 72 or 168 hours.";
 const RELAY_OLD_FOLDER: &str = "Relay mode needs the Strata Terminal: Strata still runs from the old Strata folder. Switch to the Terminal under Models first.";
 
 pub struct StrataState {
@@ -329,6 +333,52 @@ pub async fn set_relay(state: &AppState, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Turns *Keep conversations across restarts* on or off and sets its
+/// cleanup choice with a job on the PC, which restarts Strata once it is
+/// idle when the active model's options change; never wakes the PC. The PC
+/// service's own refusals come back as they are.
+pub async fn set_conversation_cache(
+    state: &AppState,
+    keep: bool,
+    delete_after_hours: u32,
+) -> Result<(), String> {
+    if !strata_pc_protocol::is_conversation_cleanup(delete_after_hours) {
+        return Err(SAVED_CHOICE.into());
+    }
+    let agent = state.agent();
+    if !agent.configured() {
+        return Err(NO_AGENT.into());
+    }
+    if let Some(suite) = state.code_bench.busy_suite() {
+        return Err(format!(
+            "{} is running. Strata jobs wait until it ends.",
+            suite.sentence()
+        ));
+    }
+    if state.ask_pc(&agent).await.is_none() {
+        return Err(SAVED_ASLEEP.into());
+    }
+    let reported = state
+        .strata
+        .last_info()
+        .is_some_and(|i| i.conversation_cache.is_some());
+    if !reported {
+        return Err(SAVED_UNREPORTED.into());
+    }
+    let job = agent
+        .start_strata_job(&StrataJobRequest::SetConversationCache {
+            keep,
+            delete_after_hours,
+        })
+        .await?;
+    state.strata.job_running.store(true, Ordering::SeqCst);
+    state
+        .events
+        .record(EventKind::StrataJobStarted, Some(detail(&job)));
+    state.overview.refresh_now();
+    Ok(())
+}
+
 /// Benchmark times in local time, relative to today.
 fn with_local_times(info: &mut StrataInfo) {
     for bench in info.benchmark.iter_mut().chain(info.benchmarks.iter_mut()) {
@@ -524,6 +574,9 @@ fn request(form: &StrataJobForm) -> Result<StrataJobRequest, String> {
         },
         StrataJobKind::HoldLearning => {
             return Err("Comes by itself for the code benchmark.".into());
+        }
+        StrataJobKind::SetConversationCache => {
+            return Err("Saved conversations are switched in their own section.".into());
         }
     })
 }

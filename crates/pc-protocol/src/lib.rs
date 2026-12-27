@@ -43,8 +43,9 @@ pub use status::{
     Refused, Relay, StrataKey,
 };
 pub use strata::{
-    BenchTool, ChangedFile, Incoming, IncomingCommit, MAX_SWITCHED_CONTEXT, Pictures,
+    BenchTool, CONVERSATION_CLEANUP_HOURS, ChangedFile, ConversationCache,
+    DEFAULT_CONVERSATION_CLEANUP_HOURS, Incoming, IncomingCommit, MAX_SWITCHED_CONTEXT, Pictures,
     SamplingField, SamplingSource, SamplingSupport, StrataBenchmark, StrataFamily, StrataInfo,
-    StrataInstall, StrataModel, StrataReport, StrataSampling, StrataSize,
+    StrataInstall, StrataModel, StrataReport, StrataSampling, StrataSize, is_conversation_cleanup,
 };
 pub use tune::{PresetState, StrataPreset, StrataPresets, StrataTune, TuneSpeed};

@@ -1007,6 +1007,60 @@ impl Model {
         }
     }
 
+    /// The engine program its run config names (`exe`), as written there.
+    pub fn exe(&self) -> Option<String> {
+        self.fields
+            .get("exe")
+            .and_then(Value::as_str)
+            .map(String::from)
+    }
+
+    /// The saved conversations folder its `args` give the engine with
+    /// `--conversation-spill-persist`; `None` without the option there.
+    pub fn conversation_options(&self) -> Option<Option<String>> {
+        let groups = groups(self.args());
+        groups
+            .iter()
+            .any(|g| flag_of(g) == crate::conversations::PERSIST_FLAG)
+            .then(|| {
+                groups
+                    .iter()
+                    .find(|g| flag_of(g) == crate::conversations::DIR_FLAG)
+                    .and_then(|g| g.get(1).and_then(Value::as_str).map(String::from))
+            })
+    }
+
+    /// Whether the engine starts with `--conversation-spill-persist`, from
+    /// `args` or from `user_args`.
+    pub fn keeps_conversations(&self) -> bool {
+        groups(&self.started_args())
+            .iter()
+            .any(|g| flag_of(g) == crate::conversations::PERSIST_FLAG)
+    }
+
+    /// Puts `--conversation-spill-persist` and `--conversation-spill-dir
+    /// <folder>` at the end of `args` (and `args_written`), or with `None`
+    /// takes both out; `user_args` stay as they are.
+    pub fn set_conversation_options(&mut self, folder: Option<&str>) {
+        let ours = [
+            crate::conversations::PERSIST_FLAG,
+            crate::conversations::DIR_FLAG,
+        ];
+        self.change_args(&[], |args| {
+            let mut kept: Vec<Value> = groups(args)
+                .into_iter()
+                .filter(|g| !ours.contains(&flag_of(g)))
+                .flatten()
+                .collect();
+            if let Some(folder) = folder {
+                kept.push(ours[0].into());
+                kept.push(ours[1].into());
+                kept.push(folder.into());
+            }
+            *args = kept;
+        });
+    }
+
     /// The folder Strata starts the engine in (`cwd`).
     pub fn cwd(&self) -> Option<String> {
         self.fields

@@ -172,6 +172,10 @@ _Avoid_: alias (Strata's aliases are something else), fake model, model mask
 Strata listens only on the PC itself, and the PC service passes the proxy's requests on to it, adding the Strata key. Only for a Strata started from the Strata Terminal; there is no *Not reachable* in it. Switched in the web UI under *Strata → Connection* (*Relay through the PC service*).
 _Avoid_: tunnel, agent relay
 
+**Saved conversations**:
+Strata's conversation cache on the SSD, kept across restarts of Strata while *Keep conversations across restarts* is on (Strata page, *Saved conversations*): the PC service gives every model whose engine supports it `--conversation-spill-persist`, stops Strata cleanly and every hour deletes those not used for the chosen time (Never, 6 hours, 24 hours, 3 days, 7 days). Strata keeps only the running model's: starting another model deletes the others'.
+_Avoid_: spill, conversation spill, persistent cache, KV cache (alone)
+
 **Forced Strata restart**:
 *Force restart Strata* in the web UI: the PC service cancels a running Strata job, kills Strata hard (a hand-started one too) and starts its own Strata again when it has a start script and auto-start is on. Refused in gaming mode and during a PC service update.
 _Avoid_: Strata kill, hard restart

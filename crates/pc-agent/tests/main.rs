@@ -16,6 +16,7 @@ mod model_files;
 mod presets;
 mod relay;
 mod run_config_repair;
+mod saved_conversations;
 mod strata;
 mod strata_catalog;
 mod strata_models;

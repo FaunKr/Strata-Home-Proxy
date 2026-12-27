@@ -117,7 +117,7 @@ async fn stop_strata(agent: &Arc<Agent>) -> Result<bool, UpdateError> {
     };
     let process = agent.strata();
     let was_running = process.loading() || agent.strata_healthy().await;
-    let stopped = match process.stop_checked().await {
+    let stopped = match process.stop_cleanly().await {
         Ok(stopped) => stopped,
         Err(e) if !was_running => {
             tracing::warn!("{e}, but Strata was not running");

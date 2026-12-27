@@ -7,6 +7,7 @@ pub mod agent;
 pub mod catalog;
 pub mod command;
 pub mod config;
+pub mod conversations;
 #[cfg(windows)]
 mod d3dkmt;
 pub mod expert;
@@ -103,6 +104,7 @@ pub async fn run(agent: Arc<Agent>) -> anyhow::Result<()> {
     strata::check_catalog(&agent);
     tokio::spawn(jsonschema::at_start(Arc::clone(&agent)));
     agent.spawn_watchdog(WATCHDOG_EVERY);
+    conversations::spawn_cleanup(&agent);
     tracing::info!("PC service {VERSION} listening on {}", agent.cfg.listen);
     axum::serve(
         listener,

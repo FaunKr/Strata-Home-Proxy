@@ -619,6 +619,14 @@ read is still without it. An engine replaced under the same `exe` (a
 Missing without a Terminal (a Strata folder from source), before the first
 read and from an older PC service.
 
+`conversation_cache` (`ConversationCache`, PC service 1.8.0 and later) is
+*Keep conversations across restarts* (see *Saved conversations* below):
+`keep`, `delete_after_hours` (6, 24, 72 or 168; 0 for never), `bytes` (all
+files in the `fp-` folders of `<strata_data_dir>\conversation-spill`) and
+`models`, the ids of the installed models whose engine starts with
+`--conversation-spill-persist` (from `args` or `user_args`). Missing without
+a Terminal and from an older PC service.
+
 ### What the PC service keeps in the model configurations
 
 When the PC service starts, and after `install`, `add_model` and `update`, it
@@ -673,6 +681,7 @@ before setup runs. Such a job has no `model`.
 | `apply_preset` | `model`, `preset` | Terminal only: `strata presets apply <preset>`; the active model restarts once Strata is not handling a request |
 | `undo_preset` | `model`, `preset` | Terminal only: `strata presets undo <preset>`, back to the preset active before (or the standard settings); the active model restarts as with `apply_preset` |
 | `preset_off` | `model` | Terminal only: `strata presets off <run config>`, back to the standard settings; the preset stays saved and can be applied again; the active model restarts as with `apply_preset` |
+| `set_conversation_cache` | `keep`, `delete_after_hours` (0, 6, 24, 72 or 168; 72 when missing) | keeps both in the managed values and brings every run config to them (see *Saved conversations*); when the active model's options changed and Strata answers, waits until it is not handling a request and restarts it. Switching off then deletes the saved conversations. `400` for another number of hours, `409` while Strata runs from an old Strata folder |
 | `set_relay` | `on` | keeps relay mode in the managed values (it outlasts a restart of the service and a switch to the Terminal); when Strata answers and runs in the other mode, waits until it is not handling a request and restarts it on the new host. `409` while Strata runs from an old Strata folder. The proxy shows a running `set_relay` as *switching* and keeps the old path until `/status` reports the new mode |
 | `tune` | `model`, `mode` (`quick`, `thorough`), `use` (`coding`, `chat`) | Terminal only: waits until Strata is not handling a request, stops it, runs `strata tune auto <run config> --goal speed` and starts Strata again; the result goes to `last_tune`, the active settings stay as they were |
 
@@ -859,8 +868,36 @@ the service makes (a switch, a settings job's restart, an update, a hold)
 first sends Strata Ctrl+Break, which Strata takes like Ctrl+C: it tells the
 engine to quit, which saves the learning profile, then ends. After
 `clean_stop_secs` (60 by default) without an end, or at once when the signal
-cannot be sent, the service ends Strata as before. Without a learning
-profile every stop is as before; *Force restart Strata* stays a hard kill.
+cannot be sent, the service ends Strata as before. The same holds while
+*Keep conversations across restarts* is on (see *Saved conversations*), so
+the engine writes the conversations it has not saved yet; then also gaming
+mode, standby, the PC service's own update and the restarts outside a job
+stop Strata cleanly. Without either every stop is as before; *Force restart
+Strata* stays a hard kill.
+
+**Saved conversations:** while *Keep conversations across restarts*
+(`set_conversation_cache`) is on, the run config of every model whose
+engine names `--conversation-spill-persist` in its `--help` gets
+`--conversation-spill-persist --conversation-spill-dir
+<strata_data_dir>\conversation-spill` at the end of `args`, and
+`args_written` the same, so setup does not move them into `user_args`. The
+service reads the help once per Terminal build and engine (`exe`), with the
+Terminal's Python as Strata's tuner starts the engine, and keeps the answer
+in `conversation-engines.json` in its state folder; a model whose engine's
+help is not read yet stays as it is until a later job or start reads it. It
+writes the options at its start and after every job that brings the run
+configs to what it keeps (`install`, `add_model`, `update`, `set_pictures`,
+`repair_run_configs` and the others), and takes them out of `args` and
+`args_written` when the switch goes off; options in `user_args` stay. The
+modification time stays.
+
+Every `conversation_cleanup_secs` (3600 by default, the first run at its
+start), Strata running or not, it deletes `conv-N.session` and `conv-N.meta`
+of every saved conversation in the `fp-` folders whose `.meta` is older than
+`delete_after_hours` (the engine touches it at every write and read);
+nothing with 0. A file the engine has open waits for the next run. After the
+switch went off it deletes the `fp-` folders instead, those an engine still
+holds at later runs, until none is left.
 
 ### `GET /strata/job`
 

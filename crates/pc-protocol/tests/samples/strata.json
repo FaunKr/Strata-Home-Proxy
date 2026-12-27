@@ -395,5 +395,13 @@
         "not_with_args": []
       }
     ]
+  },
+  "conversation_cache": {
+    "keep": true,
+    "delete_after_hours": 72,
+    "bytes": 3221225472,
+    "models": [
+      "IQ3_XXS"
+    ]
   }
 }

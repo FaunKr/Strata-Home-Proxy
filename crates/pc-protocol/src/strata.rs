@@ -92,6 +92,47 @@ pub struct StrataInfo {
     /// was read, without a Terminal and from older services.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<StrataOptions>,
+    /// Saved conversations: Strata's conversation cache on the SSD, kept
+    /// across restarts; `None` from older services and while Strata runs
+    /// from an old Strata folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_cache: Option<ConversationCache>,
+}
+
+/// *Keep conversations across restarts* and what it keeps.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationCache {
+    /// The switch: the models whose engine takes it start with
+    /// `--conversation-spill-persist`.
+    pub keep: bool,
+    /// Saved conversations not used for this many hours are deleted every
+    /// hour; 0: never (Strata's own size cap alone).
+    #[serde(default)]
+    pub delete_after_hours: u32,
+    /// Bytes of the saved conversations on the SSD.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The installed models (by model id) that keep conversations.
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+/// The cleanup choices `set_conversation_cache` takes, in hours; 0 is
+/// never.
+pub const CONVERSATION_CLEANUP_HOURS: [u32; 5] = [0, 6, 24, 72, 168];
+
+/// The cleanup choice when none is given: 3 days.
+pub const DEFAULT_CONVERSATION_CLEANUP_HOURS: u32 = 72;
+
+/// A cleanup choice `set_conversation_cache` takes: one of
+/// [`CONVERSATION_CLEANUP_HOURS`].
+pub fn is_conversation_cleanup(hours: u32) -> bool {
+    CONVERSATION_CLEANUP_HOURS.contains(&hours)
+}
+
+/// [`DEFAULT_CONVERSATION_CLEANUP_HOURS`] for serde.
+pub fn default_conversation_cleanup() -> u32 {
+    DEFAULT_CONVERSATION_CLEANUP_HOURS
 }
 
 /// How Strata is installed on the PC.

@@ -290,6 +290,26 @@ async function forced(page, errors) {
     await dialog.getByRole('button', { name: 'Restart Strata' }).click();
     await sees('stays stopped: nothing to start');
   });
+  await step('saved conversations: disk use, models without, and the question before a restart', 'saved-conversations', async () => {
+    await nav(page, base + '/admin/strata');
+    const section = page.locator('section[aria-label="Saved conversations"]');
+    await section.getByText('Saved conversations: 3.2 GB').waitFor(wait);
+    await section.getByText('Not for: coder-IQ1_M, swift-IQ2_XS').waitFor(wait);
+    await section.getByLabel('Delete conversations not used for').waitFor(wait);
+    await section.getByLabel('Keep conversations across restarts').click(wait);
+    await dialog.getByText('the saved conversations are deleted').waitFor(wait);
+    if (await section.getByLabel('Keep conversations across restarts').isChecked() !== true) {
+      throw new Error('the switch moved before the question was answered');
+    }
+    if (process.env.SHOTS === '1') {
+      await page.screenshot({ path: `${process.env.OUT}/desk_saved-conversations-question.jpg`, type: 'jpeg', quality: 60 });
+    }
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    if (process.env.SHOTS === '1') {
+      await section.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.OUT}/desk_saved-conversations.jpg`, type: 'jpeg', quality: 60 });
+    }
+  });
   await step('Force restart Strata while Strata loads', 'loading', async () => {
     await fakePc('loading');
     await page.locator('.strata-state .badge', { hasText: 'Loading' }).waitFor(wait);

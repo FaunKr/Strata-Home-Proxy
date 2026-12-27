@@ -497,6 +497,7 @@ pub fn config(strata: SocketAddr, dir: &Path) -> Config {
         restart_given_up_secs: 300,
         update_stop_wait_secs: 1,
         clean_stop_secs: 1,
+        conversation_cleanup_secs: 3600,
         state_dir: Some(dir.to_path_buf()),
         mac: None,
         nas_url: None,

@@ -28,8 +28,22 @@ pub struct Managed {
     /// The download connections as the web UI set them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_connections: Option<u8>,
+    /// *Keep conversations across restarts* as the web UI set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversations: Option<Conversations>,
     // An older service kept `strata_api_key` here too; the Strata key now
     // comes with every start (see `strata_key`), so it is not read.
+}
+
+/// *Keep conversations across restarts*, its cleanup choice and whether the
+/// saved conversations still wait to be deleted after it went off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversations {
+    pub keep: bool,
+    /// Hours without use after which a saved conversation goes; 0: never.
+    pub delete_after_hours: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete_pending: bool,
 }
 
 impl Managed {
@@ -70,6 +84,15 @@ impl Managed {
     /// Relay mode wanted: the web UI's choice, else the TOML's.
     pub fn relay(&self, cfg: &Config) -> bool {
         self.relay.unwrap_or(cfg.relay)
+    }
+
+    /// Saved conversations as the web UI set them: off until it did.
+    pub fn conversations(&self) -> Conversations {
+        self.conversations.clone().unwrap_or(Conversations {
+            keep: false,
+            delete_after_hours: strata_pc_protocol::DEFAULT_CONVERSATION_CLEANUP_HOURS,
+            delete_pending: false,
+        })
     }
 
     /// The download connections a model download uses: the web UI's, else

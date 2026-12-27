@@ -54,10 +54,14 @@ pub enum StrataJobKind {
     DeleteExpertProfile,
     /// Holds learning for a benchmark, or lifts the hold.
     HoldLearning,
+    /// Turns *Keep conversations across restarts* on or off and sets the
+    /// cleanup choice, with one restart of Strata once it is idle when the
+    /// active model's options change.
+    SetConversationCache,
 }
 
 impl StrataJobKind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Install,
         Self::AddModel,
         Self::Activate,
@@ -82,6 +86,7 @@ impl StrataJobKind {
         Self::ExpertProfile,
         Self::DeleteExpertProfile,
         Self::HoldLearning,
+        Self::SetConversationCache,
     ];
 }
 
@@ -287,6 +292,13 @@ pub enum StrataJobRequest {
     HoldLearning {
         on: bool,
     },
+    /// *Keep conversations across restarts* (`keep`) and the hours after
+    /// which saved conversations not used go (0: never; 72 when missing).
+    SetConversationCache {
+        keep: bool,
+        #[serde(default = "crate::strata::default_conversation_cleanup")]
+        delete_after_hours: u32,
+    },
 }
 
 impl StrataJobRequest {
@@ -316,6 +328,7 @@ impl StrataJobRequest {
             Self::ExpertProfile { .. } => StrataJobKind::ExpertProfile,
             Self::DeleteExpertProfile { .. } => StrataJobKind::DeleteExpertProfile,
             Self::HoldLearning { .. } => StrataJobKind::HoldLearning,
+            Self::SetConversationCache { .. } => StrataJobKind::SetConversationCache,
         }
     }
 }

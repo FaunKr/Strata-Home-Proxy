@@ -140,5 +140,10 @@
   {
     "kind": "hold_learning",
     "on": true
+  },
+  {
+    "kind": "set_conversation_cache",
+    "keep": true,
+    "delete_after_hours": 72
   }
 ]

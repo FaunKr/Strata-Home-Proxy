@@ -365,6 +365,16 @@ impl Backend for UiBackend {
         async move { crate::strata::set_relay(&state, on).await }.boxed()
     }
 
+    fn set_conversation_cache(
+        &self,
+        keep: bool,
+        delete_after_hours: u32,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let state = Arc::clone(&self.0);
+        async move { crate::strata::set_conversation_cache(&state, keep, delete_after_hours).await }
+            .boxed()
+    }
+
     fn cancel_strata_job(&self) -> BoxFuture<'static, Result<(), String>> {
         let state = Arc::clone(&self.0);
         async move { crate::strata::cancel(&state).await }.boxed()

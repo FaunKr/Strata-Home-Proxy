@@ -35,7 +35,7 @@ pub const DIR_FLAG: &str = "--conversation-spill-dir";
 /// Below the Strata data folder, where the engine puts it by itself too.
 const FOLDER: &str = "conversation-spill";
 /// A model's folder of saved conversations: `fp-<model fingerprint>`.
-const KEPT_PREFIX: &str = "fp-";
+const MODEL_FOLDER_PREFIX: &str = "fp-";
 /// In the service's state folder: which engines take the option.
 const ENGINES_FILE: &str = "conversation-engines.json";
 
@@ -47,7 +47,7 @@ pub fn folder(cfg: &crate::Config) -> PathBuf {
 /// Which engine programs (a run config's `exe`) of one Terminal build take
 /// [`PERSIST_FLAG`], as their `--help` says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Read {
+struct EngineHelps {
     build: String,
     takes: BTreeMap<String, bool>,
 }
@@ -55,7 +55,7 @@ struct Read {
 /// What the service knows of the engines; the agent keeps one.
 pub struct Engines {
     path: PathBuf,
-    read: Mutex<Read>,
+    read: Mutex<EngineHelps>,
 }
 
 impl Engines {
@@ -83,7 +83,7 @@ impl Engines {
     fn note(&self, build: &str, exe: &str, takes: bool) {
         let mut read = self.read.lock().unwrap();
         if read.build != build {
-            *read = Read {
+            *read = EngineHelps {
                 build: build.to_string(),
                 takes: BTreeMap::new(),
             };
@@ -122,10 +122,13 @@ pub async fn read_engines(agent: &Agent) {
         }
     }
     for (exe, config) in unknown {
-        let lines =
-            crate::strata::output_within(agent, &terminal.engine_help(&config), HELP_TIMEOUT)
-                .await
-                .unwrap_or_default();
+        let lines = crate::strata::output_within(
+            agent,
+            &terminal.engine_help(&config),
+            crate::strata::OPTIONS_TIMEOUT,
+        )
+        .await
+        .unwrap_or_default();
         match crate::terminal::read_engine_help(&lines) {
             Some(help) => {
                 let takes = help.contains(PERSIST_FLAG);
@@ -139,9 +142,6 @@ pub async fn read_engines(agent: &Agent) {
         }
     }
 }
-
-/// How long an engine's `--help` may take, Python's start included.
-const HELP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Brings every model's run config to the switch: the options for each
 /// model whose engine takes them while it is on, none while it is off. A
@@ -160,7 +160,9 @@ pub fn manage(agent: &Agent, install: &Installation) -> Vec<String> {
         .filter_map(|id| {
             let id = crate::strata::model_id(agent, install, &id);
             let mut model = install.model(&id).ok()?;
-            let wanted = if keep {
+            // An option set by hand in `user_args` wins; ours would only
+            // repeat it.
+            let wanted = if keep && !model.user_conversation_option() {
                 match agent.conversations.takes(&build, &model.exe()?) {
                     Some(true) => Some(dir.clone()),
                     Some(false) => None,
@@ -217,7 +219,11 @@ fn kept_folders(cfg: &crate::Config) -> Vec<PathBuf> {
     entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| e.file_name().to_string_lossy().starts_with(KEPT_PREFIX))
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(MODEL_FOLDER_PREFIX)
+        })
         .map(|e| e.path())
         .collect()
 }
@@ -306,19 +312,6 @@ fn delete_all(cfg: &crate::Config) -> usize {
             }
         })
         .count()
-}
-
-/// Marks the saved conversations for deletion after the switch went off
-/// and deletes what it can now.
-pub fn delete_after_off(agent: &Agent) {
-    let mut managed = agent.managed();
-    let mut settings = managed.conversations();
-    settings.delete_pending = true;
-    managed.conversations = Some(settings);
-    if let Err(e) = agent.set_managed(managed) {
-        tracing::warn!("Deletion of saved conversations not noted: {e}");
-    }
-    clean(agent);
 }
 
 /// Runs [`clean`] right away and then every `conversation_cleanup_secs`,

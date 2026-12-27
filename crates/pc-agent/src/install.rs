@@ -1030,6 +1030,18 @@ impl Model {
             })
     }
 
+    /// Whether `user_args` hold `--conversation-spill-persist`.
+    pub fn user_conversation_option(&self) -> bool {
+        self.fields
+            .get(USER_KEY)
+            .and_then(Value::as_array)
+            .is_some_and(|user| {
+                groups(user)
+                    .iter()
+                    .any(|g| flag_of(g) == crate::conversations::PERSIST_FLAG)
+            })
+    }
+
     /// Whether the engine starts with `--conversation-spill-persist`, from
     /// `args` or from `user_args`.
     pub fn keeps_conversations(&self) -> bool {

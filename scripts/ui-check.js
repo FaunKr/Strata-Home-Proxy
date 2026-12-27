@@ -297,14 +297,17 @@ async function forced(page, errors) {
     await section.getByText('Not for: coder-IQ1_M, swift-IQ2_XS').waitFor(wait);
     await section.getByLabel('Delete conversations not used for').waitFor(wait);
     await section.getByLabel('Keep conversations across restarts').click(wait);
-    await dialog.getByText('the saved conversations are deleted').waitFor(wait);
+    const question = section.getByRole('group', { name: 'Confirm the switch' });
+    await question.getByText('the saved conversations are deleted').waitFor(wait);
     if (await section.getByLabel('Keep conversations across restarts').isChecked() !== true) {
       throw new Error('the switch moved before the question was answered');
     }
     if (process.env.SHOTS === '1') {
+      await question.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${process.env.OUT}/desk_saved-conversations-question.jpg`, type: 'jpeg', quality: 60 });
     }
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await question.getByRole('button', { name: 'Cancel' }).click();
+    await question.waitFor({ state: 'detached', ...wait });
     if (process.env.SHOTS === '1') {
       await section.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${process.env.OUT}/desk_saved-conversations.jpg`, type: 'jpeg', quality: 60 });

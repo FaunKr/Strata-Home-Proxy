@@ -107,7 +107,7 @@ pub struct ConversationCache {
     pub keep: bool,
     /// Saved conversations not used for this many hours are deleted every
     /// hour; 0: never (Strata's own size cap alone).
-    #[serde(default)]
+    #[serde(default = "default_conversation_cleanup")]
     pub delete_after_hours: u32,
     /// Bytes of the saved conversations on the SSD.
     #[serde(default)]

@@ -358,10 +358,12 @@ pub async fn set_conversation_cache(
     if state.ask_pc(&agent).await.is_none() {
         return Err(SAVED_ASLEEP.into());
     }
-    let reported = state
-        .strata
-        .last_info()
-        .is_some_and(|i| i.conversation_cache.is_some());
+    // Asked now: the last answer the proxy kept may be from before an
+    // update of the PC service, or missing after a restart of the proxy.
+    let reported = agent
+        .strata()
+        .await
+        .is_some_and(|(info, _)| info.conversation_cache.is_some());
     if !reported {
         return Err(SAVED_UNREPORTED.into());
     }

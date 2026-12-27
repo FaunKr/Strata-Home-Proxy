@@ -4436,7 +4436,6 @@ fn SavedConversations(
     action: ServerAction<SetConversationCache>,
     blocked: Signal<bool>,
 ) -> impl IntoView {
-    let confirm = expect_context::<Confirm>();
     let ConversationCache {
         keep,
         delete_after_hours,
@@ -4453,38 +4452,49 @@ fn SavedConversations(
             delete_after_hours: hours,
         });
     };
+    // The switch asked for while a model is active: the section asks first,
+    // since Strata restarts.
+    let asking = RwSignal::new(None::<bool>);
     let switch = move |ev: leptos::ev::Event| {
         let on = event_target_checked(&ev);
         // The switch shows what the PC service reports: it moves once the
         // job has kept the new value.
         #[cfg(feature = "hydrate")]
         event_target::<web_sys::HtmlInputElement>(&ev).set_checked(!on);
-        if !active {
-            send(on, delete_after_hours);
-            return;
-        }
-        let text = if on {
-            "Strata restarts once it is idle, and keeps its conversations from then on."
+        if active {
+            asking.set(Some(on));
         } else {
-            "Strata restarts once it is idle, and the saved conversations are deleted."
-        };
-        confirm.ask(
-            Question {
-                title: if on {
-                    "Keep conversations across restarts?".into()
-                } else {
-                    "Stop keeping conversations?".into()
-                },
-                text: text.into(),
-                confirm: if on {
-                    "Keep conversations"
-                } else {
-                    "Stop keeping"
-                },
-                danger: !on,
-            },
-            move || send(on, delete_after_hours),
-        );
+            send(on, delete_after_hours);
+        }
+    };
+    let question = move || {
+        asking.get().map(|on| {
+            let text = if on {
+                "Strata restarts once it is idle, and keeps its conversations from then on."
+            } else {
+                "Strata restarts once it is idle, and the saved conversations are deleted."
+            };
+            view! {
+                <div role="group" aria-label="Confirm the switch">
+                    <p class="warning">{text}</p>
+                    <div class="actions">
+                        <button
+                            type="button"
+                            class=if on { "" } else { "danger" }
+                            on:click=move |_| {
+                                asking.set(None);
+                                send(on, delete_after_hours);
+                            }
+                        >
+                            {if on { "Keep conversations" } else { "Stop keeping" }}
+                        </button>
+                        <button type="button" class="secondary" on:click=move |_| asking.set(None)>
+                            "Cancel"
+                        </button>
+                    </div>
+                </div>
+            }
+        })
     };
     let choose = move |ev: leptos::ev::Event| {
         if let Ok(hours) = event_target_value(&ev).parse::<u32>() {
@@ -4535,6 +4545,7 @@ fn SavedConversations(
                     " Keep conversations across restarts"
                 </label>
             </div>
+            {question}
             {details}
             <p class="hint">
                 "Strata keeps the conversations of the model that runs: starting another model deletes the saved conversations of the others."

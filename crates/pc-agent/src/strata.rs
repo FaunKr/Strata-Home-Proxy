@@ -68,7 +68,7 @@ const CATALOG_RETRY: Duration = Duration::from_secs(600);
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long reading Strata's options may take; the engine's `--help` alone
 /// may take 20 s in Strata's own read.
-const OPTIONS_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const OPTIONS_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often a model's presets are read again: Strata's verdict follows
 /// driver and engine changes.
 const PRESETS_EVERY: Duration = Duration::from_secs(1800);
@@ -854,24 +854,25 @@ async fn run(job: &JobContext, plan: Plan) -> Result<Option<String>, Step> {
 
 /// Keeps *Keep conversations across restarts* and its cleanup choice, brings
 /// the run configs to it and restarts Strata once it is idle when the
-/// active model's options changed. Switching off deletes the saved
-/// conversations once Strata runs without them.
+/// active model's options changed; when Strata does not come up with them,
+/// the setting from before applies again. Switching off deletes the saved
+/// conversations, those an engine still holds at the next cleanup.
 async fn set_conversation_cache(
     job: &JobContext,
     keep: bool,
     delete_after_hours: u32,
 ) -> Result<Option<String>, Step> {
     let agent = job.agent();
-    let mut managed = agent.managed();
-    let before = managed.conversations();
-    managed.conversations = Some(crate::managed::Conversations {
-        keep,
-        delete_after_hours,
-        delete_pending: before.delete_pending && !keep,
-    });
-    agent
-        .set_managed(managed)
-        .map_err(|e| Step::Failed(e.to_string()))?;
+    let before = agent.managed().conversations();
+    let switched_off = !keep && before.keep;
+    keep_conversation_settings(
+        agent,
+        crate::managed::Conversations {
+            keep,
+            delete_after_hours,
+            delete_pending: !keep && (before.delete_pending || switched_off),
+        },
+    )?;
     if keep {
         job.step("Reading which engines keep conversations");
         conversations::read_engines(agent).await;
@@ -881,22 +882,55 @@ async fn set_conversation_cache(
     } else {
         "Taking out saved conversations"
     });
-    let install = Installation::of(&agent.cfg);
-    let changed = {
-        let agent = Arc::clone(agent);
-        tokio::task::spawn_blocking(move || conversations::manage(&agent, &install))
-            .await
-            .unwrap_or_default()
-    };
+    let changed = manage_conversations(agent).await;
     if active_changed(agent, &changed) && agent.strata_healthy().await {
-        agent.strata().restart_when_idle(job).await?;
+        let restore = before.clone();
+        let applied = agent
+            .strata()
+            .restart_or_roll_back(
+                job,
+                "Restoring saved conversations as before",
+                || async move {
+                    keep_conversation_settings(agent, restore)?;
+                    manage_conversations(agent).await;
+                    Ok(())
+                },
+            )
+            .await?;
+        if applied == Applied::RolledBack {
+            return Err(Step::Failed(
+                "Strata did not start with the change of saved conversations; the setting from before applies again"
+                    .into(),
+            ));
+        }
     }
-    if !keep && before.keep {
+    if switched_off {
         job.step("Deleting saved conversations");
         let agent = Arc::clone(agent);
-        let _ = tokio::task::spawn_blocking(move || conversations::delete_after_off(&agent)).await;
+        let _ = tokio::task::spawn_blocking(move || conversations::clean(&agent)).await;
     }
     Ok(None)
+}
+
+/// Keeps `settings` as the saved conversations' managed values.
+fn keep_conversation_settings(
+    agent: &Agent,
+    settings: crate::managed::Conversations,
+) -> Result<(), Step> {
+    let mut managed = agent.managed();
+    managed.conversations = Some(settings);
+    agent
+        .set_managed(managed)
+        .map_err(|e| Step::Failed(e.to_string()))
+}
+
+/// [`conversations::manage`] off the runtime's threads.
+async fn manage_conversations(agent: &Arc<Agent>) -> Vec<String> {
+    let install = Installation::of(&agent.cfg);
+    let agent = Arc::clone(agent);
+    tokio::task::spawn_blocking(move || conversations::manage(&agent, &install))
+        .await
+        .unwrap_or_default()
 }
 
 /// Keeps relay mode `on` and restarts Strata with it once Strata is idle,

@@ -681,7 +681,7 @@ before setup runs. Such a job has no `model`.
 | `apply_preset` | `model`, `preset` | Terminal only: `strata presets apply <preset>`; the active model restarts once Strata is not handling a request |
 | `undo_preset` | `model`, `preset` | Terminal only: `strata presets undo <preset>`, back to the preset active before (or the standard settings); the active model restarts as with `apply_preset` |
 | `preset_off` | `model` | Terminal only: `strata presets off <run config>`, back to the standard settings; the preset stays saved and can be applied again; the active model restarts as with `apply_preset` |
-| `set_conversation_cache` | `keep`, `delete_after_hours` (0, 6, 24, 72 or 168; 72 when missing) | keeps both in the managed values and brings every run config to them (see *Saved conversations*); when the active model's options changed and Strata answers, waits until it is not handling a request and restarts it. Switching off then deletes the saved conversations. `400` for another number of hours, `409` while Strata runs from an old Strata folder |
+| `set_conversation_cache` | `keep`, `delete_after_hours` (0, 6, 24, 72 or 168; 72 when missing) | keeps both in the managed values and brings every run config to them (see *Saved conversations*); when the active model's options changed and Strata answers, waits until it is not handling a request and restarts it, with the setting from before back when Strata does not come up within `context_start_secs`. Switching off then deletes the saved conversations. `400` for another number of hours, `409` while Strata runs from an old Strata folder |
 | `set_relay` | `on` | keeps relay mode in the managed values (it outlasts a restart of the service and a switch to the Terminal); when Strata answers and runs in the other mode, waits until it is not handling a request and restarts it on the new host. `409` while Strata runs from an old Strata folder. The proxy shows a running `set_relay` as *switching* and keeps the old path until `/status` reports the new mode |
 | `tune` | `model`, `mode` (`quick`, `thorough`), `use` (`coding`, `chat`) | Terminal only: waits until Strata is not handling a request, stops it, runs `strata tune auto <run config> --goal speed` and starts Strata again; the result goes to `last_tune`, the active settings stay as they were |
 
@@ -888,8 +888,9 @@ help is not read yet stays as it is until a later job or start reads it. It
 writes the options at its start and after every job that brings the run
 configs to what it keeps (`install`, `add_model`, `update`, `set_pictures`,
 `repair_run_configs` and the others), and takes them out of `args` and
-`args_written` when the switch goes off; options in `user_args` stay. The
-modification time stays.
+`args_written` when the switch goes off. Options in `user_args` stay, and a
+model whose `user_args` hold `--conversation-spill-persist` gets none in
+`args`. The modification time stays.
 
 Every `conversation_cleanup_secs` (3600 by default, the first run at its
 start), Strata running or not, it deletes `conv-N.session` and `conv-N.meta`

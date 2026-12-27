@@ -1802,13 +1802,33 @@ async fn keep_conversations_sends_the_job_with_the_cleanup_choice() {
 }
 
 #[tokio::test]
+async fn keep_conversations_sends_the_job_before_any_page_view() {
+    let s = setup(true, |_| {}).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    s.pc.set_conversation_cache(ConversationCache {
+        keep: false,
+        delete_after_hours: 72,
+        bytes: 0,
+        models: vec![],
+    });
+    let mut b = logged_in(&s.url).await;
+    let resp = keep_conversations(&mut b, true, "72").await;
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    assert_eq!(
+        last_body(&s),
+        json!({"kind": "set_conversation_cache", "keep": true, "delete_after_hours": 72})
+    );
+}
+
+#[tokio::test]
 async fn unknown_cleanup_choice_is_refused_before_the_pc_service() {
     let (s, mut b) = with_saved_conversations().await;
     let resp = keep_conversations(&mut b, true, "48").await;
     assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
     assert!(
-        resp.text().await.unwrap().contains("delete_after_hours"),
-        "names the field"
+        text.contains("delete_after_hours"),
+        "names the field: {text}"
     );
     assert!(s.pc.job_bodies.lock().unwrap().is_empty());
 }
@@ -1819,7 +1839,8 @@ async fn keep_conversations_is_refused_while_the_pc_sleeps() {
     s.pc.awake.store(false, Ordering::SeqCst);
     let resp = keep_conversations(&mut b, true, "72").await;
     assert_eq!(resp.status(), 400);
-    assert!(resp.text().await.unwrap().contains("asleep"));
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("asleep"), "{text}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(s.pc.wol_packets.load(Ordering::SeqCst), 0);
     assert!(s.pc.job_bodies.lock().unwrap().is_empty());
@@ -1833,12 +1854,8 @@ async fn keep_conversations_is_refused_without_a_reported_conversation_cache() {
     page(&mut b).await;
     let resp = keep_conversations(&mut b, true, "72").await;
     assert_eq!(resp.status(), 400);
-    assert!(
-        resp.text()
-            .await
-            .unwrap()
-            .contains("reports no saved conversations")
-    );
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("reports no saved conversations"), "{text}");
     assert!(s.pc.job_bodies.lock().unwrap().is_empty());
 }
 

@@ -250,10 +250,10 @@ impl<'a> StrataProcess<'a> {
         }
         tracing::info!(
             "Stopping Strata cleanly, so the engine saves {}",
-            if learning {
-                "the expert profile it learns"
-            } else {
-                "the conversations it keeps"
+            match (learning, keeping) {
+                (true, true) => "the expert profile it learns and the conversations it keeps",
+                (true, false) => "the expert profile it learns",
+                _ => "the conversations it keeps",
             }
         );
         if let Err(e) = agent.platform().break_strata() {

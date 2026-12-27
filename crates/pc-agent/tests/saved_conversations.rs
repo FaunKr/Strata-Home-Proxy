@@ -221,6 +221,20 @@ async fn option_in_user_args_counts_the_model_as_keeping_conversations() {
 }
 
 #[tokio::test]
+async fn option_in_user_args_keeps_args_without_the_options() {
+    let s = setup("conv-user-args-only").await;
+    let leaves = installed(&s);
+    let mut cfg = config("b.gguf");
+    cfg["user_args"] = json!([PERSIST]);
+    leaves.config("coder-iq1_m", cfg);
+    keep_on(&s).await;
+    assert_eq!(
+        run_config(&s, "coder-iq1_m")["args"],
+        json!(["--native", "b.gguf"])
+    );
+}
+
+#[tokio::test]
 async fn setup_run_while_keep_is_on_writes_the_options_again() {
     let s = setup("conv-setup-again").await;
     let leaves = installed(&s);
@@ -319,6 +333,20 @@ async fn keep_change_for_an_inactive_model_restarts_nothing() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(s.fake.starts.load(Ordering::SeqCst), 0);
     assert_eq!(s.fake.stops.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn keep_on_strata_that_does_not_come_up_restores_the_setting_from_before() {
+    let s = setup("conv-rollback").await;
+    installed(&s);
+    s.fake.strata_stays_down.store(true, Ordering::SeqCst);
+    let done = job(&s, keep(true, 72)).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(cache_view(&s).await["keep"], false);
+    assert_eq!(
+        run_config(&s, "iq3_xxs")["args"],
+        json!(["--native", "a.gguf"])
+    );
 }
 
 #[tokio::test]

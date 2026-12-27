@@ -79,14 +79,18 @@ pub fn SettingsSections(sections: &'static [&'static SectionDef]) -> impl IntoVi
 pub const OPENCODE_GO_URL: &str = "https://opencode.ai/inference/go";
 
 /// The model ids the judge's service lists, as the choices of the model
-/// field; typing another name stays possible.
+/// field; typing another name stays possible. A judge that cannot answer
+/// leaves the choices empty and the page whole (#478).
 #[component]
 pub fn JudgeModels() -> impl IntoView {
     let models = OnceResource::new(get_judge_models());
     view! {
         <Transition fallback=|| ()>
             {move || Suspend::new(async move {
-                let models = models.await.ok().unwrap_or_default();
+                // The empty choices, not a broken page: over a page render
+                // the error leaves no status behind (#478, in
+                // get_judge_models).
+                let models = models.await.unwrap_or_default();
                 view! {
                     <datalist id="judge-models">
                         {models

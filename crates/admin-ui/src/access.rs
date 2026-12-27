@@ -16,10 +16,7 @@ use crate::{
 #[component]
 pub fn AccessPage() -> impl IntoView {
     view! {
-        <div class="page-head">
-            <h1>"Access"</h1>
-            <p class="lead">"Who may use the proxy, and your admin password."</p>
-        </div>
+        <p class="lead">"Who may use the proxy, and your admin password."</p>
         <ApiKeys />
         <Password />
         <SignOut />

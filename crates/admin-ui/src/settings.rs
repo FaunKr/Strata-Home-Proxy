@@ -15,10 +15,7 @@ use crate::{
 #[component]
 pub fn SystemPage() -> impl IntoView {
     view! {
-        <div class="page-head">
-            <h1>"System"</h1>
-            <p class="lead">"Technical settings of the proxy itself. Rarely needs changing."</p>
-        </div>
+        <p class="lead">"Technical settings of the proxy itself. Rarely needs changing."</p>
         <ProxyFacts />
         <SettingsSections sections=&[&SYSTEM, &ENERGY] />
     }

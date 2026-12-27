@@ -3,24 +3,20 @@
 use leptos::prelude::*;
 use leptos_meta::{MetaTags, Stylesheet, Title, provide_meta_context};
 use leptos_router::{
-    components::{A, Outlet, ParentRoute, Route, Router, Routes},
+    components::{A, Outlet, ParentRoute, Redirect, Route, Router, Routes},
     path,
 };
 
 use crate::{
-    access::AccessPage,
     api::{ChangePassword, Login, Logout, Session, error_text, get_session},
     confirm::{Confirm, ConfirmDialog},
+    drawer::{Drawer, DrawerState, Group},
     history::HistoryPage,
     icons::Icon,
     labels::{pc_badge, strata_badge},
     overview::{Live, OverviewPage},
-    pc_setup::{PcArea, PcSetupTab},
     requests::RequestsTab,
-    settings::SystemPage,
-    strata::{ConnectionTab, ModelsTab, StrataArea, VersionTab},
     strata_output::OutputTab,
-    transport::TransportTab,
 };
 
 /// The HTML page around the app.
@@ -80,20 +76,24 @@ pub fn App() -> impl IntoView {
             <Routes fallback=NotFound>
                 <ParentRoute path=path!("/admin") view=Layout>
                     <Route path=path!("") view=OverviewPage />
-                    <ParentRoute path=path!("pc") view=PcArea>
-                        <Route path=path!("") view=PcSetupTab />
-                        <Route path=path!("history") view=HistoryPage />
-                    </ParentRoute>
-                    <ParentRoute path=path!("strata") view=StrataArea>
-                        <Route path=path!("") view=ModelsTab />
-                        <Route path=path!("output") view=OutputTab />
-                        <Route path=path!("version") view=VersionTab />
-                        <Route path=path!("connection") view=ConnectionTab />
-                        <Route path=path!("requests") view=RequestsTab />
-                        <Route path=path!("transport") view=TransportTab />
-                    </ParentRoute>
-                    <Route path=path!("access") view=AccessPage />
-                    <Route path=path!("system") view=SystemPage />
+                    <Route path=path!("requests") view=RequestsTab />
+                    <Route path=path!("output") view=OutputTab />
+                    <Route path=path!("history") view=HistoryPage />
+                    // The old pages became drawer groups or live sidebar
+                    // pages; the addresses keep working.
+                    <Route path=path!("pc") view=|| view! { <Redirect path="/admin#pc" /> } />
+                    <Route
+                        path=path!("pc/history")
+                        view=|| view! { <Redirect path="/admin/history" /> }
+                    />
+                    <Route path=path!("strata") view=|| view! { <Redirect path="/admin#models" /> } />
+                    <Route path=path!("strata/output") view=|| view! { <Redirect path="/admin/output" /> } />
+                    <Route path=path!("strata/version") view=|| view! { <Redirect path="/admin#connection" /> } />
+                    <Route path=path!("strata/connection") view=|| view! { <Redirect path="/admin#connection" /> } />
+                    <Route path=path!("strata/requests") view=|| view! { <Redirect path="/admin/requests" /> } />
+                    <Route path=path!("strata/transport") view=|| view! { <Redirect path="/admin#transport" /> } />
+                    <Route path=path!("access") view=|| view! { <Redirect path="/admin#access" /> } />
+                    <Route path=path!("system") view=|| view! { <Redirect path="/admin#system" /> } />
                 </ParentRoute>
             </Routes>
         </Router>
@@ -130,47 +130,102 @@ fn Layout() -> impl IntoView {
     }
 }
 
-/// Header with the live state, navigation, and the page. The overview stream
-/// is opened here once and shared with the pages.
+/// Header with the live state, the live-only sidebar, and the page. The
+/// overview stream is opened here once and shared with the pages. Settings
+/// live behind the trigger at the sidebar's foot, in the drawer.
 #[component]
 fn Frame() -> impl IntoView {
     let live = Live::follow();
     provide_context(live);
     let confirm = Confirm::provide();
+    let drawer = DrawerState::new();
+    provide_context(drawer);
+    // The sidebar folds into the icon rail; the fold is this visit's, not a
+    // setting.
+    let collapsed = RwSignal::new(false);
     let pc = move || live.overview.with(|o| o.as_ref().map(|o| pc_badge(o.pc)));
     let strata = move || live.overview.with(|o| o.as_ref().map(strata_badge));
     view! {
-        <div class="shell">
-            <header class="top">
+        <div class="shell" class:r5-collapsed=move || collapsed.get()>
+            <header class="topbar">
                 <a href="/admin" class="brand">
                     <Brand />
                 </a>
+                <div class="sp"></div>
                 <div class="badges" aria-live="polite">
                     <StateBadge what="PC" state=Signal::derive(pc) />
                     <StateBadge what="Strata" state=Signal::derive(strata) />
                 </div>
             </header>
-            <nav class="side" aria-label="Main">
-                <NavItem href="/admin" icon=Icon::House label="Overview" exact=true />
-                <NavItem href="/admin/pc" icon=Icon::Monitor label="PC" />
-                <NavItem href="/admin/strata" icon=Icon::Layers label="Strata" />
-                <NavItem href="/admin/access" icon=Icon::KeyRound label="Access" />
-                <NavItem href="/admin/system" icon=Icon::Sliders label="System" />
-            </nav>
+            <Sidebar live collapsed />
             <main class="content">
                 <Outlet />
             </main>
+            <Drawer />
             <ConfirmDialog confirm />
         </div>
+    }
+}
+
+/// The live-only sidebar: the four live views under a "Live" band, and at
+/// the foot the door to settings, the versions, and the fold into the icon
+/// rail.
+#[component]
+fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
+    let drawer = expect_context::<DrawerState>();
+    let pc_service = move || {
+        live.overview.with(|o| {
+            o.as_ref()
+                .and_then(|o| o.pc_service.as_ref())
+                .and_then(|s| s.version.clone())
+        })
+    };
+    view! {
+        <aside class="sidebar" aria-label="Main">
+            <div class="nav">
+                <div class="band">"Live"</div>
+                <NavItem href="/admin" icon=Icon::Grid label="Overview" exact=true />
+                <NavItem href="/admin/requests" icon=Icon::Activity label="Requests" />
+                <NavItem href="/admin/output" icon=Icon::Terminal label="Output" />
+                <NavItem href="/admin/history" icon=Icon::History label="History" />
+            </div>
+            <div class="sidefoot">
+                <button
+                    type="button"
+                    class="sidetrigger"
+                    title="Open settings"
+                    attr:data-label="Settings"
+                    on:click=move |_| drawer.open(Group::Models)
+                >
+                    <Icon icon=Icon::Sliders size=17 />
+                    <span>"Settings"</span>
+                    <span class="chev"><Icon icon=Icon::ChevronRight size=14 /></span>
+                </button>
+                <div class="tiny muted sidever">
+                    "Proxy " {env!("CARGO_PKG_VERSION")}
+                    {move || pc_service().map(|v| format!(" · PC service {v}"))}
+                </div>
+                <button
+                    type="button"
+                    class="sidetoggle"
+                    title=move || {
+                        if collapsed.get() { "Expand the sidebar" } else { "Collapse to the icon rail" }
+                    }
+                    attr:data-label=move || if collapsed.get() { "Expand" } else { "Collapse" }
+                    on:click=move |_| collapsed.update(|c| *c = !*c)
+                >
+                    <span class="chev"><Icon icon=Icon::ChevronLeft size=15 /></span>
+                    <span>{move || if collapsed.get() { "Expand" } else { "Collapse" }}</span>
+                </button>
+            </div>
+        </aside>
     }
 }
 
 #[component]
 fn Brand() -> impl IntoView {
     view! {
-        <span class="brand-mark">
-            <Icon icon=Icon::Layers size=18 />
-        </span>
+        <span class="bm">"S"</span>
         <span class="brand-name">"Strata Home Proxy"</span>
     }
 }
@@ -205,8 +260,13 @@ fn NavItem(
     #[prop(optional)] exact: bool,
 ) -> impl IntoView {
     view! {
-        <A href=href exact=exact attr:class="nav-item">
-            <Icon icon=icon size=22 />
+        <A
+            href=href
+            exact=exact
+            attr:class="navbtn"
+            attr:data-label=label
+        >
+            <Icon icon=icon size=17 />
             <span>{label}</span>
         </A>
     }

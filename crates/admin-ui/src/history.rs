@@ -158,7 +158,7 @@ pub fn WeekCard(week: HistoryView) -> impl IntoView {
         <section class="card week" aria-labelledby="week-heading">
             <div class="card-head">
                 <h2 id="week-heading">"Last 7 days"</h2>
-                <a href="/admin/pc/history" class="button secondary">"History"</a>
+                <a href="/admin/history" class="button secondary">"History"</a>
             </div>
             <p class="week-summary">{summary}</p>
             {seen.then(|| view! { <Bars days=week.days.clone() /> })}

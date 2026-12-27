@@ -124,26 +124,26 @@ fn SetupCard(setup: Setup) -> impl IntoView {
             "Strata address",
             setup.configured,
             "Set address",
-            "/admin/strata/connection",
+            "/admin#connection",
         ),
         (
             "MAC address of the PC",
             setup.mac_known,
             "Set MAC",
-            "/admin/pc",
+            "/admin#pc",
         ),
-        ("PC service", setup.agent_configured, "Install", "/admin/pc"),
+        ("PC service", setup.agent_configured, "Install", "/admin#pc"),
         (
             "API key for your clients",
             setup.api_key_exists,
             "Create key",
-            "/admin/access",
+            "/admin#access",
         ),
         (
             "Keep changes across restarts (DATA_DIR)",
             setup.persistent,
             "How to",
-            "/admin/system",
+            "/admin#system",
         ),
     ];
     let done = items.iter().filter(|i| i.1).count();
@@ -196,7 +196,7 @@ fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
         view! {
             <p class="warning" role="status">
                 {format!("Strata job running: {}{percent}. ", strata_job_label(j.kind))}
-                <a href="/admin/strata">"View"</a>
+                <a href="/admin#models">"View"</a>
             </p>
         }
     });
@@ -667,7 +667,7 @@ fn Tiles(overview: Overview, live: Live) -> impl IntoView {
     view! {
         <div class="tiles">
             <Tile label="Strata" value=strata_value.to_string() sub=strata_sub>
-                <a class="small" href="/admin/strata/output">
+                <a class="small" href="/admin/output">
                     "Output"
                 </a>
             </Tile>
@@ -733,7 +733,7 @@ fn ServiceTile(service: Option<PcServiceView>, agent: bool) -> impl IntoView {
     };
     view! {
         <Tile label="PC service" value sub>
-            {update.then(|| view! { <a class="small" href="/admin/pc">"Update on PC page"</a> })}
+            {update.then(|| view! { <a class="small" href="/admin#pc">"Update on PC page"</a> })}
         </Tile>
     }
 }

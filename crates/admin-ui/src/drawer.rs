@@ -82,7 +82,8 @@ impl Group {
             Self::Access => view! { <AccessPage /> }.into_any(),
             Self::Pc => view! { <PcSetupTab /> }.into_any(),
             Self::Connection => {
-                view! { <StrataProvider><VersionTab /><ConnectionTab /></StrataProvider> }.into_any()
+                view! { <StrataProvider><VersionTab /><ConnectionTab /></StrataProvider> }
+                    .into_any()
             }
             Self::Transport => view! { <TransportTab /> }.into_any(),
             Self::System => view! { <SystemPage /> }.into_any(),
@@ -96,6 +97,12 @@ impl Group {
 #[derive(Clone, Copy)]
 pub struct DrawerState {
     open: RwSignal<Option<Group>>,
+}
+
+impl Default for DrawerState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DrawerState {
@@ -120,21 +127,23 @@ impl DrawerState {
                 if open.get_untracked() != next {
                     open.set(next);
                 }
-            }) as Box<dyn FnMut()>));
-            let escape = send_wrapper::SendWrapper::new(Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
-                if ev.key() == "Escape" && open.get_untracked().is_some() {
-                    open.set(None);
-                    write_hash(None);
-                }
-            }) as Box<dyn FnMut(web_sys::KeyboardEvent)>));
+            })
+                as Box<dyn FnMut()>));
+            let escape = send_wrapper::SendWrapper::new(Closure::wrap(Box::new(
+                move |ev: web_sys::KeyboardEvent| {
+                    if ev.key() == "Escape" && open.get_untracked().is_some() {
+                        open.set(None);
+                        write_hash(None);
+                    }
+                },
+            )
+                as Box<dyn FnMut(web_sys::KeyboardEvent)>));
             let _ = window.add_event_listener_with_callback(
                 "hashchange",
                 hash_changed.as_ref().unchecked_ref(),
             );
-            let _ = window.add_event_listener_with_callback(
-                "keydown",
-                escape.as_ref().unchecked_ref(),
-            );
+            let _ =
+                window.add_event_listener_with_callback("keydown", escape.as_ref().unchecked_ref());
             on_cleanup(move || {
                 if let Some(window) = web_sys::window() {
                     let _ = window.remove_event_listener_with_callback(

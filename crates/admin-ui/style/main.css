@@ -511,6 +511,78 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 
 /* --- Overview --- */
 
+/* The deck: eight facts in one violet band, the design's first thing. The
+   band keeps its own dark colours in both schemes — it is a strip of
+   instrument panel, not a surface. */
+.deck {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  background: linear-gradient(115deg, #2a1f4d 0%, #40307a 55%, #2a1f4d 100%);
+  color: #efeaf6;
+  border-radius: 14px;
+  padding: 10px 4px;
+  box-shadow: 0 2px 14px rgba(59, 42, 107, 0.35);
+}
+.deck.v-dim {
+  background: linear-gradient(115deg, #231c3a 0%, #31284f 55%, #231c3a 100%);
+  box-shadow: none;
+}
+.dcell {
+  flex: 1 1 118px;
+  min-width: 112px;
+  padding: 4px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-left: 1px solid rgba(201, 182, 242, 0.18);
+}
+.dcell:first-child { border-left: 0; }
+.dcell .dl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.58rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #b7a6e8;
+}
+.dcell .dv {
+  font-family: var(--mono);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.dcell .dv small { font-size: 0.66rem; font-weight: 600; color: #c9b6f2; }
+.dcell .ds { font-size: 0.66rem; color: #c9b6f2; white-space: nowrap; }
+.dcell.speed .dv .sep { color: #8f7fc0; font-weight: 400; margin: 0 5px; }
+.dcell.speed .dv .pv { color: #e9d5ff; }
+.deck.v-dim .dcell { border-left-color: rgba(201, 182, 242, 0.1); }
+.deck.v-dim .dcell .dl { color: #8f83ad; }
+.deck.v-dim .dcell .dv { color: #c9c0dd; }
+.deck.v-dim .dcell .dv small,
+.deck.v-dim .dcell .ds { color: #8f83ad; }
+.deck.v-dim .dcell.speed .dv .sep { color: #655a85; }
+.deck.v-dim .dcell.speed .dv .pv { color: #9d8fc0; }
+.deck.v-dim .led { box-shadow: none; }
+
+/* The lights: grey standing still, green good, blue live, amber off duty,
+   red bad. */
+.led {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9aa0a6;
+  flex: 0 0 8px;
+}
+.led.g { background: #22c55e; box-shadow: 0 0 6px rgba(34, 197, 94, 0.65); }
+.led.a { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.65); }
+.led.r { background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.65); }
+.led.b { background: #8b5cf6; box-shadow: 0 0 6px rgba(139, 92, 246, 0.65); }
+
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; padding: 24px; }
 .hero-main { display: flex; gap: 16px; align-items: center; }
 .hero-icon { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; flex: none; }

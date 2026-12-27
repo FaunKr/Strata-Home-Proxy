@@ -6,9 +6,10 @@ use leptos::prelude::*;
 
 use crate::{
     api::{
-        CancelRestart, ForceSleep, KeepAwake, KeepAwakeChoice, Overview, PcServiceView, PcView,
-        PlanRestart, PlannedUpdateView, PowerView, RestartView, SetGaming, Setup, SleepAnswer,
-        SleepNow, SleepView, StrataView, Wake, error_text, get_setup,
+        CancelRestart, ForceSleep, HardwareView, KeepAwake, KeepAwakeChoice, Overview, PcServiceView,
+        PcView, PlanRestart, PlannedUpdateView, PowerView, RequestRow, RequestState, RestartView,
+        SetGaming, Setup, SleepAnswer, SleepNow, SleepView, StrataView, Wake, error_text,
+        get_setup,
     },
     confirm::{Confirm, Question},
     hardware::HardwareCard,
@@ -18,6 +19,9 @@ use crate::{
         NEEDS_RESTART_SERVICE, event_class, event_label, pc_badge, strata_badge, strata_job_label,
     },
 };
+
+#[cfg(feature = "hydrate")]
+use crate::api::RequestLogMessage;
 
 /// The buttons' actions; made once per page, so a result stays visible
 /// while updates come in.
@@ -66,6 +70,20 @@ impl Live {
 #[component]
 pub fn OverviewPage() -> impl IntoView {
     let live = expect_context::<Live>();
+    // The newest request-log rows, for the deck's speed and live cells: the
+    // same stream the Requests page follows, opened a second time here.
+    let rows = RwSignal::new(Vec::<RequestRow>::new());
+    let rows_lost = RwSignal::new(false);
+    #[cfg(feature = "hydrate")]
+    crate::stream::follow(
+        "/admin/api/requests-stream",
+        move |text| {
+            if let Ok(message) = serde_json::from_str::<RequestLogMessage>(&text) {
+                rows.update(|r| crate::requests::apply(r, message));
+            }
+        },
+        rows_lost,
+    );
     let actions = Actions {
         wake: ServerAction::new(),
         sleep: ServerAction::new(),
@@ -91,7 +109,7 @@ pub fn OverviewPage() -> impl IntoView {
                     .into_any()
             }
             None => view! { <p class="hint">"Loading …"</p> }.into_any(),
-            Some(o) => view! { <Body overview=o live actions /> }.into_any(),
+            Some(o) => view! { <Body overview=o live actions rows rows_lost /> }.into_any(),
         }}
     }
 }
@@ -181,7 +199,13 @@ fn SetupCard(setup: Setup) -> impl IntoView {
 }
 
 #[component]
-fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
+fn Body(
+    overview: Overview,
+    live: Live,
+    actions: Actions,
+    rows: RwSignal<Vec<RequestRow>>,
+    rows_lost: RwSignal<bool>,
+) -> impl IntoView {
     let lost = move || {
         live.lost.get().then(|| {
             view! {
@@ -212,6 +236,7 @@ fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
     view! {
         {lost}
         {job}
+        <Deck overview=overview.clone() live rows rows_lost />
         <Hero overview=overview.clone() actions />
         <div class="quick">
             <GamingCard overview=overview.clone() actions />
@@ -251,6 +276,235 @@ fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
                     .into_any()
             }}
         </section>
+    }
+}
+
+/// One cell of the deck: a label with its light, a value, and a sub-line.
+#[component]
+fn DCell(
+    label: &'static str,
+    led: &'static str,
+    value: String,
+    unit: Option<&'static str>,
+    sub: String,
+) -> impl IntoView {
+    let led_class = if led.is_empty() {
+        "led".to_string()
+    } else {
+        format!("led {led}")
+    };
+    view! {
+        <div class="dcell">
+            <span class="dl">
+                <span class=led_class aria-hidden="true"></span>
+                {label}
+            </span>
+            <span class="dv">
+                {value}
+                {unit.map(|u| view! { <small>{u}</small> })}
+            </span>
+            <span class="ds">{sub}</span>
+        </div>
+    }
+}
+
+/// The deck band: the PC's state and Strata, the live speed, the power
+/// draw, the temperature, today's and the week's energy, and the newest
+/// request — eight facts in one violet band, the first thing the eye lands
+/// on. The speed and the live cells follow the request log, like the
+/// Requests page does.
+#[component]
+fn Deck(
+    overview: Overview,
+    live: Live,
+    rows: RwSignal<Vec<RequestRow>>,
+    rows_lost: RwSignal<bool>,
+) -> impl IntoView {
+    move || {
+        let now = live.now().unwrap_or(overview.now);
+        // The newest request, cloned out of the log so the once-a-second
+        // tick copies no more than this band needs.
+        let latest = rows.with(|r| r.first().cloned());
+        let finished = latest.as_ref().filter(|r| r.state == RequestState::Finished);
+        let row_gen = finished.and_then(|r| r.generation_tok_s());
+        let row_prefill = finished.and_then(|r| r.prefill_tok_s());
+
+        // Power: the PC's state, and when it goes to sleep next.
+        let power_value = match overview.pc {
+            PcView::Unknown => "unknown",
+            PcView::Asleep => "asleep",
+            PcView::Waking => "waking",
+            PcView::Awake => "awake",
+            PcView::Gaming => "gaming",
+        };
+        let power_led = match overview.pc {
+            PcView::Awake | PcView::Gaming => "g",
+            PcView::Waking => "b",
+            _ => "",
+        };
+        let power_sub = match &overview.sleep {
+            SleepView::At(at) => {
+                let left = at.saturating_sub(now);
+                if left < 60 {
+                    "sleeps in under a minute".to_string()
+                } else {
+                    format!("sleeps in {} min", left / 60)
+                }
+            }
+            SleepView::Asleep => "wakes on request".to_string(),
+            SleepView::Waking => "waking …".to_string(),
+            SleepView::Gaming => "gaming mode keeps it awake".to_string(),
+            SleepView::KeptAwake { until } => format!("kept awake until {until}"),
+            SleepView::Busy => "working on requests".to_string(),
+            SleepView::Refused { reason, .. } => format!("sleep refused: {reason}"),
+            SleepView::NoAgent => "no PC service: sleeps never asked".to_string(),
+            SleepView::Unknown => "state unknown".to_string(),
+        };
+
+        // Speed: live while Strata works, else the newest finished request.
+        let (gen_speed, prefill, speed_led) = match &overview.strata {
+            StrataView::Busy {
+                tokens_per_sec, ..
+            } => (*tokens_per_sec, row_prefill, "b"),
+            _ => (row_gen, row_prefill, ""),
+        };
+        let gen_text = gen_speed
+            .map(|g| format!("{g:.1}"))
+            .unwrap_or_else(|| "—".into());
+        let prefill_text = prefill
+            .map(|p| format!("{p:.0}"))
+            .unwrap_or_else(|| "—".into());
+        let speed_sub = if gen_speed.is_some() || prefill.is_some() {
+            "gen · prefill (prompt)".to_string()
+        } else {
+            "no finished request yet".to_string()
+        };
+        let speed_led_class = if speed_led.is_empty() {
+            "led".to_string()
+        } else {
+            format!("led {speed_led}")
+        };
+
+        // Strata: its state as the badge names it, and what that means.
+        let (strata_value, _) = strata_badge(&overview);
+        let strata_led = match overview.strata {
+            StrataView::Unloaded | StrataView::Ready => "g",
+            StrataView::Busy { .. } => "b",
+            _ => "",
+        };
+        let strata_sub = strata_sentence(&overview.strata);
+
+        // The draw at the wall.
+        let (draw_value, draw_sub) = match &overview.power {
+            PowerView::Watts(w) => (format!("{w:.0} W"), "wall plug".to_string()),
+            PowerView::NotConfigured => ("—".to_string(), "no power plug".to_string()),
+            PowerView::Unreachable => ("—".to_string(), "plug not answering".to_string()),
+        };
+
+        // The GPU's temperature; the CPU reports none, so its load beside.
+        let (temp_value, temp_unit, temp_sub) = match &overview.hardware {
+            HardwareView::Values(hw) => match hw.gpu.as_ref().and_then(|g| g.temp_c) {
+                Some(t) => {
+                    let cpu = hw
+                        .cpu
+                        .load_pct
+                        .map(|l| format!(" · CPU load {:.0}%", l))
+                        .unwrap_or_default();
+                    (
+                        format!("{t:.0}"),
+                        Some("°C"),
+                        format!("GPU{cpu}"),
+                    )
+                }
+                None => ("—".to_string(), None, "no GPU reading".to_string()),
+            },
+            HardwareView::Unavailable => ("—".to_string(), None, "no readings".to_string()),
+            HardwareView::Unsupported => ("—".to_string(), None, "PC service too old".into()),
+        };
+
+        // Today's energy, and what sleeping saved this week.
+        let price = overview.week.power.price_ct_per_kwh / 100.0;
+        let (today_value, today_sub) = match overview.week.days.last() {
+            Some(day) => (
+                format!("{:.1} kWh", day.energy.kwh),
+                format!("€{:.2} at €{price:.2}/kWh", day.energy.eur),
+            ),
+            None => ("—".to_string(), "no energy yet".to_string()),
+        };
+        let saved = overview.week.totals.energy;
+        let saved_value = format!("{:.1} kWh", saved.saved_kwh);
+        let saved_sub = format!("€{:.2} this week", saved.saved_eur);
+
+        // The newest request: who sent it, how long ago, how fast.
+        let (live_value, live_sub, live_led) = match &latest {
+            Some(row) => {
+                let ago = now.saturating_sub(row.at);
+                let ago_text = if ago < 60 {
+                    format!("{ago} s ago")
+                } else {
+                    format!("{} ago", idle_text(ago))
+                };
+                let speed = row
+                    .generation_tok_s()
+                    .map(|s| format!("{s:.1} tok/s"))
+                    .unwrap_or_else(|| "no speed yet".to_string());
+                (
+                    row.key.clone(),
+                    format!("{ago_text} · {speed}"),
+                    if row.state == RequestState::Running {
+                        "b"
+                    } else {
+                        ""
+                    },
+                )
+            }
+            None => (
+                "—".to_string(),
+                if rows_lost.get() {
+                    "stream lost".to_string()
+                } else {
+                    "no requests yet".to_string()
+                },
+                "",
+            ),
+        };
+
+        view! {
+            <section class="deck v-violet" aria-label="At a glance">
+                <DCell
+                    label="Power"
+                    led=power_led
+                    value=power_value.to_string()
+                    unit=None
+                    sub=power_sub
+                />
+                <div class="dcell speed">
+                    <span class="dl">
+                        <span class=speed_led_class aria-hidden="true"></span>
+                        "Speed"
+                    </span>
+                    <span class="dv">
+                        {gen_text}
+                        <span class="sep">"gen"</span>
+                        <span class="pv">{prefill_text}</span>
+                        <small>"\u{a0}tok/s"</small>
+                    </span>
+                    <span class="ds">{speed_sub}</span>
+                </div>
+                <DCell
+                    label="Strata"
+                    led=strata_led
+                    value=strata_value.to_string()
+                    unit=None
+                    sub=strata_sub
+                />
+                <DCell label="Draw" led="" value=draw_value unit=None sub=draw_sub />
+                <DCell label="Temp" led="" value=temp_value unit=temp_unit sub=temp_sub />
+                <DCell label="Today" led="" value=today_value unit=None sub=today_sub />
+                <DCell label="Saved" led="g" value=saved_value unit=None sub=saved_sub />
+                <DCell label="Live" led=live_led value=live_value unit=None sub=live_sub />
+            </section>
+        }
     }
 }
 

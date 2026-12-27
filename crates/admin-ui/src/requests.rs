@@ -469,9 +469,10 @@ fn RequestLine(row: RequestRow, open: RwSignal<Vec<u64>>) -> impl IntoView {
     }
 }
 
-/// Takes a message of the stream into the rows, newest first.
+/// Takes a message of the stream into the rows, newest first. Shared with
+/// the overview's deck, which follows the same stream for its live cells.
 #[cfg(feature = "hydrate")]
-fn apply(rows: &mut Vec<RequestRow>, message: RequestLogMessage) {
+pub(crate) fn apply(rows: &mut Vec<RequestRow>, message: RequestLogMessage) {
     match message {
         RequestLogMessage::All { rows: all } => *rows = all,
         RequestLogMessage::Row { row } => {

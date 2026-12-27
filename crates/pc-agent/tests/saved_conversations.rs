@@ -306,9 +306,11 @@ async fn engines_known_from_the_help_are_checked_again_in_the_program_file() {
     // What PC service 1.8.0 kept: every engine "does not keep", from a help
     // that never lists the option.
     let path = s.agent.cfg.state_dir().join("conversation-engines.json");
-    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    kept.as_object_mut().unwrap().remove("in_program");
-    std::fs::write(&path, kept.to_string()).unwrap();
+    let build =
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap()["build"]
+            .clone();
+    let kept = json!({"build": build, "takes": {"component:strata-engine": false}});
+    std::fs::write(&path, serde_json::to_string_pretty(&kept).unwrap()).unwrap();
     engine_keeps(&s, true);
     strata_pc_agent::strata::manage_configs_at_start(&s.restarted())
         .await

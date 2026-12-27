@@ -96,9 +96,10 @@ if len(sys.argv) > 1:
         out["engine_error"] = str(e)
 print(json.dumps(out))
 "#;
-/// Prints, for the run config named as its argument, whether its engine
-/// program holds the text `--conversation-spill-persist`: the engine reads
-/// the option without listing it in its `--help`. One JSON line, read with
+/// Prints, for the run config named as its first argument, whether its
+/// engine program holds the option named as its second
+/// ([`crate::conversations::PERSIST_FLAG`]): the engine reads the option
+/// without listing it in its `--help`. One JSON line, read with
 /// [`read_engine_keeps`].
 const ENGINE_KEEPS_SCRIPT: &str = r#"# engine keeps conversations
 import json, mmap, sys
@@ -109,7 +110,7 @@ try:
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
     exe = Path(engine_component.expand(cfg["exe"], cfg, full=False))
     with open(exe, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-        out["keeps_conversations"] = m.find(b"--conversation-spill-persist") >= 0
+        out["keeps_conversations"] = m.find(sys.argv[2].encode()) >= 0
 except Exception as e:
     out["engine_error"] = str(e)
 print(json.dumps(out))
@@ -452,7 +453,7 @@ impl Terminal {
     }
 
     /// Prints whether the engine run config `config` starts takes
-    /// `--conversation-spill-persist`; read the output with
+    /// [`crate::conversations::PERSIST_FLAG`]; read the output with
     /// [`read_engine_keeps`].
     pub fn engine_keeps(&self, config: &Path) -> CommandSpec {
         let root = self.root();
@@ -462,6 +463,7 @@ impl Terminal {
                 "-c".to_string(),
                 ENGINE_KEEPS_SCRIPT.to_string(),
                 config.display().to_string(),
+                crate::conversations::PERSIST_FLAG.to_string(),
             ],
             dir: Some(root),
             env: vec![self.install_env(), ("PYTHONNOUSERSITE".into(), "1".into())],
@@ -914,7 +916,7 @@ pub fn read_options(output: &[String], version: &str) -> Option<StrataOptions> {
     })
 }
 
-/// Whether the engine takes `--conversation-spill-persist`, as
+/// Whether the engine takes [`crate::conversations::PERSIST_FLAG`], as
 /// [`Terminal::engine_keeps`] printed it; `None` when its program could not
 /// be read.
 pub fn read_engine_keeps(output: &[String]) -> Option<bool> {

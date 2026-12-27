@@ -54,7 +54,7 @@ struct EngineChecks {
     /// Checked in the program file; 1.8.0 read the `--help`, which never
     /// lists the option, so its records are dropped.
     #[serde(default)]
-    in_program: bool,
+    checked_in_program: bool,
 }
 
 /// What the service knows of the engines; the agent keeps one.
@@ -69,7 +69,7 @@ impl Engines {
         let read = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<EngineChecks>(&text).ok())
-            .filter(|read| read.in_program)
+            .filter(|read| read.checked_in_program)
             .unwrap_or_default();
         Self {
             path,
@@ -88,11 +88,11 @@ impl Engines {
 
     fn note(&self, build: &str, exe: &str, takes: bool) {
         let mut read = self.read.lock().unwrap();
-        if read.build != build || !read.in_program {
+        if read.build != build {
             *read = EngineChecks {
                 build: build.to_string(),
                 takes: BTreeMap::new(),
-                in_program: true,
+                checked_in_program: true,
             };
         }
         read.takes.insert(exe.to_string(), takes);

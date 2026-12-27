@@ -26,7 +26,7 @@ use crate::{
     catalog::{self, Catalog, Size},
     command::CommandSpec,
     config::Config,
-    expert,
+    conversations, expert,
     install::{Installation, Kind, Model, SWITCH_FILE},
     job::{JobContext, KEPT_LINES, POLL, Step, unix_now},
     managed::Managed,
@@ -68,7 +68,7 @@ const CATALOG_RETRY: Duration = Duration::from_secs(600);
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long reading Strata's options may take; the engine's `--help` alone
 /// may take 20 s in Strata's own read.
-const OPTIONS_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const OPTIONS_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often a model's presets are read again: Strata's verdict follows
 /// driver and engine changes.
 const PRESETS_EVERY: Duration = Duration::from_secs(1800);
@@ -222,6 +222,10 @@ enum Plan {
     HoldLearning {
         on: bool,
     },
+    SetConversationCache {
+        keep: bool,
+        delete_after_hours: u32,
+    },
 }
 
 impl Plan {
@@ -253,7 +257,8 @@ impl Plan {
             | Self::SetRelay { .. }
             | Self::RemoveOldStrataFolder
             | Self::RepairRunConfigs
-            | Self::HoldLearning { .. } => None,
+            | Self::HoldLearning { .. }
+            | Self::SetConversationCache { .. } => None,
         }
     }
 }
@@ -673,6 +678,26 @@ fn check(agent: &Agent, request: StrataJobRequest) -> Result<Plan, Refusal> {
             Ok(Plan::DeleteExpertProfile { id, profile })
         }
         StrataJobRequest::HoldLearning { on } => Ok(Plan::HoldLearning { on }),
+        StrataJobRequest::SetConversationCache {
+            keep,
+            delete_after_hours,
+        } => {
+            if !strata_pc_protocol::is_conversation_cleanup(delete_after_hours) {
+                return Err(Refusal::BadRequest(format!(
+                    "Saved conversations are deleted after 6, 24, 72 or 168 hours, or never (0), not after {delete_after_hours}"
+                )));
+            }
+            if install.kind() != Kind::Terminal {
+                return Err(Refusal::Conflict(
+                    "Saved conversations need the Strata Terminal; Strata still runs from the old Strata folder, switch to the Terminal first"
+                        .into(),
+                ));
+            }
+            Ok(Plan::SetConversationCache {
+                keep,
+                delete_after_hours,
+            })
+        }
     }
 }
 
@@ -820,7 +845,92 @@ async fn run(job: &JobContext, plan: Plan) -> Result<Option<String>, Step> {
             delete_expert_profile(job, &id, &profile).await
         }
         Plan::HoldLearning { on } => hold_learning(job, on).await,
+        Plan::SetConversationCache {
+            keep,
+            delete_after_hours,
+        } => set_conversation_cache(job, keep, delete_after_hours).await,
     }
+}
+
+/// Keeps *Keep conversations across restarts* and its cleanup choice, brings
+/// the run configs to it and restarts Strata once it is idle when the
+/// active model's options changed; when Strata does not come up with them,
+/// the setting from before applies again. Switching off deletes the saved
+/// conversations, those an engine still holds at the next cleanup.
+async fn set_conversation_cache(
+    job: &JobContext,
+    keep: bool,
+    delete_after_hours: u32,
+) -> Result<Option<String>, Step> {
+    let agent = job.agent();
+    let before = agent.managed().conversations();
+    let switched_off = !keep && before.keep;
+    keep_conversation_settings(
+        agent,
+        crate::managed::Conversations {
+            keep,
+            delete_after_hours,
+            delete_pending: !keep && (before.delete_pending || switched_off),
+        },
+    )?;
+    if keep {
+        job.step("Reading which engines keep conversations");
+        conversations::read_engines(agent).await;
+    }
+    job.step(if keep {
+        "Keeping conversations across restarts"
+    } else {
+        "Taking out saved conversations"
+    });
+    let changed = manage_conversations(agent).await;
+    if active_changed(agent, &changed) && agent.strata_healthy().await {
+        let restore = before.clone();
+        let applied = agent
+            .strata()
+            .restart_or_roll_back(
+                job,
+                "Restoring saved conversations as before",
+                || async move {
+                    keep_conversation_settings(agent, restore)?;
+                    manage_conversations(agent).await;
+                    Ok(())
+                },
+            )
+            .await?;
+        if applied == Applied::RolledBack {
+            return Err(Step::Failed(
+                "Strata did not start with the change of saved conversations; the setting from before applies again"
+                    .into(),
+            ));
+        }
+    }
+    if switched_off {
+        job.step("Deleting saved conversations");
+        let agent = Arc::clone(agent);
+        let _ = tokio::task::spawn_blocking(move || conversations::clean(&agent)).await;
+    }
+    Ok(None)
+}
+
+/// Keeps `settings` as the saved conversations' managed values.
+fn keep_conversation_settings(
+    agent: &Agent,
+    settings: crate::managed::Conversations,
+) -> Result<(), Step> {
+    let mut managed = agent.managed();
+    managed.conversations = Some(settings);
+    agent
+        .set_managed(managed)
+        .map_err(|e| Step::Failed(e.to_string()))
+}
+
+/// [`conversations::manage`] off the runtime's threads.
+async fn manage_conversations(agent: &Arc<Agent>) -> Vec<String> {
+    let install = Installation::of(&agent.cfg);
+    let agent = Arc::clone(agent);
+    tokio::task::spawn_blocking(move || conversations::manage(&agent, &install))
+        .await
+        .unwrap_or_default()
 }
 
 /// Keeps relay mode `on` and restarts Strata with it once Strata is idle,
@@ -882,7 +992,7 @@ async fn serve_first(
 ) -> Result<Option<String>, Step> {
     // A Strata started by hand ends with the old values, the new one starts
     // with the managed ones.
-    agent.strata().stop_checked().await?;
+    agent.strata().stop_cleanly().await?;
     manage(agent).await;
     agent
         .set_managed(managed_start(agent, strata, id))
@@ -965,6 +1075,7 @@ fn managed_start(agent: &Agent, install: &Installation, id: &str) -> Managed {
                 // Terminal.
                 relay: agent.managed().relay,
                 download_connections: agent.managed().download_connections,
+                conversations: agent.managed().conversations,
             }
         }
         Kind::Source => Managed {
@@ -973,6 +1084,7 @@ fn managed_start(agent: &Agent, install: &Installation, id: &str) -> Managed {
             strata_processes: Some(vec![crate::platform::folder_entry(&agent.cfg.strata_dir)]),
             relay: agent.managed().relay,
             download_connections: agent.managed().download_connections,
+            conversations: agent.managed().conversations,
         },
     }
 }
@@ -1056,7 +1168,7 @@ async fn update(job: &JobContext) -> Result<Option<String>, Step> {
     };
     job.command(pull, false).await?;
     agent.strata().wait_idle(job).await?;
-    agent.strata().stop_checked().await?;
+    agent.strata().stop_cleanly().await?;
     let spec = CommandSpec {
         program: dir.join("START-HERE.bat"),
         args: vec!["--update".into()],
@@ -1943,7 +2055,7 @@ async fn switch_to_terminal(
             .map_or_else(Step::Failed, |()| stopped));
     }
     job.step("Starting Strata on the Strata Terminal");
-    if let Err(stopped) = agent.strata().stop_checked().await {
+    if let Err(stopped) = agent.strata().stop_cleanly().await {
         // The old Strata still runs; only the Terminal's run config goes.
         return Err(switch
             .undo(agent, &terminal)
@@ -1969,7 +2081,7 @@ async fn switch_to_terminal(
     let output = agent.output.last_lines(KEPT_LINES);
     job.cleanup(async {
         job.step("Starting the old Strata again");
-        let stopped = agent.strata().stop_checked().await;
+        let stopped = agent.strata().stop_cleanly().await;
         let undone = switch.undo(agent, &terminal);
         if stopped.is_ok() {
             agent.strata().start_again().await;
@@ -2329,6 +2441,12 @@ async fn manage(agent: &Agent) -> Vec<String> {
             .unwrap_or_default()
     };
     for id in expert::manage(agent, &install) {
+        if !changed.iter().any(|c| c.eq_ignore_ascii_case(&id)) {
+            changed.push(id);
+        }
+    }
+    conversations::read_engines(agent).await;
+    for id in conversations::manage(agent, &install) {
         if !changed.iter().any(|c| c.eq_ignore_ascii_case(&id)) {
             changed.push(id);
         }
@@ -3301,7 +3419,11 @@ async fn output(agent: &Agent, spec: &CommandSpec) -> Option<(i32, Vec<String>)>
 
 /// The output of a command outside a job that ends within `limit`; one
 /// that takes longer is ended, with what it printed by then.
-async fn output_within(agent: &Agent, spec: &CommandSpec, limit: Duration) -> Option<Vec<String>> {
+pub(crate) async fn output_within(
+    agent: &Agent,
+    spec: &CommandSpec,
+    limit: Duration,
+) -> Option<Vec<String>> {
     let mut run = agent.platform().run(spec).ok()?;
     let cancel = run.canceller();
     let mut lines = Vec::new();
@@ -3348,6 +3470,7 @@ fn kind_text(kind: StrataJobKind) -> &'static str {
         StrataJobKind::ExpertProfile => "Change the expert profile",
         StrataJobKind::DeleteExpertProfile => "Delete an expert profile",
         StrataJobKind::HoldLearning => "Hold or resume learning",
+        StrataJobKind::SetConversationCache => "Switch saved conversations",
     }
 }
 
@@ -3417,7 +3540,9 @@ pub fn view(agent: &Agent) -> StrataReport {
     let options = (install.kind() == Kind::Terminal)
         .then(|| agent.options.current(Terminal::of(cfg).build().as_deref()))
         .flatten();
+    let conversation_cache = conversations::report(agent, &install);
     let info = StrataInfo {
+        conversation_cache,
         installed: install.is_set_up(),
         install: install.is_set_up().then_some(install.kind().into()),
         old_strata_folder: Installation::old(cfg).exists(),

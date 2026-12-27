@@ -1755,3 +1755,133 @@ async fn a_pc_service_that_cannot_read_a_job_is_called_older_than_the_web_ui() {
         "{body}"
     );
 }
+
+// --- saved conversations ---
+
+/// The PC reports Strata with IQ3_XXS and coder-IQ1_M, of which only
+/// IQ3_XXS keeps conversations, and 3.2 GB of saved conversations.
+async fn with_saved_conversations() -> (Setup, Browser) {
+    let s = setup(true, |_| {}).await;
+    let mut report = strata_info(true);
+    report
+        .info
+        .models
+        .push(model("coder-IQ1_M", Some("coder"), 30_000_000_000, false));
+    *s.pc.strata_info.lock().unwrap() = Some(report);
+    s.pc.set_conversation_cache(ConversationCache {
+        keep: true,
+        delete_after_hours: 72,
+        bytes: 3_200_000_000,
+        models: vec!["IQ3_XXS".into()],
+    });
+    let mut b = logged_in(&s.url).await;
+    page(&mut b).await;
+    (s, b)
+}
+
+async fn keep_conversations(b: &mut Browser, keep: bool, hours: &str) -> reqwest::Response {
+    b.call(
+        "strata-conversations",
+        &[
+            ("keep", if keep { "true" } else { "false" }),
+            ("delete_after_hours", hours),
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn keep_conversations_sends_the_job_with_the_cleanup_choice() {
+    let (s, mut b) = with_saved_conversations().await;
+    let resp = keep_conversations(&mut b, true, "24").await;
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    assert_eq!(
+        last_body(&s),
+        json!({"kind": "set_conversation_cache", "keep": true, "delete_after_hours": 24})
+    );
+}
+
+#[tokio::test]
+async fn keep_conversations_sends_the_job_before_any_page_view() {
+    let s = setup(true, |_| {}).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    s.pc.set_conversation_cache(ConversationCache {
+        keep: false,
+        delete_after_hours: 72,
+        bytes: 0,
+        models: vec![],
+    });
+    let mut b = logged_in(&s.url).await;
+    let resp = keep_conversations(&mut b, true, "72").await;
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    assert_eq!(
+        last_body(&s),
+        json!({"kind": "set_conversation_cache", "keep": true, "delete_after_hours": 72})
+    );
+}
+
+#[tokio::test]
+async fn unknown_cleanup_choice_is_refused_before_the_pc_service() {
+    let (s, mut b) = with_saved_conversations().await;
+    let resp = keep_conversations(&mut b, true, "48").await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(
+        text.contains("delete_after_hours"),
+        "names the field: {text}"
+    );
+    assert!(s.pc.job_bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn keep_conversations_is_refused_while_the_pc_sleeps() {
+    let (s, mut b) = with_saved_conversations().await;
+    s.pc.awake.store(false, Ordering::SeqCst);
+    let resp = keep_conversations(&mut b, true, "72").await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("asleep"), "{text}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.pc.wol_packets.load(Ordering::SeqCst), 0);
+    assert!(s.pc.job_bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn keep_conversations_is_refused_without_a_reported_conversation_cache() {
+    let s = setup(true, |_| {}).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    let mut b = logged_in(&s.url).await;
+    page(&mut b).await;
+    let resp = keep_conversations(&mut b, true, "72").await;
+    assert_eq!(resp.status(), 400);
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("reports no saved conversations"), "{text}");
+    assert!(s.pc.job_bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn strata_page_shows_the_disk_use_of_saved_conversations() {
+    let (_s, b) = with_saved_conversations().await;
+    let html = b.page("/admin/strata").await;
+    assert!(html.contains("Saved conversations: 3.2 GB"), "{html}");
+}
+
+#[tokio::test]
+async fn strata_page_names_models_that_do_not_keep_conversations() {
+    let (_s, b) = with_saved_conversations().await;
+    let html = b.page("/admin/strata").await;
+    assert!(html.contains("Not for: coder-IQ1_M"), "{html}");
+}
+
+#[tokio::test]
+async fn strata_page_hides_saved_conversations_for_an_older_pc_service() {
+    let s = setup(true, |_| {}).await;
+    *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
+    let b = logged_in(&s.url).await;
+    let html = b.page("/admin/strata").await;
+    assert!(html.contains("IQ3_XXS"), "{html}");
+    assert!(
+        !html.contains("Keep conversations across restarts"),
+        "{html}"
+    );
+}

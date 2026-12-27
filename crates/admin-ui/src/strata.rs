@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use leptos::{html::Dialog, prelude::*};
 use leptos_router::components::{A, Outlet};
 use strata_pc_protocol::{
-    BenchTool, ExpertProfiles, MAX_SWITCHED_CONTEXT, Pictures, STANDARD_PROFILE, StrataFamily,
-    StrataInstall,
+    BenchTool, ConversationCache, ExpertProfiles, MAX_SWITCHED_CONTEXT, Pictures, STANDARD_PROFILE,
+    StrataFamily, StrataInstall,
 };
 
 use crate::{
@@ -17,11 +17,11 @@ use crate::{
         CodeBenchState, CodeBenchSuite, CodeBenchTask, CodeBenchTaskInfo, DeleteBenchmarkModel,
         DeleteBenchmarkRun, ExpertCounts, ForceRestartStrata, ForcedRestart, GenerateUpdateSummary,
         GetOptimizationPrompt, ModelEnergy, PcView, PresetState, RelayView, RunSettings,
-        SamplingField, SamplingSource, SamplingSupport, SetRelay, SpeedModelRuns, SpeedRun,
-        StartCodeBench, StartCodeBenchAll, StartStrataJob, StrataInfo, StrataJob, StrataJobKind,
-        StrataJobState, StrataModel, StrataPage, StrataPreset, StrataPresets, StrataSampling,
-        StrataSize, StrataTune, StrataUpdate, TuneMode, TuneSpeed, TuneUse, UpdateSummary,
-        error_text, get_code_bench, get_strata,
+        SamplingField, SamplingSource, SamplingSupport, SetConversationCache, SetRelay,
+        SpeedModelRuns, SpeedRun, StartCodeBench, StartCodeBenchAll, StartStrataJob, StrataInfo,
+        StrataJob, StrataJobKind, StrataJobState, StrataModel, StrataPage, StrataPreset,
+        StrataPresets, StrataSampling, StrataSize, StrataTune, StrataUpdate, TuneMode, TuneSpeed,
+        TuneUse, UpdateSummary, error_text, get_code_bench, get_strata,
     },
     confirm::{Confirm, Question},
     copy::CopyText,
@@ -49,6 +49,7 @@ struct Actions {
     cancel: ServerAction<CancelStrataJob>,
     summarize: ServerAction<GenerateUpdateSummary>,
     relay: ServerAction<SetRelay>,
+    conversations: ServerAction<SetConversationCache>,
     delete_run: ServerAction<DeleteBenchmarkRun>,
     delete_model: ServerAction<DeleteBenchmarkModel>,
     /// The table of the last delete, and whether it was of a model's runs:
@@ -439,6 +440,7 @@ pub fn StrataArea() -> impl IntoView {
         cancel: ServerAction::new(),
         summarize: ServerAction::new(),
         relay: ServerAction::new(),
+        conversations: ServerAction::new(),
         delete_run: ServerAction::new(),
         delete_model: ServerAction::new(),
         last_delete: RwSignal::new(None),
@@ -476,6 +478,7 @@ pub fn StrataArea() -> impl IntoView {
                 actions.cancel.version().get(),
                 actions.summarize.version().get(),
                 actions.relay.version().get(),
+                actions.conversations.version().get(),
                 actions.delete_run.version().get(),
                 actions.delete_model.version().get(),
                 job_ended.get(),
@@ -750,7 +753,24 @@ pub fn ModelsTab() -> impl IntoView {
             Some(info) => {
                 let energy = page.energy;
                 let counts = page.expert_counts;
-                view! { <Models info energy counts actions blocked /> }.into_any()
+                let saved = info.conversation_cache.clone().map(|cache| {
+                    let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
+                    let active = info.models.iter().any(|m| m.active);
+                    view! {
+                        <SavedConversations
+                            cache
+                            installed
+                            active
+                            action=actions.conversations
+                            blocked
+                        />
+                    }
+                });
+                view! {
+                    <Models info energy counts actions blocked />
+                    {saved}
+                }
+                .into_any()
             }
         }
     })
@@ -4389,6 +4409,146 @@ fn Relay(view: RelayView, action: ServerAction<SetRelay>) -> impl IntoView {
             {blocked.map(|why| view! { <p class="hint">{why}</p> })}
             <p class="hint">
                 "In relay mode other devices on the network no longer reach Strata. A switch restarts Strata once it is idle."
+            </p>
+            {action_error(action.value())}
+        </section>
+    }
+}
+
+/// The cleanup choices of saved conversations, in hours, with their words.
+const CLEANUP_CHOICES: [(u32, &str); 5] = [
+    (0, "Never"),
+    (6, "6 hours"),
+    (24, "24 hours"),
+    (72, "3 days"),
+    (168, "7 days"),
+];
+
+/// *Keep conversations across restarts*: the switch, the cleanup choice,
+/// the disk the saved conversations take and the models that keep none.
+#[component]
+fn SavedConversations(
+    cache: ConversationCache,
+    /// The installed models, by id.
+    installed: Vec<String>,
+    /// A model is active: a switch restarts Strata once it is idle.
+    active: bool,
+    action: ServerAction<SetConversationCache>,
+    blocked: Signal<bool>,
+) -> impl IntoView {
+    let ConversationCache {
+        keep,
+        delete_after_hours,
+        bytes,
+        models,
+    } = cache;
+    let missing: Vec<String> = installed
+        .into_iter()
+        .filter(|id| !models.contains(id))
+        .collect();
+    let send = move |keep: bool, hours: u32| {
+        action.dispatch(SetConversationCache {
+            keep,
+            delete_after_hours: hours,
+        });
+    };
+    // The switch asked for while a model is active: the section asks first,
+    // since Strata restarts.
+    let asking = RwSignal::new(None::<bool>);
+    let switch = move |ev: leptos::ev::Event| {
+        let on = event_target_checked(&ev);
+        // The switch shows what the PC service reports: it moves once the
+        // job has kept the new value.
+        #[cfg(feature = "hydrate")]
+        event_target::<web_sys::HtmlInputElement>(&ev).set_checked(!on);
+        if active {
+            asking.set(Some(on));
+        } else {
+            send(on, delete_after_hours);
+        }
+    };
+    let question = move || {
+        asking.get().map(|on| {
+            let text = if on {
+                "Strata restarts once it is idle, and keeps its conversations from then on."
+            } else {
+                "Strata restarts once it is idle, and the saved conversations are deleted."
+            };
+            view! {
+                <div role="group" aria-label="Confirm the switch">
+                    <p class="warning">{text}</p>
+                    <div class="actions">
+                        <button
+                            type="button"
+                            class=if on { "" } else { "danger" }
+                            on:click=move |_| {
+                                asking.set(None);
+                                send(on, delete_after_hours);
+                            }
+                        >
+                            {if on { "Keep conversations" } else { "Stop keeping" }}
+                        </button>
+                        <button type="button" class="secondary" on:click=move |_| asking.set(None)>
+                            "Cancel"
+                        </button>
+                    </div>
+                </div>
+            }
+        })
+    };
+    let choose = move |ev: leptos::ev::Event| {
+        if let Ok(hours) = event_target_value(&ev).parse::<u32>() {
+            send(true, hours);
+        }
+    };
+    let details = keep.then(|| {
+        let options = CLEANUP_CHOICES
+            .iter()
+            .map(|&(hours, words)| {
+                view! {
+                    <option value=hours.to_string() selected=hours == delete_after_hours>
+                        {words}
+                    </option>
+                }
+            })
+            .collect_view();
+        let missing = (!missing.is_empty()).then(|| {
+            view! { <p class="hint">{format!("Not for: {}", missing.join(", "))}</p> }
+        });
+        view! {
+            <div class="field">
+                <label for="conversation-cleanup">"Delete conversations not used for"</label>
+                <select
+                    id="conversation-cleanup"
+                    disabled=move || blocked.get() || action.pending().get()
+                    on:change=choose
+                >
+                    {options}
+                </select>
+            </div>
+            <p class="muted" role="status">{format!("Saved conversations: {}", bytes_gb(bytes))}</p>
+            {missing}
+        }
+    });
+    view! {
+        <section class="card" aria-label="Saved conversations">
+            <h2>"Saved conversations"</h2>
+            <div>
+                <input
+                    id="keep-conversations"
+                    type="checkbox"
+                    prop:checked=keep
+                    disabled=move || blocked.get() || action.pending().get()
+                    on:change=switch
+                />
+                <label for="keep-conversations" class="inline">
+                    " Keep conversations across restarts"
+                </label>
+            </div>
+            {question}
+            {details}
+            <p class="hint">
+                "Strata keeps the conversations of the model that runs: starting another model deletes the saved conversations of the others."
             </p>
             {action_error(action.value())}
         </section>

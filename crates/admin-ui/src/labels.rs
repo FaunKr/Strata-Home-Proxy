@@ -411,6 +411,7 @@ pub fn strata_job_label(kind: StrataJobKind) -> &'static str {
         StrataJobKind::ExpertProfile => "Changing the expert profile",
         StrataJobKind::DeleteExpertProfile => "Deleting an expert profile",
         StrataJobKind::HoldLearning => "Holding or resuming learning",
+        StrataJobKind::SetConversationCache => "Switching saved conversations",
     }
 }
 

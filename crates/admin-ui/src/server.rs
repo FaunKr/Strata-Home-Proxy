@@ -116,6 +116,13 @@ pub trait Backend: Send + Sync + 'static {
     /// Starts the job that switches relay mode; why not if it cannot, never
     /// waking the PC.
     fn set_relay(&self, on: bool) -> BoxFuture<'static, Result<(), String>>;
+    /// Starts the job that switches saved conversations; why not if it
+    /// cannot, never waking the PC.
+    fn set_conversation_cache(
+        &self,
+        keep: bool,
+        delete_after_hours: u32,
+    ) -> BoxFuture<'static, Result<(), String>>;
     /// The optimization prompt for an installed model, never waking the PC;
     /// why not if there is none.
     fn optimization_prompt(&self, model: String) -> BoxFuture<'static, Result<String, String>>;

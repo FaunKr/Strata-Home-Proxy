@@ -96,6 +96,24 @@ if len(sys.argv) > 1:
         out["engine_error"] = str(e)
 print(json.dumps(out))
 "#;
+/// Prints, for the run config named as its argument, what its engine
+/// prints for `--help`, started as [`OPTIONS_SCRIPT`] starts it; one JSON
+/// line, read with [`read_engine_help`].
+const ENGINE_HELP_SCRIPT: &str = r#"# engine help
+import json, subprocess, sys
+from pathlib import Path
+out = {}
+try:
+    from strata_control import engine_component, tuning
+    cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+    exe = Path(engine_component.expand(cfg["exe"], cfg, full=False))
+    p = subprocess.run([*tuning.engine_command(exe), "--help"], capture_output=True,
+                       text=True, timeout=20, env=tuning.engine_env(exe))
+    out["engine_help"] = f"{p.stdout or ''}\n{p.stderr or ''}"
+except Exception as e:
+    out["engine_error"] = str(e)
+print(json.dumps(out))
+"#;
 /// Where `strata update` keeps the engines and newer Terminal files
 /// ("Control"), beside `install` with Strata's defaults.
 const COMPONENTS: &str = "components";
@@ -427,6 +445,23 @@ impl Terminal {
         CommandSpec {
             program: root.join("python").join("python.exe"),
             args,
+            dir: Some(root),
+            env: vec![self.install_env(), ("PYTHONNOUSERSITE".into(), "1".into())],
+            ..Default::default()
+        }
+    }
+
+    /// Prints the `--help` of the engine run config `config` starts; read
+    /// the output with [`read_engine_help`].
+    pub fn engine_help(&self, config: &Path) -> CommandSpec {
+        let root = self.root();
+        CommandSpec {
+            program: root.join("python").join("python.exe"),
+            args: vec![
+                "-c".to_string(),
+                ENGINE_HELP_SCRIPT.to_string(),
+                config.display().to_string(),
+            ],
             dir: Some(root),
             env: vec![self.install_env(), ("PYTHONNOUSERSITE".into(), "1".into())],
             ..Default::default()
@@ -876,6 +911,16 @@ pub fn read_options(output: &[String], version: &str) -> Option<StrataOptions> {
         switches: speed_switches(&answer["switches"]),
         documented: documented(answer["rdna2"].as_bool() == Some(true)),
     })
+}
+
+/// The engine's help that [`Terminal::engine_help`] printed; `None` without
+/// it. As in [`read_options`], it counts only with a flag in it.
+pub fn read_engine_help(output: &[String]) -> Option<String> {
+    let answer = json_answer(output)?;
+    text(&answer["engine_help"])
+        .map(str::trim)
+        .filter(|h| h.contains("--"))
+        .map(String::from)
 }
 
 fn speed_switches(switches: &Value) -> Vec<SpeedSwitch> {

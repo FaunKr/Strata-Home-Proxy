@@ -147,6 +147,9 @@ fn strata_report_splits_into_the_page_and_the_incoming_commits() {
         info.benchmarks[1].error.as_deref(),
         Some("Strata did not answer")
     );
+    let cache = info.conversation_cache.as_ref().unwrap();
+    assert!(cache.keep);
+    assert_eq!(cache.delete_after_hours, 72);
     // What the page gets has no incoming commits.
     assert!(serde_json::to_value(&info).unwrap().get("update").is_none());
 }

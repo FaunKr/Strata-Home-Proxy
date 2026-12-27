@@ -235,17 +235,27 @@ impl<'a> StrataProcess<'a> {
         agent.output.stopping();
     }
 
-    /// Ends Strata; while an expert profile learns, cleanly: Ctrl+Break
-    /// first, so the engine saves what it learned, and a hard end only when
-    /// Strata has not ended within `clean_stop_secs` or the signal could
-    /// not be sent. As [`stop`](Self::stop), with its error when ending
-    /// Strata failed.
+    /// Ends Strata; while an expert profile learns or conversations are
+    /// kept across restarts, cleanly: Ctrl+Break first, so the engine saves
+    /// what it learned and the conversations it has not written yet, and a
+    /// hard end only when Strata has not ended within `clean_stop_secs` or
+    /// the signal could not be sent. As [`stop`](Self::stop), with its
+    /// error when ending Strata failed.
     pub async fn stop_cleanly(&self) -> Result<bool, String> {
         let agent = self.agent;
-        if !agent.expert.any_learning() || !agent.output.reading() {
+        let learning = agent.expert.any_learning();
+        let keeping = agent.managed().conversations().keep;
+        if !(learning || keeping) || !agent.output.reading() {
             return self.stop_checked().await;
         }
-        tracing::info!("Stopping Strata cleanly, so the engine saves the expert profile it learns");
+        tracing::info!(
+            "Stopping Strata cleanly, so the engine saves {}",
+            match (learning, keeping) {
+                (true, true) => "the expert profile it learns and the conversations it keeps",
+                (true, false) => "the expert profile it learns",
+                _ => "the conversations it keeps",
+            }
+        );
         if let Err(e) = agent.platform().break_strata() {
             tracing::warn!("Ctrl+Break not sent to Strata: {e:#}");
             return self.stop_checked().await;
@@ -328,7 +338,7 @@ impl<'a> StrataProcess<'a> {
         if self.agent.jobs.running() {
             return;
         }
-        if self.stop_checked().await.is_err() {
+        if self.stop_cleanly().await.is_err() {
             return;
         }
         tokio::time::sleep(self.agent.cfg.stop_settle()).await;

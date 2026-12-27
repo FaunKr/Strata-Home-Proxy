@@ -390,6 +390,13 @@ impl FakePc {
         *self.expert_learning.lock().unwrap() = None;
     }
 
+    /// The Strata report gives these saved conversations.
+    pub fn set_conversation_cache(&self, cache: ConversationCache) {
+        let mut info = self.strata_info.lock().unwrap();
+        let report = info.as_mut().expect("no Strata report");
+        report.info.conversation_cache = Some(cache);
+    }
+
     /// The Strata report gives `model` these expert profiles.
     pub fn set_expert_profiles(&self, model: &str, profiles: ExpertProfiles) {
         let mut info = self.strata_info.lock().unwrap();
@@ -964,6 +971,7 @@ pub fn strata_info(installed: bool) -> StrataReport {
         benchmarks: vec![],
         job: None,
         options: None,
+        conversation_cache: None,
     };
     StrataReport { info, update: None }
 }

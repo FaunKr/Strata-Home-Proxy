@@ -84,6 +84,9 @@ pub struct Config {
     /// before it ends Strata hard.
     #[serde(default = "default_clean_stop")]
     pub clean_stop_secs: u64,
+    /// Seconds between two runs of the cleanup of saved conversations.
+    #[serde(default = "default_conversation_cleanup")]
+    pub conversation_cleanup_secs: u64,
     /// Folder for the gaming flag and the log; next to the program by default.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
@@ -159,6 +162,9 @@ fn default_restart_given_up() -> u64 {
 fn default_clean_stop() -> u64 {
     60
 }
+fn default_conversation_cleanup() -> u64 {
+    3600
+}
 fn default_update_stop_wait() -> u64 {
     10
 }
@@ -225,6 +231,10 @@ impl Config {
 
     pub fn clean_stop(&self) -> Duration {
         Duration::from_secs(self.clean_stop_secs)
+    }
+
+    pub fn conversation_cleanup(&self) -> Duration {
+        Duration::from_secs(self.conversation_cleanup_secs.max(1))
     }
 
     pub fn update_stop_wait(&self) -> Duration {

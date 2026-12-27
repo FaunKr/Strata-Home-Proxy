@@ -133,6 +133,8 @@ pub struct Agent {
     pub(crate) engine_roots: Mutex<HashMap<Option<String>, std::path::PathBuf>>,
     /// Which expert profile of each model learns.
     pub(crate) expert: crate::expert::Expert,
+    /// Which engines keep saved conversations.
+    pub(crate) conversations: crate::conversations::Engines,
 }
 
 struct Watchdog {
@@ -175,6 +177,7 @@ impl Agent {
         let jobs = Jobs::load(&cfg.state_dir());
         let output = Arc::new(StrataOutput::new(cfg.state_dir()));
         let expert = crate::expert::Expert::load(&cfg.state_dir());
+        let conversations = crate::conversations::Engines::load(&cfg.state_dir());
         Arc::new(Self {
             cfg,
             platform,
@@ -205,6 +208,7 @@ impl Agent {
             machine: Mutex::new(None),
             engine_roots: Mutex::new(HashMap::new()),
             expert,
+            conversations,
         })
     }
 
@@ -505,7 +509,7 @@ impl Agent {
             if self.jobs.cancel() {
                 tracing::info!("Gaming mode on: Strata job cancelled");
             }
-            match self.strata().stop_checked().await {
+            match self.strata().stop_cleanly().await {
                 Ok(_) => self.gaming_stop_failed.store(false, Ordering::SeqCst),
                 Err(e) => {
                     tracing::warn!("Gaming mode on, Strata stays running: {e}");
@@ -588,7 +592,7 @@ impl Agent {
     /// Runs before standby; ends Strata when `fresh_strata_after_standby` is set.
     async fn before_standby(&self) {
         if self.cfg.fresh_strata_after_standby {
-            let failed = match self.strata().stop_checked().await {
+            let failed = match self.strata().stop_cleanly().await {
                 Ok(_) => false,
                 Err(e) => {
                     tracing::warn!("Strata stays running into standby: {e}");

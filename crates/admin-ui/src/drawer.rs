@@ -117,7 +117,18 @@ impl DrawerState {
             let Some(window) = web_sys::window() else {
                 return Self { open };
             };
-            open.set(current_group());
+            // The fragment opens the drawer only after the hydration pass:
+            // the server never sees a fragment, so it rendered the drawer
+            // closed, and a signal set here would render the open drawer
+            // where the page stands — which tachys reads as a mismatch and
+            // panics over. One tick later the same read updates the page
+            // the ordinary way.
+            let opener = Closure::once(move || open.set(current_group()));
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                opener.as_ref().unchecked_ref(),
+                0,
+            );
+            opener.forget();
             // The closures are not Send; SendWrapper lets the cleanup own them.
             let hash_changed = send_wrapper::SendWrapper::new(Closure::wrap(Box::new(move || {
                 // The back/forward buttons and fragment links land here; a

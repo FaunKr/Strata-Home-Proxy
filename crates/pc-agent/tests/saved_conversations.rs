@@ -42,7 +42,7 @@ fn installed(s: &Setup) -> SetupLeaves {
             ..FakeCommand::default()
         },
     );
-    engine_help(s, true);
+    engine_keeps(s, true);
     leaves
 }
 
@@ -52,18 +52,13 @@ fn config(gguf: &str) -> Value {
         "port": 8080, "api_key": "key-0123456789abcdef"})
 }
 
-/// What the engine prints for `--help`: with the option, or an engine of
-/// before it.
-fn engine_help(s: &Setup, takes: bool) {
-    let help = if takes {
-        "usage: strata [options]\n  --conversation-spill-persist  keep the SSD tier\n  --max-context N"
-    } else {
-        "usage: strata [options]\n  --max-context N"
-    };
+/// Whether the engine program holds the option, as the service's script
+/// prints it: an engine of before it, or an Inkling engine, does not.
+fn engine_keeps(s: &Setup, takes: bool) {
     s.fake.command(
-        "python engine help",
+        "python engine keeps conversations",
         FakeCommand {
-            lines: vec![json!({ "engine_help": help }).to_string()],
+            lines: vec![json!({ "keeps_conversations": takes }).to_string()],
             ..FakeCommand::default()
         },
     );
@@ -159,23 +154,24 @@ async fn keep_on_writes_both_options_into_args_and_args_written() {
 async fn keep_on_leaves_a_model_whose_engine_lacks_the_option_unchanged() {
     let s = setup("conv-old-engine").await;
     installed(&s);
-    engine_help(&s, false);
+    engine_keeps(&s, false);
     keep_on(&s).await;
     let cfg = run_config(&s, "coder-iq1_m");
     assert_eq!(cfg["args"], json!(["--native", "b.gguf"]), "{cfg}");
 }
 
 #[tokio::test]
-async fn keep_on_gives_the_options_once_the_engine_help_is_read() {
-    let s = setup("conv-help-later").await;
+async fn keep_on_gives_the_options_once_the_engine_program_is_checked() {
+    let s = setup("conv-check-later").await;
     installed(&s);
-    s.fake.command("python engine help", FakeCommand::default());
+    s.fake
+        .command("python engine keeps conversations", FakeCommand::default());
     keep_on(&s).await;
     assert_eq!(
         run_config(&s, "coder-iq1_m")["args"],
         json!(["--native", "b.gguf"])
     );
-    engine_help(&s, true);
+    engine_keeps(&s, true);
     let done = job(&s, keep(true, 24)).await;
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(
@@ -292,6 +288,28 @@ async fn service_start_while_keep_is_on_writes_missing_options() {
     keep_on(&s).await;
     // Written by hand while the service was down.
     leaves.config("coder-iq1_m", config("b.gguf"));
+    strata_pc_agent::strata::manage_configs_at_start(&s.restarted())
+        .await
+        .await;
+    assert_eq!(
+        run_config(&s, "coder-iq1_m")["args"],
+        with_options(&s, "b.gguf")
+    );
+}
+
+#[tokio::test]
+async fn engines_known_from_the_help_are_checked_again_in_the_program_file() {
+    let s = setup("conv-help-records").await;
+    installed(&s);
+    engine_keeps(&s, false);
+    keep_on(&s).await;
+    // What PC service 1.8.0 kept: every engine "does not keep", from a help
+    // that never lists the option.
+    let path = s.agent.cfg.state_dir().join("conversation-engines.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    kept.as_object_mut().unwrap().remove("in_program");
+    std::fs::write(&path, kept.to_string()).unwrap();
+    engine_keeps(&s, true);
     strata_pc_agent::strata::manage_configs_at_start(&s.restarted())
         .await
         .await;

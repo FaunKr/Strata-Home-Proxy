@@ -877,14 +877,16 @@ Strata* stays a hard kill.
 
 **Saved conversations:** while *Keep conversations across restarts*
 (`set_conversation_cache`) is on, the run config of every model whose
-engine names `--conversation-spill-persist` in its `--help` gets
+engine program holds the text `--conversation-spill-persist` gets
 `--conversation-spill-persist --conversation-spill-dir
 <strata_data_dir>\conversation-spill` at the end of `args`, and
 `args_written` the same, so setup does not move them into `user_args`. The
-service reads the help once per Terminal build and engine (`exe`), with the
-Terminal's Python as Strata's tuner starts the engine, and keeps the answer
-in `conversation-engines.json` in its state folder; a model whose engine's
-help is not read yet stays as it is until a later job or start reads it. It
+engine reads the option without listing it in its `--help`, so the service
+looks in the program file (`exe`, resolved as Strata's tuner resolves it,
+with the Terminal's Python) once per Terminal build and engine, and keeps
+the answer in `conversation-engines.json` in its state folder; answers
+1.8.0 took from the help are dropped. A model whose engine program could
+not be checked stays as it is until a later job or start checks it. It
 writes the options at its start and after every job that brings the run
 configs to what it keeps (`install`, `add_model`, `update`, `set_pictures`,
 `repair_run_configs` and the others), and takes them out of `args` and

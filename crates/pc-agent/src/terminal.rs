@@ -96,20 +96,20 @@ if len(sys.argv) > 1:
         out["engine_error"] = str(e)
 print(json.dumps(out))
 "#;
-/// Prints, for the run config named as its argument, what its engine
-/// prints for `--help`, started as [`OPTIONS_SCRIPT`] starts it; one JSON
-/// line, read with [`read_engine_help`].
-const ENGINE_HELP_SCRIPT: &str = r#"# engine help
-import json, subprocess, sys
+/// Prints, for the run config named as its argument, whether its engine
+/// program holds the text `--conversation-spill-persist`: the engine reads
+/// the option without listing it in its `--help`. One JSON line, read with
+/// [`read_engine_keeps`].
+const ENGINE_KEEPS_SCRIPT: &str = r#"# engine keeps conversations
+import json, mmap, sys
 from pathlib import Path
 out = {}
 try:
-    from strata_control import engine_component, tuning
+    from strata_control import engine_component
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
     exe = Path(engine_component.expand(cfg["exe"], cfg, full=False))
-    p = subprocess.run([*tuning.engine_command(exe), "--help"], capture_output=True,
-                       text=True, timeout=20, env=tuning.engine_env(exe))
-    out["engine_help"] = f"{p.stdout or ''}\n{p.stderr or ''}"
+    with open(exe, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        out["keeps_conversations"] = m.find(b"--conversation-spill-persist") >= 0
 except Exception as e:
     out["engine_error"] = str(e)
 print(json.dumps(out))
@@ -451,15 +451,16 @@ impl Terminal {
         }
     }
 
-    /// Prints the `--help` of the engine run config `config` starts; read
-    /// the output with [`read_engine_help`].
-    pub fn engine_help(&self, config: &Path) -> CommandSpec {
+    /// Prints whether the engine run config `config` starts takes
+    /// `--conversation-spill-persist`; read the output with
+    /// [`read_engine_keeps`].
+    pub fn engine_keeps(&self, config: &Path) -> CommandSpec {
         let root = self.root();
         CommandSpec {
             program: root.join("python").join("python.exe"),
             args: vec![
                 "-c".to_string(),
-                ENGINE_HELP_SCRIPT.to_string(),
+                ENGINE_KEEPS_SCRIPT.to_string(),
                 config.display().to_string(),
             ],
             dir: Some(root),
@@ -913,14 +914,11 @@ pub fn read_options(output: &[String], version: &str) -> Option<StrataOptions> {
     })
 }
 
-/// The engine's help that [`Terminal::engine_help`] printed; `None` without
-/// it. As in [`read_options`], it counts only with a flag in it.
-pub fn read_engine_help(output: &[String]) -> Option<String> {
-    let answer = json_answer(output)?;
-    text(&answer["engine_help"])
-        .map(str::trim)
-        .filter(|h| h.contains("--"))
-        .map(String::from)
+/// Whether the engine takes `--conversation-spill-persist`, as
+/// [`Terminal::engine_keeps`] printed it; `None` when its program could not
+/// be read.
+pub fn read_engine_keeps(output: &[String]) -> Option<bool> {
+    json_answer(output)?["keeps_conversations"].as_bool()
 }
 
 fn speed_switches(switches: &Value) -> Vec<SpeedSwitch> {
@@ -1196,6 +1194,25 @@ mod tests {
 
     fn output(text: &str) -> Vec<String> {
         text.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn engine_keeps_reads_an_engine_that_holds_the_option() {
+        let out = lines(&[r#"{"keeps_conversations": true}"#]);
+        assert_eq!(read_engine_keeps(&out), Some(true), "{out:?}");
+    }
+
+    #[test]
+    fn engine_keeps_reads_an_engine_without_the_option() {
+        let out = lines(&[r#"{"keeps_conversations": false}"#]);
+        assert_eq!(read_engine_keeps(&out), Some(false), "{out:?}");
+    }
+
+    #[test]
+    fn engine_keeps_is_unknown_when_the_program_could_not_be_read() {
+        let out =
+            lines(&[r#"{"engine_error": "[Errno 2] No such file or directory: 'strata.exe'"}"#]);
+        assert_eq!(read_engine_keeps(&out), None, "{out:?}");
     }
 
     // The answers as `run` in strata_cli/update_cmd.py prints them (Strata

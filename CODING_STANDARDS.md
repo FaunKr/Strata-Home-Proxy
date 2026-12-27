@@ -110,8 +110,8 @@ Questions already decided: `docs/adr/`.
 - **A fake Strata answer that a feature turns on cites where Strata makes it.**
   When a test fakes what Strata or its engine prints (a `--help`, a script's
   line) and the feature decides by it, a comment names the Strata source that
-  prints it, as found there. The engine's `usage()` lists only some options
-  (`--conversation-spill-persist` is read in `main` without one), so a help
+  prints it, with the text copied from it. The engine's `usage()` lists only some options
+  (`--conversation-spill-persist` is read in `engine_main` without one), so a help
   written to fit the feature lets every test pass while no PC matches it.
 - **When a field becomes optional, the review goes through every reader.** Whoever
   assumed a value so far needs a path for "missing" that fits the

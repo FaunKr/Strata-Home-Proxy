@@ -322,12 +322,8 @@ fn Bar(day: HistoryDay, named: bool) -> impl IntoView {
         eur(saved_eur),
         from.word(),
     );
-    // "18 Oct" from a day's "Sun 18 Oct": the weekday does not fit under a
-    // bar. A week ("12 Oct") and a month ("Oct 2026") stay as they are.
-    let label = match day.label.split(' ').collect::<Vec<_>>()[..] {
-        [_, date, month] => format!("{date} {month}"),
-        _ => day.label.clone(),
-    };
+    // The label is the bar's ISO date already ("2026-10-18", "2026-10"); it
+    // wraps under a thin bar rather than widening it.
     view! {
         <div class="bar">
             <div class="bar-column" title=title>
@@ -337,7 +333,7 @@ fn Bar(day: HistoryDay, named: bool) -> impl IntoView {
                 <div class="seg seg-unknown" style:height=share(day.unknown_h)></div>
             </div>
             {named
-                .then(|| view! { <span class="day-label mono">{label}</span> })}
+                .then(|| view! { <span class="day-label mono">{day.label}</span> })}
         </div>
     }
 }

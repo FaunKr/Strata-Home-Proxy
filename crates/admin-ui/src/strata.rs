@@ -719,7 +719,6 @@ pub fn ModelsTab() -> impl IntoView {
                 Some(info) => {
                     let energy = page.energy;
                     let counts = page.expert_counts;
-                    let history = page.benchmarks;
                     let saved = info.conversation_cache.clone().map(|cache| {
                         let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
                         let active = info.models.iter().any(|m| m.active);
@@ -736,7 +735,7 @@ pub fn ModelsTab() -> impl IntoView {
                     view! {
                         <Models info=info.clone() energy counts actions blocked />
                         {saved}
-                        <Benchmarks info history actions blocked />
+                        <BenchmarkRun actions blocked />
                     }
                     .into_any()
                 }
@@ -744,6 +743,49 @@ pub fn ModelsTab() -> impl IntoView {
         })}
         <CodeBenchCard suite=CodeBenchSuite::Code />
         <CodeBenchCard suite=CodeBenchSuite::Extended />
+    }
+}
+
+/// The Benchmarks page (`/admin/benchmarks`): the speed benchmark's table
+/// with the buttons that run one or compare them all. The Models page keeps
+/// the run action, whose results land here.
+#[component]
+pub fn BenchmarksTab() -> impl IntoView {
+    with_page(|area, page| {
+        let blocked = area.blocked(&page);
+        let actions = area.actions;
+        match page.info {
+            None => ().into_any(),
+            Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
+            Some(info) => {
+                view! { <Benchmarks info history=page.benchmarks actions blocked /> }.into_any()
+            }
+        }
+    })
+}
+
+/// The Models page's own benchmark action: it measures the active model.
+/// The results table and the comparison live on the Benchmarks page.
+#[component]
+fn BenchmarkRun(actions: Actions, blocked: Signal<bool>) -> impl IntoView {
+    view! {
+        <section class="card">
+            <h2>"Benchmark"</h2>
+            <p class="muted small">
+                "Run benchmark measures the active model; requests wait while it runs. The table of results lives on the "
+                <a href="/admin/benchmarks">"Benchmarks page"</a> "."
+            </p>
+            <div class="actions">
+                <button
+                    type="button"
+                    class="secondary"
+                    disabled=move || blocked.get()
+                    on:click=move |_| actions.job(StrataJobKind::Benchmark)
+                >
+                    "Run benchmark"
+                </button>
+            </div>
+        </section>
     }
 }
 

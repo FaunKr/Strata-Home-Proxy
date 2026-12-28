@@ -2,14 +2,14 @@
 //! settings, an accordion of groups. A group unfolds on its head; at most one
 //! is open, so at most one Strata provider is alive and its page is fetched
 //! only for the group on screen. Groups are addressable by fragment
-//! (`/admin#access`), so a link from anywhere lands on its group. Models and
-//! the PC are not settings of the proxy; they are pages of their own
-//! (`/admin/strata` and `/admin/pc`) and are not in here.
+//! (`/admin#connection`), so a link from anywhere lands on its group. Models,
+//! Benchmarks, the PC and Access are not settings of the proxy; they are
+//! pages of their own (`/admin/strata`, `/admin/benchmarks`, `/admin/pc` and
+//! `/admin/access`) and are not in here.
 
 use leptos::prelude::*;
 
 use crate::{
-    access::AccessPage,
     icons::Icon,
     settings::SystemPage,
     strata::{ConnectionTab, StrataProvider, VersionTab},
@@ -19,24 +19,17 @@ use crate::{
 /// A group of settings in the drawer. The order is the order in the drawer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group {
-    Access,
     Connection,
     Transport,
     System,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
-        Self::Access,
-        Self::Connection,
-        Self::Transport,
-        Self::System,
-    ];
+    pub const ALL: [Group; 3] = [Self::Connection, Self::Transport, Self::System];
 
     /// The fragment that addresses this group in the URL.
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Access => "access",
             Self::Connection => "connection",
             Self::Transport => "transport",
             Self::System => "system",
@@ -50,7 +43,6 @@ impl Group {
 
     fn icon(self) -> Icon {
         match self {
-            Self::Access => Icon::KeyRound,
             Self::Connection => Icon::Wifi,
             Self::Transport => Icon::Shield,
             Self::System => Icon::Sliders,
@@ -59,7 +51,6 @@ impl Group {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Access => "Access",
             Self::Connection => "Connection",
             Self::Transport => "Transport",
             Self::System => "System",
@@ -69,7 +60,6 @@ impl Group {
     /// The group's body, mounted only while the group is open.
     fn body(self) -> AnyView {
         match self {
-            Self::Access => view! { <AccessPage /> }.into_any(),
             Self::Connection => {
                 view! { <StrataProvider><VersionTab /><ConnectionTab /></StrataProvider> }
                     .into_any()
@@ -97,7 +87,7 @@ impl Default for DrawerState {
 
 impl DrawerState {
     /// The drawer's state, hydrated from the URL's fragment: a page loaded
-    /// with `#access` shows the Access group at once.
+    /// with `#connection` shows the Connection group at once.
     pub fn new() -> Self {
         let open = RwSignal::new(false);
         let expanded = RwSignal::new(None);

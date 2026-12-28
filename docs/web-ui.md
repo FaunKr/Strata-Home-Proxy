@@ -2,11 +2,11 @@
 
 The web UI is at `http://<NAS-IP>:8080/admin/`, on the same port as the API.
 Looking at it never wakes the PC and never keeps it awake; only buttons such as
-*Wake PC* do. The sidebar holds the live pages *Overview*, *Requests*,
-*Output* and *History* under a *Live* band, and the *Models* page under a
-*Strata* band; the settings sit in a drawer with the groups *Access*,
-*Connection*, *Transport* and *System*. Two badges at the top
-show the state of the PC and of Strata live.
+*Wake PC* do. The sidebar holds every page but the settings: the live pages
+*Overview*, *Requests*, *Models*, *Benchmarks*, *Output* and *History* under a
+*Live* band, and *PC* and *Access* under a *Management* band; the settings sit
+in a drawer with the groups *Connection*, *Transport* and *System*. Two badges
+at the top show the state of the PC and of Strata live.
 
 ## Login
 
@@ -77,18 +77,20 @@ Every button press ends up in the history as "from the web UI".
   recommendation for this PC preselected; *Load model* downloads one and
   starts Strata with it.
 - **Output:** what Strata prints.
-- **Benchmarks** (on the *Models* page):
+- **Benchmarks** (its own page):
   - *Run benchmark* measures the active model, *Compare models* each
     installed one in turn (about 10 min each, requests wait that long) and
     then activates the previously active one again. The list shows decode and
     prompt tokens/s per model, with the context, speed projection and Strata
-    version it was measured with, the fastest first, with *Make active*.
-  - The **code benchmark**: the active model solves three Python tasks and one
-    repo task, a real feature of this repo in Rust, with opencode in the
-    container `code-bench` next to the proxy (`CODE_BENCH_URL`
-    points to it). Hidden tests grade the result; shown are tests, time,
-    steps, tokens and tokens/s per task, expandable with code and test output.
-    Details: [code benchmark](../tools/code-bench/README.md).
+    version it was measured with, the fastest first, with *Make active*. The
+    *Models* page links here and keeps a *Run benchmark* action for the
+    active model.
+  - The **code benchmark** (on the *Models* page): the active model solves
+    three Python tasks and one repo task, a real feature of this repo in
+    Rust, with opencode in the container `code-bench` next to the proxy
+    (`CODE_BENCH_URL` points to it). Hidden tests grade the result; shown are
+    tests, time, steps, tokens and tokens/s per task, expandable with code and
+    test output. Details: [code benchmark](../tools/code-bench/README.md).
   - The **extended code benchmark** next to it: the same model solves heavier
     tasks, two Rust bug fixes, a Python bug fix and a TypeScript feature in
     existing repositories, and four projects built from written specs (a

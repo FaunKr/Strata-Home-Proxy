@@ -6,7 +6,7 @@ const fs = require('fs');
 const { chromium } = require('playwright');
 
 const base = process.env.BASE;
-const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/admin/strata/output',
+const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/admin/benchmarks', '/admin/strata/output',
   '/admin/strata/version', '/admin/strata/connection', '/admin/strata/requests', '/admin/strata/transport', '/admin/access',
   '/admin/system'];
 // Texts an area must show, as innerText gives them: with CSS text-transform
@@ -17,9 +17,13 @@ const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/ad
 const expected = {
   '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh', 'PC service and updates'],
   // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM. The
-  // benchmarks from scripts/fake-pc.js, the code benchmarks from
-  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
-  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load'],
+  // speed benchmarks from scripts/ui-check-speed-benchmarks.json show on the
+  // benchmarks page (#519), the code benchmarks from
+  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json
+  // on the models page.
+  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Benchmarks page'],
+  // The benchmarks page: the speed table, its comparison and the run action.
+  '/admin/benchmarks': ['Each model\'s latest benchmark result', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', 'Run benchmark', 'No result'],
   // The program and changelog from scripts/ui-check.sh.
   '/admin/pc': ['The PC service, and how the proxy wakes your PC and lets it sleep.', 'Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
@@ -609,15 +613,17 @@ async function optimizationPrompt(page, errors, name) {
   return issue ? 1 : 0;
 }
 
-// Opens a model's earlier speed benchmark runs and the settings of one, then
-// a code benchmark run's tasks and a model's earlier code benchmark runs,
-// and asks to delete a run and a removed model's runs. Returns the number of findings.
+// Opens a model's earlier speed benchmark runs and the settings of one on the
+// benchmarks page, then a code benchmark run's tasks and a model's earlier code
+// benchmark runs on the models page, and asks to delete a run and a removed
+// model's runs. Returns the number of findings.
 async function benchHistory(page, errors, name) {
   const wait = { timeout: 15000 };
   errors.length = 0;
   let issue = null;
   try {
-    await nav(page, base + '/admin/strata');
+    // The speed table lives on the benchmarks page (#519).
+    await nav(page, base + '/admin/benchmarks');
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /^▸ IQ3_XXS/ }).click(wait);
     const earlier = page.locator('tr.bench-earlier');
@@ -628,7 +634,23 @@ async function benchHistory(page, errors, name) {
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_speed-history.jpg`, type: 'jpeg', quality: 60, fullPage: true });
     }
-    // The code table: a model's details show its tasks.
+    // Deleting asks first; cancelled, the runs stay for the steps after.
+    const dialog = page.locator('dialog[open]');
+    await earlier.first().getByRole('button', { name: /^Delete run of IQ3_XXS/ }).click(wait);
+    await dialog.getByText('Delete the run of IQ3_XXS from').waitFor(wait);
+    if (process.env.SHOTS === '1') {
+      await page.screenshot({ path: `${process.env.OUT}/${name}_delete-run.jpg`, type: 'jpeg', quality: 60 });
+    }
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'detached', ...wait });
+    await page.locator('tr.bench-head').filter({ hasText: 'gyro-Gyro-S' })
+      .getByRole('button', { name: 'Delete all runs' }).click(wait);
+    await dialog.getByText('Delete all runs of gyro-Gyro-S?').waitFor(wait);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'detached', ...wait });
+    // The code table lives on the models page: a model's details show its tasks.
+    await nav(page, base + '/admin/strata');
+    await page.waitForTimeout(1500);
     const code = page.locator('tr.bench-head').filter({ hasText: '24/33' });
     await code.getByRole('button', { name: 'Details' }).click(wait);
     await page.getByText('Broken: 1 earlier test fails now').waitFor(wait);
@@ -692,20 +714,6 @@ async function benchHistory(page, errors, name) {
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (overflow > 0) throw new Error(`scrolls sideways by ${overflow}px`);
-    // Deleting asks first; cancelled, the runs stay for the steps after.
-    const dialog = page.locator('dialog[open]');
-    await earlier.first().getByRole('button', { name: /^Delete run of IQ3_XXS/ }).click(wait);
-    await dialog.getByText('Delete the run of IQ3_XXS from').waitFor(wait);
-    if (process.env.SHOTS === '1') {
-      await page.screenshot({ path: `${process.env.OUT}/${name}_delete-run.jpg`, type: 'jpeg', quality: 60 });
-    }
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await dialog.waitFor({ state: 'detached', ...wait });
-    await page.locator('tr.bench-head').filter({ hasText: 'gyro-Gyro-S' })
-      .getByRole('button', { name: 'Delete all runs' }).click(wait);
-    await dialog.getByText('Delete all runs of gyro-Gyro-S?').waitFor(wait);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await dialog.waitFor({ state: 'detached', ...wait });
   } catch (e) {
     issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
   }
@@ -1200,8 +1208,8 @@ async function pageFits(page, errors, name) {
 // The settings drawer: opens from the sidebar's foot with every group folded,
 // and is as wide as the viewport allows — wide enough that the settings'
 // widest table shows whole instead of cut at the panel edge (#506). It holds
-// the proxy's own settings only — Access, Connection, Transport and System;
-// Models and the PC are pages of their own now (#511). One group unfolds at a
+// the proxy's own settings only — Connection, Transport and System; every
+// other page is a page of its own now (#511, #519). One group unfolds at a
 // time: a head expands itself and folds the others, and the head of the open
 // group folds it again while the drawer stands. Nothing of the open group
 // sits past the panel's edge outside a table's own scroll box. Returns the
@@ -1222,7 +1230,7 @@ async function settingsDrawer(page, errors, name) {
     const want = Math.min(1000, vw);
     if (Math.abs(width - want) > 1) throw new Error(`the drawer is ${width}px wide, not the ${want}px the widest table needs`);
     const groups = (await page.locator('.dghead b').allTextContents()).map(t => t.trim().toLowerCase());
-    const wantGroups = ['access', 'connection', 'transport', 'system'];
+    const wantGroups = ['connection', 'transport', 'system'];
     if (groups.join(',') !== wantGroups.join(',')) {
       throw new Error(`the drawer's groups are ${groups.join(', ')}, not ${wantGroups.join(', ')}`);
     }
@@ -1257,8 +1265,8 @@ async function settingsDrawer(page, errors, name) {
       if (past.out.length) throw new Error(`content sits past the panel edge outside a table: ${past.out.join(', ')}`);
     }
     // The open group's own head folds it again; the drawer stands, folded.
-    await head(3).click(wait);
-    if ((await expanded(3)) !== 'false') throw new Error('the open group did not fold on its own head');
+    await head(2).click(wait);
+    if ((await expanded(2)) !== 'false') throw new Error('the open group did not fold on its own head');
     if ((await page.locator('.dgroup.open').count()) !== 0) throw new Error('a group stayed open after folding it');
     await drawer.waitFor(wait);
     await page.locator('.dclose').click(wait);
@@ -1286,7 +1294,7 @@ async function movedPages(page, errors, name) {
   try {
     await nav(page, base + '/admin');
     const fragments = await page.evaluate(() =>
-      [...document.querySelectorAll('a[href*="#models"], a[href*="#pc"]')]
+      [...document.querySelectorAll('a[href*="#models"], a[href*="#pc"], a[href*="#access"]')]
         .map(a => a.getAttribute('href')));
     if (fragments.length) throw new Error(`links still point at the moved fragments: ${fragments.join(', ')}`);
     await page.locator('a.hero-link', { hasText: 'PC service and updates' }).click(wait);
@@ -1308,13 +1316,26 @@ async function movedPages(page, errors, name) {
   return issue ? 1 : 0;
 }
 
-// The left bar's second band (#517): the models page under a "Strata" band,
-// below the live views, one click from anywhere. The phone's bottom bar hides
-// the bands and keeps the buttons, so there only the item is checked.
-async function sidebarModels(page, errors, name) {
+// The left bar carries every page of the proxy but the settings (#519): the
+// two bands and the eight items in order, visible and labelled on every page,
+// each item clickable from every page and landing on its route, and the
+// collapsed rail showing every icon. The phone's bottom bar hides the bands
+// and keeps the buttons, so there the items are clicked once. The drawer holds
+// the settings groups only; the settings drawer's check names them.
+async function sidebarNav(page, errors, name) {
   const wait = { timeout: 15000 };
   errors.length = 0;
   let issue = null;
+  const items = [
+    ['/admin', 'Overview'],
+    ['/admin/requests', 'Requests'],
+    ['/admin/strata', 'Models'],
+    ['/admin/benchmarks', 'Benchmarks'],
+    ['/admin/output', 'Output'],
+    ['/admin/history', 'History'],
+    ['/admin/pc', 'PC'],
+    ['/admin/access', 'Access'],
+  ];
   try {
     await nav(page, base + '/admin');
     const bands = page.locator('.sidebar .band');
@@ -1324,22 +1345,54 @@ async function sidebarModels(page, errors, name) {
     }
     if (name === 'phone') {
       if (shown.length) throw new Error(`the phone's bottom bar shows a band: ${shown.join(', ')}`);
-    } else if (shown.join(', ') !== 'LIVE, STRATA') {
+    } else if (shown.join(', ') !== 'LIVE, MANAGEMENT') {
       throw new Error(`the sidebar's bands read: ${shown.join(', ')}`);
     }
-    const item = page.locator('.sidebar a.navbtn[href="/admin/strata"]');
-    await item.waitFor(wait);
-    if (!(await item.isVisible())) throw new Error('the Models item is not visible');
-    const label = (await item.innerText()).trim();
-    if (label !== 'Models') throw new Error(`the Models item reads "${label}"`);
-    await item.click(wait);
-    await page.waitForURL('**/admin/strata', wait);
-    await page.locator('.page-head h1', { hasText: 'Models' }).waitFor(wait);
+    // Every item is visible and labelled, in the order of the bands.
+    const navItems = page.locator('.sidebar a.navbtn');
+    if (await navItems.count() !== items.length) {
+      throw new Error(`the sidebar shows ${await navItems.count()} items, not ${items.length}`);
+    }
+    for (const [href, label] of items) {
+      const item = page.locator(`.sidebar a.navbtn[href="${href}"]`);
+      await item.waitFor(wait);
+      if (!(await item.isVisible())) throw new Error(`the ${label} item is not visible`);
+      const text = (await item.innerText()).trim();
+      if (text !== label) throw new Error(`the ${label} item reads "${text}"`);
+    }
+    // Every item is clickable and lands on its route: from the overview, and
+    // on the desk view from every page of the bar.
+    const land = async href => {
+      await page.locator(`.sidebar a.navbtn[href="${href}"]`).click(wait);
+      await page.waitForURL(`**${href}`, wait);
+    };
+    if (name === 'desk') {
+      for (const [href] of items) {
+        await nav(page, base + href);
+        for (const [target] of items) await land(target);
+      }
+    } else {
+      await nav(page, base + '/admin');
+      for (const [href] of items) await land(href);
+    }
+    if (name !== 'phone') {
+      // The collapsed rail shows every icon.
+      await nav(page, base + '/admin');
+      await page.locator('.sidetoggle').click(wait);
+      const icons = page.locator('.sidebar a.navbtn svg');
+      if (await icons.count() !== items.length) {
+        throw new Error(`the rail shows ${await icons.count()} icons, not ${items.length}`);
+      }
+      for (let i = 0; i < items.length; i++) {
+        if (!(await icons.nth(i).isVisible())) throw new Error(`the rail hides the ${items[i][1]} icon`);
+      }
+      await page.locator('.sidetoggle').click(wait);
+    }
   } catch (e) {
     issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
-  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} sidebar models${issue ? '\n     ' + issue : ''}`);
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} sidebar nav${issue ? '\n     ' + issue : ''}`);
   return issue ? 1 : 0;
 }
 
@@ -1369,7 +1422,7 @@ async function sidebarModels(page, errors, name) {
     findings += await pageFits(page, errors, name);
     findings += await settingsDrawer(page, errors, name);
     findings += await movedPages(page, errors, name);
-    findings += await sidebarModels(page, errors, name);
+    findings += await sidebarNav(page, errors, name);
     // The wide views and the zoom case verify the layout only: the passes
     // below drive the product, and no width or zoom changes what they test.
     if (!layoutOnly) {

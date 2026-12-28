@@ -34,6 +34,7 @@ pub enum Icon {
     Copy,
     Grid,
     Activity,
+    Gauge,
     Terminal,
     History,
     Server,
@@ -108,6 +109,11 @@ pub fn Icon(icon: Icon, #[prop(default = 20)] size: u32) -> impl IntoView {
         .into_any(),
         Icon::Activity => view! {
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+        }
+        .into_any(),
+        Icon::Gauge => view! {
+            <path d="m12 14 4-4" />
+            <path d="M3.34 19a10 10 0 1 1 17.32 0" />
         }
         .into_any(),
         Icon::Terminal => view! {

@@ -1077,7 +1077,7 @@ async fn settings_now(state: &AppState, model: &str) -> Option<RunSettings> {
     info.map(|info| run_settings(&info, model, None))
 }
 
-pub async fn page(state: &AppState, suite: Suite) -> CodeBenchPage {
+pub async fn page(state: &AppState, suite: Suite, fresh: bool) -> CodeBenchPage {
     let problem = match state.cfg().code_bench_url.clone() {
         None => Some(NO_URL.to_string()),
         // While a run goes, `follow` asks the runner already.
@@ -1088,7 +1088,22 @@ pub async fn page(state: &AppState, suite: Suite) -> CodeBenchPage {
         run.at_text = clock::local_text(ended_or_started(&run));
         run
     };
-    let info = state.strata.last_info();
+    // The first render, and the render after a model job ended, read the
+    // PC service's report now, not the cached last one: `strata` page
+    // fetches keep the cache up mid-request, so two renders of one load
+    // can disagree and the client would hydrate a card against a stale
+    // copy. A progress poll keeps the report the page took over instead,
+    // so a long run does not make the PC service rescan its model store
+    // every few seconds. Falls back to the last report when the service
+    // is away.
+    let info = if fresh {
+        match state.agent().strata().await {
+            Some((info, _)) => Some(info),
+            None => state.strata.last_info(),
+        }
+    } else {
+        state.strata.last_info()
+    };
     let mut history = state.code_bench.history(suite, info.as_ref());
     for m in &mut history {
         m.runs = m.runs.drain(..).map(with_time).collect();

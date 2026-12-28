@@ -382,9 +382,13 @@ async fn shows_the_last_benchmark_with_its_local_time() {
             .is_empty(),
         "{v}"
     );
-    let html = b.page("/admin/strata/version").await;
-    assert!(html.contains("38.5 Token/s"), "{html}");
-    assert!(html.contains("Update available"), "{html}");
+    // The benchmark table lives on the models page now; the version page
+    // keeps the update's badge.
+    let models = b.page("/admin/strata").await;
+    let table = &models[models.find("<h2>Benchmark</h2>").unwrap()..];
+    assert!(table.contains("38.5 Token/s"), "{table}");
+    let version = b.page("/admin/strata/version").await;
+    assert!(version.contains("Update available"), "{version}");
 }
 
 #[tokio::test]
@@ -418,11 +422,14 @@ async fn shows_each_models_benchmark_fastest_first() {
     ];
     *s.pc.strata_info.lock().unwrap() = Some(report);
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/strata/version").await;
-    let coder = html.find("coder-IQ1_M").unwrap();
-    let qwen = html.find("38.5 tok/s").unwrap();
-    let swift = html.find("No result: Strata did not come up").unwrap();
-    assert!(coder < qwen && qwen < swift, "{html}");
+    let html = b.page("/admin/strata").await;
+    // The catalog above the table also names the models; the order asserted
+    // is the benchmark table's own.
+    let table = &html[html.find("<h2>Benchmark</h2>").unwrap()..];
+    let coder = table.find("coder-IQ1_M").unwrap();
+    let qwen = table.find("38.5 tok/s").unwrap();
+    let swift = table.find("No result: Strata did not come up").unwrap();
+    assert!(coder < qwen && qwen < swift, "{table}");
     // One column per figure.
     assert!(
         html.contains("<td>52 tok/s</td><td>–</td><td>32K</td><td>on</td>"),
@@ -434,7 +441,9 @@ async fn shows_each_models_benchmark_fastest_first() {
     );
     assert!(html.contains("Fastest"), "{html}");
     // The fastest, inactive model can be made active; the failed one not.
-    assert_eq!(html.matches("Make active").count(), 1, "{html}");
+    // The Installed models section above also has its own Make active
+    // buttons, so the count is read within the benchmark table.
+    assert_eq!(table.matches("Make active").count(), 1, "{table}");
     assert!(html.contains("Compare models"), "{html}");
 }
 
@@ -460,7 +469,7 @@ async fn on_the_terminal_bench_bat_results_are_marked_not_comparable() {
     ];
     *s.pc.strata_info.lock().unwrap() = Some(report);
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert_eq!(
         html.matches("BENCH.bat, not comparable").count(),
         1,
@@ -470,11 +479,13 @@ async fn on_the_terminal_bench_bat_results_are_marked_not_comparable() {
         html.contains("Results marked BENCH.bat came from the old Strata folder"),
         "{html}"
     );
-    // The faster old result is not the fastest.
-    let fastest = html.find("Fastest").unwrap();
+    // The faster old result is not the fastest. The catalog above the table
+    // also names the models, so the order is read within the table.
+    let table = &html[html.find("<h2>Benchmark</h2>").unwrap()..];
+    let fastest = table.find("Fastest").unwrap();
     assert!(
-        html[..fastest].rfind("IQ3_XXS") > html[..fastest].rfind("coder-IQ1_M"),
-        "{html}"
+        table[..fastest].rfind("IQ3_XXS") > table[..fastest].rfind("coder-IQ1_M"),
+        "{table}"
     );
 }
 
@@ -489,7 +500,7 @@ async fn a_strata_folder_from_source_shows_no_note() {
     }];
     *s.pc.strata_info.lock().unwrap() = Some(report);
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(!html.contains("not comparable"), "{html}");
 }
 
@@ -531,7 +542,7 @@ async fn each_address_serves_its_own_content() {
     for (path, content) in [
         ("/admin/strata", "Load another model"),
         ("/admin/output", "Strata output"),
-        ("/admin/strata/version", "Run benchmark"),
+        ("/admin/strata/version", "Update Strata"),
         (
             "/admin/strata/connection",
             "makes a new one at every start of Strata",
@@ -777,7 +788,7 @@ async fn a_running_job_shows_and_locks_the_buttons_in_every_tab() {
     let b = logged_in(&s.url).await;
     for (path, button) in [
         ("/admin/strata", "Make active"),
-        ("/admin/strata/version", "Run benchmark"),
+        ("/admin/strata/version", "Update Strata"),
     ] {
         let html = b.page(path).await;
         assert!(html.contains("40 %"), "{path}: {html}");

@@ -403,6 +403,10 @@ struct Area {
     page: Resource<Result<StrataPage, ServerFnError>>,
     actions: Actions,
     live: Live,
+    /// Counts the Strata jobs that ended. An install or a removal changed
+    /// which models are installed, so a card that counts them fetches the
+    /// model report again.
+    job_ended: RwSignal<u32>,
 }
 
 impl Area {
@@ -516,6 +520,7 @@ pub fn StrataProvider(children: Children) -> impl IntoView {
         page,
         actions,
         live,
+        job_ended,
     };
     provide_context(area);
     view! {
@@ -702,69 +707,68 @@ fn with_page<V: IntoView + 'static>(
 
 #[component]
 pub fn ModelsTab() -> impl IntoView {
-    with_page(|area, page| {
-        let blocked = area.blocked(&page);
-        let actions = area.actions;
-        match page.info {
-            None => ().into_any(),
-            Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
-            Some(info) => {
-                let energy = page.energy;
-                let counts = page.expert_counts;
-                let saved = info.conversation_cache.clone().map(|cache| {
-                    let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
-                    let active = info.models.iter().any(|m| m.active);
-                    view! {
-                        <SavedConversations
-                            cache
-                            installed
-                            active
-                            action=actions.conversations
-                            blocked
-                        />
-                    }
-                });
-                view! {
-                    <Models info energy counts actions blocked />
-                    {saved}
-                }
-                .into_any()
-            }
-        }
-    })
-}
-
-#[component]
-pub fn VersionTab() -> impl IntoView {
     // The code benchmark loads on its own, outside the page's Suspend: a
     // resource created inside it does not hydrate.
     view! {
         {with_page(|area, page| {
             let blocked = area.blocked(&page);
             let actions = area.actions;
-            let update = page.update;
-            let asleep = page.stale;
-            let history = page.benchmarks;
             match page.info {
-                None => update
-                    .map(|update| {
-                        view! {
-                            <section class="card">
-                                <h2>"Update"</h2>
-                                <Changes update actions blocked />
-                            </section>
-                        }
-                    })
-                    .into_any(),
-                Some(info) if !info.installed => not_installed().into_any(),
+                None => ().into_any(),
+                Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
                 Some(info) => {
-                    view! { <Version info history update asleep actions blocked /> }.into_any()
+                    let energy = page.energy;
+                    let counts = page.expert_counts;
+                    let history = page.benchmarks;
+                    let saved = info.conversation_cache.clone().map(|cache| {
+                        let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
+                        let active = info.models.iter().any(|m| m.active);
+                        view! {
+                            <SavedConversations
+                                cache
+                                installed
+                                active
+                                action=actions.conversations
+                                blocked
+                            />
+                        }
+                    });
+                    view! {
+                        <Models info=info.clone() energy counts actions blocked />
+                        {saved}
+                        <Benchmarks info history actions blocked />
+                    }
+                    .into_any()
                 }
             }
         })}
         <CodeBenchCard suite=CodeBenchSuite::Code />
         <CodeBenchCard suite=CodeBenchSuite::Extended />
     }
+}
+
+#[component]
+pub fn VersionTab() -> impl IntoView {
+    with_page(|area, page| {
+        let blocked = area.blocked(&page);
+        let actions = area.actions;
+        let update = page.update;
+        let asleep = page.stale;
+        match page.info {
+            None => update
+                .map(|update| {
+                    view! {
+                        <section class="card">
+                            <h2>"Update"</h2>
+                            <Changes update actions blocked />
+                        </section>
+                    }
+                })
+                .into_any(),
+            Some(info) if !info.installed => not_installed().into_any(),
+            Some(info) => view! { <Version info update asleep actions blocked /> }.into_any(),
+        }
+    })
 }
 
 #[component]
@@ -2805,7 +2809,6 @@ fn ContextSwitch(
 #[component]
 fn Version(
     info: StrataInfo,
-    history: Vec<SpeedModelRuns>,
     update: Option<StrataUpdate>,
     /// The PC sleeps: the update wakes it first.
     asleep: bool,
@@ -2864,8 +2867,7 @@ fn Version(
                 </button>
             </div>
         </section>
-        <TerminalSwitch info=info.clone() asleep actions blocked />
-        <Benchmarks info history actions blocked />
+        <TerminalSwitch info=info asleep actions blocked />
     }
 }
 
@@ -2956,10 +2958,20 @@ fn CodeBenchCard(suite: CodeBenchSuite) -> impl IntoView {
     let start = ServerAction::<StartCodeBench>::new();
     let start_all = ServerAction::<StartCodeBenchAll>::new();
     let cancel = ServerAction::<CancelCodeBench>::new();
-    let actions = expect_context::<Area>().actions;
+    let area = expect_context::<Area>();
+    let actions = area.actions;
     let tick = RwSignal::new(0u32);
+    // The job end the card last fetched for. A Strata job that installs or
+    // removes a model changes which models are installed, so its end asks
+    // for the model report again; a poll, where only the tick moved, keeps
+    // the proxy's last report instead of making the PC service rescan its
+    // model store every few seconds.
+    let fetched_job = RwSignal::new(None::<u32>);
     let page = Resource::new(
         move || {
+            let job_ended = area.job_ended.get();
+            let fresh = fetched_job.get_untracked() != Some(job_ended);
+            fetched_job.set(Some(job_ended));
             (
                 tick.get(),
                 start.version().get(),
@@ -2967,9 +2979,11 @@ fn CodeBenchCard(suite: CodeBenchSuite) -> impl IntoView {
                 cancel.version().get(),
                 actions.delete_run.version().get(),
                 actions.delete_model.version().get(),
+                job_ended,
+                fresh,
             )
         },
-        move |_| get_code_bench(suite),
+        move |(_, _, _, _, _, _, _, fresh)| async move { get_code_bench(suite, fresh).await },
     );
     let running = Memo::new(move |_| {
         page.get().and_then(|p| p.ok()).is_some_and(|p| {

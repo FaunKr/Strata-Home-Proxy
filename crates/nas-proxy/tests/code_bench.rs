@@ -538,9 +538,12 @@ async fn page(b: &mut Browser) -> Value {
     page_of(b, "code").await
 }
 
-/// The card's data for `suite`, as the page serves it.
+/// The card's data for `suite`, as its first render serves it: the model
+/// report is asked for, which a progress poll keeps.
 async fn page_of(b: &mut Browser, suite: &str) -> Value {
-    let resp = b.call("code-bench", &[("suite", suite)]).await;
+    let resp = b
+        .call("code-bench", &[("suite", suite), ("fresh", "true")])
+        .await;
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
 }
@@ -563,9 +566,15 @@ async fn page_with_running_quality(b: &mut Browser, task: usize) -> Value {
 async fn needs_a_login() {
     let (s, runner) = with_runner().await;
     let mut b = Browser::new(&s.url);
-    for name in ["code-bench", "code-bench-start", "code-bench-cancel"] {
+    for name in ["code-bench-start", "code-bench-cancel"] {
         assert_eq!(b.call(name, &SUITE_CODE).await.status(), 401, "{name}");
     }
+    assert_eq!(
+        b.call("code-bench", &[("suite", "code"), ("fresh", "true")])
+            .await
+            .status(),
+        401
+    );
     assert!(runner.started.lock().unwrap().is_empty());
 }
 
@@ -592,6 +601,44 @@ async fn a_runner_that_does_not_answer_is_a_problem() {
     assert!(
         v["problem"].as_str().unwrap().contains("does not answer"),
         "{v}"
+    );
+}
+
+#[tokio::test]
+async fn a_progress_poll_reuses_the_last_model_report() {
+    let (s, _runner) = with_runner().await;
+    let mut b = logged_in(&s.url).await;
+    // The models page takes the report over when it reads the page.
+    assert_eq!(b.call("strata", &[]).await.status(), 200);
+    assert_eq!(
+        s.pc.strata_info_queries.load(Ordering::SeqCst),
+        1,
+        "the page read asked the PC service"
+    );
+    // A poll of the card reuses that report: the PC service is not asked
+    // to enumerate its models again.
+    let resp = b
+        .call("code-bench", &[("suite", "code"), ("fresh", "false")])
+        .await;
+    assert_eq!(resp.status(), 200);
+    let poll: Value = resp.json().await.unwrap();
+    assert_eq!(poll["models"], 1);
+    assert_eq!(
+        s.pc.strata_info_queries.load(Ordering::SeqCst),
+        1,
+        "a poll kept the report the page took over"
+    );
+    // The render after a model job ended asks the PC service again.
+    let resp = b
+        .call("code-bench", &[("suite", "code"), ("fresh", "true")])
+        .await;
+    assert_eq!(resp.status(), 200);
+    let fresh: Value = resp.json().await.unwrap();
+    assert_eq!(fresh["models"], 1);
+    assert_eq!(
+        s.pc.strata_info_queries.load(Ordering::SeqCst),
+        2,
+        "a fresh render asked the PC service"
     );
 }
 
@@ -735,7 +782,7 @@ async fn a_finished_run_is_kept_per_model_and_its_key_revoked() {
         "def to_roman(n): ..."
     );
     assert!(!result["at_text"].as_str().unwrap().is_empty());
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("Code benchmark"), "{html}");
     // A column per task; the fourth was not part of the run.
     assert!(
@@ -773,7 +820,7 @@ async fn a_repo_task_shows_its_change_and_the_tests_it_broke() {
     assert_eq!(repo["broken"][0], "pc_agent::status_reports_gaming", "{v}");
     // The details open in the browser (scripts/ui-check.js); the row has
     // the totals, the broken test taken off.
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("<td>15/32</td>"), "{html}");
 }
 
@@ -1313,7 +1360,7 @@ async fn a_model_that_does_not_load_gets_a_failed_run_and_the_run_goes_on() {
         v["history"].as_array().unwrap().last().unwrap()["model"],
         ids[0]
     );
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("No result: "), "{html}");
 }
 
@@ -1365,7 +1412,7 @@ async fn a_model_that_does_not_load_keeps_its_earlier_result_next_to_the_failed_
     );
     assert_eq!(runs[1]["state"], "done", "{v}");
     assert_eq!(runs[1]["tasks"][0]["passed"], 8, "{v}");
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("Last run failed"), "{html}");
 }
 
@@ -2021,7 +2068,7 @@ async fn each_run_is_kept_with_the_settings_it_ran_with() {
     // The runner calls both runs 1; each kept run has an id of its own.
     assert_ne!(runs[0]["id"], runs[1]["id"], "{v}");
     // The model's row shows the newest; the older one waits under it.
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("▸ "), "{html}");
 }
 
@@ -2113,7 +2160,7 @@ async fn a_single_run_that_fails_is_kept_with_its_settings() {
     assert_eq!(run["state"], "failed", "{v}");
     assert_eq!(run["error"], "opencode crashed", "{v}");
     assert!(run["settings"].is_object(), "{v}");
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("No result: opencode crashed"), "{html}");
 }
 
@@ -2126,7 +2173,7 @@ async fn runs_of_a_model_no_longer_installed_stay() {
         with_models_kept_from(&ids, "code-bench-uninstalled", Some(&json!(kept))).await;
     let mut b = logged_in(&s.url).await;
     // The Strata page reads which models are installed.
-    b.page("/admin/strata/version").await;
+    b.page("/admin/strata").await;
     let v = page(&mut b).await;
     let installed = |model: &str| {
         v["history"]
@@ -2138,7 +2185,7 @@ async fn runs_of_a_model_no_longer_installed_stay() {
     };
     assert_eq!(installed(ids[0]), Some(json!(true)), "{v}");
     assert_eq!(installed("gone-IQ2_XS"), Some(json!(false)), "{v}");
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("Not installed"), "{html}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -2187,8 +2234,8 @@ async fn all_code_runs_of_a_model_no_longer_installed_can_be_deleted_while_the_p
     let mut b = logged_in(&s.url).await;
     // The Strata page reads which models are installed; the code card of
     // that same page may come before it.
-    b.page("/admin/strata/version").await;
-    let html = b.page("/admin/strata/version").await;
+    b.page("/admin/strata").await;
+    let html = b.page("/admin/strata").await;
     assert_eq!(html.matches("Delete all runs").count(), 1, "{html}");
     s.pc.awake.store(false, Ordering::SeqCst);
     let events_before = own_kinds(&s.state).len();
@@ -2236,7 +2283,7 @@ async fn deleting_all_code_runs_of_an_installed_model_is_refused() {
     let (status, text) = delete_all_code_runs(&mut b, ids[0]).await;
     assert_eq!(status, 400);
     assert!(text.contains("not known"), "{text}");
-    b.page("/admin/strata/version").await;
+    b.page("/admin/strata").await;
     let (status, text) = delete_all_code_runs(&mut b, ids[0]).await;
     assert_eq!(status, 400);
     assert!(text.contains("is installed"), "{text}");
@@ -2814,8 +2861,8 @@ async fn extended_runs_are_kept_apart_from_code_benchmark_runs() {
     let code_file = std::fs::read_to_string(dir.join("code-bench.json")).unwrap_or_default();
     assert!(!code_file.contains("IQ3_XXS"), "{code_file}");
 
-    // Both cards are on the version page, each with its task's column.
-    let html = b.page("/admin/strata/version").await;
+    // Both cards are on the models page, each with its task's column.
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("Extended code benchmark"), "{html}");
     assert!(html.contains("Run extended benchmark"), "{html}");
     assert!(
@@ -3399,7 +3446,7 @@ async fn a_second_judge_model_marks_the_run_not_comparable() {
         requests.iter().any(|r| r.body["model"] == "judge-b"),
         "{requests:?}"
     );
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("other judge, not comparable"), "{html}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3537,7 +3584,7 @@ async fn without_a_judge_quality_shows_no_score_and_the_run_goes_on() {
         "{v}"
     );
     assert!(v["history"][0]["runs"][0]["judge_model"].is_null(), "{v}");
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("<th scope=\"col\">Quality</th>"), "{html}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3677,7 +3724,7 @@ async fn older_runs_read_without_quality() {
     let run = &v["history"][0]["runs"][0];
     assert!(run["quality"].is_null(), "{v}");
     assert!(run["judge_model"].is_null(), "{v}");
-    let html = b.page("/admin/strata/version").await;
+    let html = b.page("/admin/strata").await;
     assert!(html.contains("quality-cell"), "{html}");
     assert!(!html.contains("other judge, not comparable"), "{html}");
     std::fs::remove_dir_all(&dir).unwrap();

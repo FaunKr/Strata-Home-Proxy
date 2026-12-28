@@ -16,20 +16,20 @@ const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/ad
 // hidden on a phone, so a text only it shows belongs in a check of its own.
 const expected = {
   '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh', 'PC service and updates'],
-  // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM.
-  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.'],
+  // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM. The
+  // benchmarks from scripts/fake-pc.js, the code benchmarks from
+  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
+  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load'],
   // The program and changelog from scripts/ui-check.sh.
   '/admin/pc': ['The PC service, and how the proxy wakes your PC and lets it sleep.', 'Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
-  // Benchmarks from scripts/fake-pc.js, the code benchmarks from
-  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
   // The requests sendRequests made through the proxy.
   '/admin/strata/requests': ['Request log', 'Chat app', 'prompt → tool call', 'Gen. tok/s', '40.0', 'embedding', 'Strata error 404',
     'Speeds by model', 'All keys', 'Qwen3-30B-A3B', '1600.0', 'Generation tok/s over time', 'Generation tok/s by prompt tokens'],
   // The cut body sendRequests sent, which the proxy refused.
   '/admin/strata/transport': ['Save broken bodies', 'prompts included', 'Broken request bodies', 'Arrival', 'byte 25 of 25', 'Chat app'],
   '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections', 'Code benchmark judge', 'OpenCode Go'],
-  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Remove old Strata folder'],
+  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Remove old Strata folder'],
 };
 // After the areas, scripts/fake-pc.js moves upstream on and holds or refuses
 // the summary, so the Version tab shows the other two summary states.
@@ -37,7 +37,21 @@ const summaryStates = [
   ['writing', 'hold', ['Strata is writing a summary', 'Show 3 changes']],
   ['unavailable', 'fail', ['Summary not available: Strata answers 500', 'Generate summary now', 'Show 3 changes']],
 ];
-const views = [['desk', { width: 1280, height: 900 }, 'light'], ['phone', { width: 390, height: 844 }, 'dark']];
+const views = [
+  ['desk', { width: 1280, height: 900 }, 'light', false, 1],
+  ['phone', { width: 390, height: 844 }, 'dark', false, 1],
+  // The layout matrix of the very wide monitors and of the 200 % zoom case
+  // (Faun: "it should work on 4K monitors"): every area, the page column and
+  // the settings drawer at each width, light and dark, with screenshots. The
+  // passes below drive the product, and a width or a zoom cannot change what
+  // they test, so these views stop after movedPages. zoom200 is a 4K panel at
+  // 200 % scaling: a 1920 CSS-px viewport rendered at twice the density.
+  ['wide2560', { width: 2560, height: 1440 }, 'light', true, 1],
+  ['wide2560-dark', { width: 2560, height: 1440 }, 'dark', true, 1],
+  ['wide3840', { width: 3840, height: 2160 }, 'dark', true, 1],
+  ['wide3840-light', { width: 3840, height: 2160 }, 'light', true, 1],
+  ['zoom200', { width: 1920, height: 1080 }, 'light', true, 2],
+];
 // The same markers as crates/nas-proxy/tests/ui_language.rs.
 const german = /[äöüßÄÖÜ]|\b(nicht|und|oder|der|das|ist|wird|bitte|keine?|Abgelehnt|Einstellung|Fehler|Passwort)\b/; // language-check: allow
 const password = 'a password of my own';
@@ -603,7 +617,7 @@ async function benchHistory(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /^▸ IQ3_XXS/ }).click(wait);
     const earlier = page.locator('tr.bench-earlier');
@@ -1050,7 +1064,7 @@ async function codeBench(page, errors) {
   const extended = page.locator('section[data-bench=extended]');
 
   findings += await step('the extended card runs with the active model', 'extended', async () => {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(2000);
     await extended.getByRole('button', { name: 'Run extended benchmark' }).click(wait);
     const dialog = page.locator('dialog.confirm');
@@ -1063,7 +1077,7 @@ async function codeBench(page, errors) {
   });
 
   findings += await step('the dialog and a run over all models', 'all', async () => {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     // The model count comes from the Strata answer the area visit above left;
     // give the card time to read it before opening the dialog.
     await page.waitForTimeout(2000);
@@ -1085,12 +1099,19 @@ async function codeBench(page, errors) {
   return findings;
 }
 
+// The design's column width at a viewport: the 1008px design, wider in steps
+// on very wide monitors (main.css). The page column matches this exactly
+// wherever the main area can hold it, so a CSS step and its test cannot
+// drift apart.
+const designWidth = w => (w >= 3440 ? 1536 : w >= 2560 ? 1280 : 1008);
+
 // The page fits its own screen: the document gets no sideways scrollbar, the
 // centered page column keeps an equal empty gutter on each side on a wide
-// screen and never grows past the design's 1008px (#512), and the overview's
-// hero card keeps its whole height — a flex column that scrolls shrinks its
-// items, and the hero, the one child with overflow hidden, was crushed to a
-// sliver with its buttons unclickable underneath the tiles below (#506).
+// screen and never grows past its design width — 1008px, or a wider step on
+// a very wide monitor (#512) — and the overview's hero card keeps its whole
+// height: a flex column that scrolls shrinks its items, and the hero, the one
+// child with overflow hidden, was crushed to a sliver with its buttons
+// unclickable underneath the tiles below (#506).
 // Returns the number of findings.
 async function pageFits(page, errors, name) {
   const wait = { timeout: 15000 };
@@ -1111,6 +1132,7 @@ async function pageFits(page, errors, name) {
     return {
       hasCol: true,
       colW: Math.round(pr.width),
+      avail: content.clientWidth - padL - padR,
       gapLeft: Math.round(pr.left - cr.left - padL),
       gapRight: Math.round(cr.right - scrollW - pr.right - padR),
     };
@@ -1138,11 +1160,16 @@ async function pageFits(page, errors, name) {
     if (facts.bodySideways > 0) throw new Error(`the body scrolls sideways by ${facts.bodySideways}px`);
     if (facts.heroClipped > 1) throw new Error(`the hero card clips ${facts.heroClipped}px of its own content`);
     if (!facts.btnHit) throw new Error("the hero card's first button does not take the click");
-    // The column at this viewport: centered, never wider than the design.
+    // The column at this viewport: centered, and exactly the design's width
+    // wherever the main area can hold it — the 1008px design or a wider step
+    // on a very wide monitor.
     const own = await page.evaluate(gutters);
     if (!own.hasCol) throw new Error('the content column has no centered page of its own');
     if (Math.abs(own.gapLeft - own.gapRight) > 1) {
       throw new Error(`the page column is off-center: ${own.gapLeft}px left, ${own.gapRight}px right`);
+    }
+    if (vp.width >= 1280 && own.avail >= designWidth(vp.width) && Math.abs(own.colW - designWidth(vp.width)) > 1) {
+      throw new Error(`the page column is ${own.colW}px at ${vp.width}px wide, not the design's ${designWidth(vp.width)}px`);
     }
     // And on a wide screen: the empty columns exist and stay equal (#512).
     await page.setViewportSize({ width: 1920, height: 900 });
@@ -1150,8 +1177,8 @@ async function pageFits(page, errors, name) {
     const wide = await page.evaluate(gutters);
     await page.setViewportSize(vp);
     if (!wide.hasCol) throw new Error('the content column has no centered page of its own');
-    if (wide.colW > 1009) {
-      throw new Error(`the page column grows to ${wide.colW}px on a wide screen, past the design's 1008px`);
+    if (Math.abs(wide.colW - designWidth(1920)) > 1) {
+      throw new Error(`the page column grows to ${wide.colW}px on a wide screen, past the design's ${designWidth(1920)}px`);
     }
     if (wide.gapLeft < 1 || wide.gapRight < 1) {
       throw new Error(`the page column fills the wide screen: ${wide.gapLeft}px left, ${wide.gapRight}px right`);
@@ -1281,11 +1308,46 @@ async function movedPages(page, errors, name) {
   return issue ? 1 : 0;
 }
 
+// The left bar's second band (#517): the models page under a "Strata" band,
+// below the live views, one click from anywhere. The phone's bottom bar hides
+// the bands and keeps the buttons, so there only the item is checked.
+async function sidebarModels(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await nav(page, base + '/admin');
+    const bands = page.locator('.sidebar .band');
+    const shown = [];
+    for (let i = 0; i < await bands.count(); i++) {
+      if (await bands.nth(i).isVisible()) shown.push((await bands.nth(i).innerText()).trim().toUpperCase());
+    }
+    if (name === 'phone') {
+      if (shown.length) throw new Error(`the phone's bottom bar shows a band: ${shown.join(', ')}`);
+    } else if (shown.join(', ') !== 'LIVE, STRATA') {
+      throw new Error(`the sidebar's bands read: ${shown.join(', ')}`);
+    }
+    const item = page.locator('.sidebar a.navbtn[href="/admin/strata"]');
+    await item.waitFor(wait);
+    if (!(await item.isVisible())) throw new Error('the Models item is not visible');
+    const label = (await item.innerText()).trim();
+    if (label !== 'Models') throw new Error(`the Models item reads "${label}"`);
+    await item.click(wait);
+    await page.waitForURL('**/admin/strata', wait);
+    await page.locator('.page-head h1', { hasText: 'Models' }).waitFor(wait);
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} sidebar models${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
 (async () => {
   const browser = await chromium.launch();
   let findings = 0;
-  for (const [name, viewport, colorScheme] of views) {
-    const ctx = await browser.newContext({ viewport, colorScheme });
+  for (const [name, viewport, colorScheme, layoutOnly, deviceScaleFactor] of views) {
+    const ctx = await browser.newContext({ viewport, colorScheme, deviceScaleFactor });
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -1307,36 +1369,41 @@ async function movedPages(page, errors, name) {
     findings += await pageFits(page, errors, name);
     findings += await settingsDrawer(page, errors, name);
     findings += await movedPages(page, errors, name);
-    findings += await requestCharts(page, errors, name);
-    if (name === 'phone') findings += await requestDetails(page, errors, name);
-    findings += await optimizationPrompt(page, errors, name);
-    findings += await oldFolder(page, errors, name);
-    findings += await benchHistory(page, errors, name);
-    findings += await tune(page, errors, name);
-    findings += await engineOptions(page, errors, name);
-    findings += await energyUnit(page, errors, name);
-    // Before the code benchmark, whose background run holds the PC awake.
-    findings += await pcServiceUpdate(page, errors, name);
-    findings += await sameVersion(page, errors, name);
-    findings += await publicName(page, errors, name);
-    findings += await judgePreset(page, errors, name);
-    if (name === 'desk') {
-      for (const [state, mode, texts] of summaryStates) {
-        const upstream = state.padEnd(40, '0');
-        await fetch(`${process.env.FAKE_PC}/fake/summary?mode=${mode}&upstream=${upstream}`, { method: 'POST' });
-        // The first visit starts the summary; a refused one shows on the next.
-        if (mode === 'fail') await nav(page, base + '/admin/strata/version');
-        findings += await check(page, errors, name, `/admin/strata/version (${state})`, texts, `_admin_strata_version-${state}`);
+    findings += await sidebarModels(page, errors, name);
+    // The wide views and the zoom case verify the layout only: the passes
+    // below drive the product, and no width or zoom changes what they test.
+    if (!layoutOnly) {
+      findings += await requestCharts(page, errors, name);
+      if (name === 'phone') findings += await requestDetails(page, errors, name);
+      findings += await optimizationPrompt(page, errors, name);
+      findings += await oldFolder(page, errors, name);
+      findings += await benchHistory(page, errors, name);
+      findings += await tune(page, errors, name);
+      findings += await engineOptions(page, errors, name);
+      findings += await energyUnit(page, errors, name);
+      // Before the code benchmark, whose background run holds the PC awake.
+      findings += await pcServiceUpdate(page, errors, name);
+      findings += await sameVersion(page, errors, name);
+      findings += await publicName(page, errors, name);
+      findings += await judgePreset(page, errors, name);
+      if (name === 'desk') {
+        for (const [state, mode, texts] of summaryStates) {
+          const upstream = state.padEnd(40, '0');
+          await fetch(`${process.env.FAKE_PC}/fake/summary?mode=${mode}&upstream=${upstream}`, { method: 'POST' });
+          // The first visit starts the summary; a refused one shows on the next.
+          if (mode === 'fail') await nav(page, base + '/admin/strata/version');
+          findings += await check(page, errors, name, `/admin/strata/version (${state})`, texts, `_admin_strata_version-${state}`);
+        }
+        // The phone pass starts again from the first upstream and a written summary.
+        await fetch(`${process.env.FAKE_PC}/fake/summary?mode=answer`, { method: 'POST' });
+        // An unreadable catalog asks for a Strata update instead of the list.
+        await fetch(`${process.env.FAKE_PC}/fake/catalog?state=unreadable`, { method: 'POST' });
+        findings += await check(page, errors, name, '/admin/strata (catalog unreadable)', ['Update Strata to choose a model', 'IQ3_XXS'], '_admin_strata-unreadable');
+        await fetch(`${process.env.FAKE_PC}/fake/catalog?state=read`, { method: 'POST' });
+        findings += await relay(page, errors, name);
+        findings += await forced(page, errors);
+        findings += await codeBench(page, errors);
       }
-      // The phone pass starts again from the first upstream and a written summary.
-      await fetch(`${process.env.FAKE_PC}/fake/summary?mode=answer`, { method: 'POST' });
-      // An unreadable catalog asks for a Strata update instead of the list.
-      await fetch(`${process.env.FAKE_PC}/fake/catalog?state=unreadable`, { method: 'POST' });
-      findings += await check(page, errors, name, '/admin/strata (catalog unreadable)', ['Update Strata to choose a model', 'IQ3_XXS'], '_admin_strata-unreadable');
-      await fetch(`${process.env.FAKE_PC}/fake/catalog?state=read`, { method: 'POST' });
-      findings += await relay(page, errors, name);
-      findings += await forced(page, errors);
-      findings += await codeBench(page, errors);
     }
     await ctx.close();
   }

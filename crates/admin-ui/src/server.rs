@@ -130,7 +130,10 @@ pub trait Backend: Send + Sync + 'static {
     /// not if it cannot start.
     fn generate_update_summary(&self) -> BoxFuture<'static, Result<(), String>>;
     /// A code benchmark suite: its state and each model's last result.
-    fn code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, CodeBenchPage>;
+    /// `fresh` reads the model report from the PC service now, as the
+    /// card's first render and the render after a model job ended do; a
+    /// progress poll keeps the last report.
+    fn code_bench(&self, suite: CodeBenchSuite, fresh: bool) -> BoxFuture<'static, CodeBenchPage>;
     /// Starts a run of the suite with the active model; a message if it
     /// cannot.
     fn start_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>>;

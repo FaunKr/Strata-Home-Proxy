@@ -21,9 +21,9 @@ Two web UI buttons go past these rules; neither wakes the PC:
   request or gaming mode is on (it stays on). A running Strata job is
   cancelled first; downloaded parts are kept. Only a PC service update
   refuses.
-- **Force restart Strata** sits in the Strata area while the PC is awake and
-  gaming mode is off, also when Strata is loading or not answering. After a
-  confirmation the PC service cancels a running Strata job, kills Strata hard
+- **Force restart Strata** sits above the *Models* and *Connection* settings
+  while the PC is awake and gaming mode is off, also when Strata is loading or
+  not answering. After a confirmation the PC service cancels a running Strata job, kills Strata hard
   (a hand-started one too) and starts its own Strata again right away, without
   waiting for the watchdog. Without a start script or with
   `auto_start = false`, Strata stays stopped. If Strata cannot be stopped,
@@ -34,7 +34,7 @@ then carry on anyway.
 
 ## Installing
 
-1. In the NAS web UI, open the **PC** area and
+1. In the NAS web UI, open the **PC** settings and
    press **Create install command**.
 2. Paste the command into a PowerShell on the PC, e.g.:
    ```powershell
@@ -46,8 +46,8 @@ then carry on anyway.
    (the one in the proxy's Strata address, 8080 without one; firewall rule
    *Strata from the NAS*) only for the NAS and creates the desktop shortcut **Gaming an-aus**. The NAS fills in the token
    and `PC_AGENT_URL` itself; the service makes the Strata key at every start of Strata.
-3. The **Strata** area is where you set the start script and Strata programs. Until then
-   the service runs, but does not start Strata itself.
+3. The **Models** settings are where you set up Strata and its start script and
+   programs. Until then the service runs, but does not start Strata itself.
 
 The code in the command is valid for 15 minutes and for one PC; a new command makes
 the old one invalid. On a PC where the service is already running, a
@@ -55,7 +55,7 @@ new command replaces the .exe and registers the PC again (new token, e.g. after
 token or address were reset on the NAS); the rest of the configuration
 stays.
 
-**Updating:** The **PC** area shows the PC service version and
+**Updating:** The **PC** settings show the PC service version and
 **Update available** as soon as the NAS image contains a higher version
 (after a new image that bumped it). A new image with the same version is no
 update, nor is an older one; a build suffix that older services report
@@ -77,7 +77,7 @@ log instead of a message box. As long as Strata is handling a request or a
 Strata job is running, it refuses; so it does when Strata still answers 10 s
 after the stop.
 If the update fails, the old service keeps running, starts the Strata it
-stopped again, and the **PC** area names the reason. A service set up before the update button existed needs
+stopped again, and the **PC** settings name the reason. A service set up before the update button existed needs
 the command from above once.
 
 **Update before next sleep:** Next to the update button, **Update before next
@@ -116,10 +116,10 @@ is no `x.y.z` counts as no program.
 A unit test fails when the newest section and the crate version differ, the
 versions do not descend, or a section is empty.
 
-**Removing:** After *Create install command*, the area also shows the command for this
+**Removing:** After *Create install command*, the *PC* settings also show the command for this
 (`irm http://<NAS>:<Port>/admin/agent/install.ps1?uninstall | iex`). It removes
 the task, both firewall rules, shortcut and folder. Afterwards, on the NAS, reset
-`PC_AGENT_URL` and `PC_AGENT_TOKEN` in the *PC* area with *Reset*.
+`PC_AGENT_URL` and `PC_AGENT_TOKEN` in the *PC* settings with *Reset*.
 
 The service writes to `%LOCALAPPDATA%\StrataHome\strata-pc-agent.log`.
 
@@ -128,8 +128,7 @@ The service writes to `%LOCALAPPDATA%\StrataHome\strata-pc-agent.log`.
 The service starts Strata without a console window and reads its output
 itself. The lines of the running Strata are in
 `%LOCALAPPDATA%\StrataHome\strata.log` (new on every start), the web UI shows the last
-500 live in the *Output* tab of the *Strata* area
-(`/admin/strata/output`). Python programs get `PYTHONUNBUFFERED=1`, so that the
+500 live on the *Output* page (`/admin/output`). Python programs get `PYTHONUNBUFFERED=1`, so that the
 output comes right away and not in bursts. A Strata that you start yourself by
 double-click runs in its own window; the service does not see its
 output. The same applies if the start script in turn starts Strata with `start` in
@@ -159,11 +158,11 @@ The script's argument list is the one the `CommandSpec` of that script names.
 
 ## Managed values
 
-If the service sets up Strata itself (*Strata* area of the web UI),
+If the service sets up Strata itself (*Models* settings of the web UI),
 it stores what starts Strata and what belongs to it in
 `strata-managed.json` next to the TOML. For the Strata Terminal that is
 `strata.cmd` with `serve --profile <run config> --host 0.0.0.0 --port 8080`
-(`--host 127.0.0.1` in relay mode, switched under *Strata → Connection* or
+(`--host 127.0.0.1` in relay mode, switched under the *Connection* settings or
 `relay = true` in the TOML; the web UI's switch, kept here as `relay`, takes
 precedence. The service sets the host at every start, so the mode counts
 from the next start; the switch restarts Strata once it is idle) and
@@ -222,13 +221,13 @@ of failing the job.
 - No new byte for 5 minutes fails the job; Retry continues from the piece
   list. A file with the wrong SHA-256 is downloaded once more, then the
   job fails.
-- The download connections (default 16) come from the web UI (*Strata →
-  Connection*, section *Downloads*) with `POST /downloads` and stay in
+- The download connections (default 16) come from the web UI (*Connection*
+  settings, section *Downloads*) with `POST /downloads` and stay in
   `strata-managed.json`.
 
 ## Updating Strata
 
-On the Strata Terminal, **Update Strata** (tab *Version & benchmark*) stops
+On the Strata Terminal, **Update Strata** (in the *Connection* settings) stops
 Strata, runs `strata update` (the engine and newer Terminal files, each only
 after a test start) and starts Strata again; if a part fails, the old one
 stays and the job names Strata's reason. Once a day a visit of the page asks
@@ -241,7 +240,7 @@ Strata folder's `BENCH.bat` are marked as not comparable.
 ## Switching to the Strata Terminal
 
 A PC that still runs Strata from an old Strata folder from source keeps
-running it after a service update. Tab *Version & benchmark* then offers
+running it after a service update. The *Connection* settings then offer
 **Switch to Strata Terminal** (with a question first; a sleeping PC wakes
 first). The job installs the Strata Terminal with Strata's `install.ps1` and
 the engine for the PC with `strata update`, then runs the Terminal's setup

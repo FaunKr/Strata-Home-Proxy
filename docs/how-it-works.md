@@ -8,7 +8,7 @@ timeout. In gaming mode neither happens.
 
 - **Forwarding:** The proxy forwards every path to Strata, in OpenAI and
   Anthropic format, and streams answers through live.
-- **API keys:** Each app needs its own key from the web UI (*Access* area),
+- **API keys:** Each app needs its own key from the web UI (*Access* settings),
   sent as `Authorization: Bearer ...` or `x-api-key`. Without a valid key the
   app gets `401` with `x-strata-proxy-status: unauthorized` right away, and
   the PC is not woken for it. As long as no key exists, every app gets `401`.
@@ -62,14 +62,13 @@ saved list they wait for the PC.
 
 ## Public model name
 
-With *Hide model name* on (*Strata* area, tab *Connection*, setting
-`HIDE_MODEL`), apps see one model name (`PUBLIC_MODEL_NAME`, default
+With *Hide model name* on (the *Connection* settings, `HIDE_MODEL`), apps see one model name (`PUBLIC_MODEL_NAME`, default
 `strata`) instead of the model Strata runs. The list of models has one chat
 model under that name, every answer names it (streamed ones too), and a
 request with any model name reaches the running model. Switching models on
 the PC then never breaks an app. The image model keeps its name, and Strata's
 error messages pass unchanged. Each API key follows this setting or overrides
-it (*Hide* or *Show*, *Access* area).
+it (*Hide* or *Show*, in the *Access* settings).
 
 ## Status header
 

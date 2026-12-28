@@ -6,18 +6,24 @@ use leptos::prelude::*;
 
 use crate::{
     api::{
-        CancelRestart, ForceSleep, KeepAwake, KeepAwakeChoice, Overview, PcServiceView, PcView,
-        PlanRestart, PlannedUpdateView, PowerView, RestartView, SetGaming, Setup, SleepAnswer,
-        SleepNow, SleepView, StrataView, Wake, error_text, get_setup,
+        CancelRestart, ForceSleep, HardwareView, HistoryDay, KeepAwake, KeepAwakeChoice, Overview,
+        PcView, PlanRestart, PlannedUpdateView, PowerView, RequestRow, RequestState, RestartView,
+        SetGaming, Setup, SleepAnswer, SleepNow, SleepView, StrataView, Wake, error_text,
+        get_setup,
     },
     confirm::{Confirm, Question},
+    drawer::{DrawerState, Group},
     hardware::HardwareCard,
     history::WeekCard,
     icons::Icon,
     labels::{
         NEEDS_RESTART_SERVICE, event_class, event_label, pc_badge, strata_badge, strata_job_label,
     },
+    today_stats::{TodayStats, speed_by_model},
 };
+
+#[cfg(feature = "hydrate")]
+use crate::api::RequestLogMessage;
 
 /// The buttons' actions; made once per page, so a result stays visible
 /// while updates come in.
@@ -66,6 +72,20 @@ impl Live {
 #[component]
 pub fn OverviewPage() -> impl IntoView {
     let live = expect_context::<Live>();
+    // The newest request-log rows, for the deck's speed and live cells: the
+    // same stream the Requests page follows, opened a second time here.
+    let rows = RwSignal::new(Vec::<RequestRow>::new());
+    let rows_lost = RwSignal::new(false);
+    #[cfg(feature = "hydrate")]
+    crate::stream::follow(
+        "/admin/api/requests-stream",
+        move |text| {
+            if let Ok(message) = serde_json::from_str::<RequestLogMessage>(&text) {
+                rows.update(|r| crate::requests::apply(r, message));
+            }
+        },
+        rows_lost,
+    );
     let actions = Actions {
         wake: ServerAction::new(),
         sleep: ServerAction::new(),
@@ -91,7 +111,7 @@ pub fn OverviewPage() -> impl IntoView {
                     .into_any()
             }
             None => view! { <p class="hint">"Loading …"</p> }.into_any(),
-            Some(o) => view! { <Body overview=o live actions /> }.into_any(),
+            Some(o) => view! { <Body overview=o live actions rows rows_lost /> }.into_any(),
         }}
     }
 }
@@ -124,26 +144,26 @@ fn SetupCard(setup: Setup) -> impl IntoView {
             "Strata address",
             setup.configured,
             "Set address",
-            "/admin/strata/connection",
+            "/admin#connection",
         ),
         (
             "MAC address of the PC",
             setup.mac_known,
             "Set MAC",
-            "/admin/pc",
+            "/admin#pc",
         ),
-        ("PC service", setup.agent_configured, "Install", "/admin/pc"),
+        ("PC service", setup.agent_configured, "Install", "/admin#pc"),
         (
             "API key for your clients",
             setup.api_key_exists,
             "Create key",
-            "/admin/access",
+            "/admin#access",
         ),
         (
             "Keep changes across restarts (DATA_DIR)",
             setup.persistent,
             "How to",
-            "/admin/system",
+            "/admin#system",
         ),
     ];
     let done = items.iter().filter(|i| i.1).count();
@@ -181,7 +201,13 @@ fn SetupCard(setup: Setup) -> impl IntoView {
 }
 
 #[component]
-fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
+fn Body(
+    overview: Overview,
+    live: Live,
+    actions: Actions,
+    rows: RwSignal<Vec<RequestRow>>,
+    rows_lost: RwSignal<bool>,
+) -> impl IntoView {
     let lost = move || {
         live.lost.get().then(|| {
             view! {
@@ -196,7 +222,7 @@ fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
         view! {
             <p class="warning" role="status">
                 {format!("Strata job running: {}{percent}. ", strata_job_label(j.kind))}
-                <a href="/admin/strata">"View"</a>
+                <a href="/admin#models">"View"</a>
             </p>
         }
     });
@@ -212,51 +238,631 @@ fn Body(overview: Overview, live: Live, actions: Actions) -> impl IntoView {
     view! {
         {lost}
         {job}
-        <Hero overview=overview.clone() actions />
+        <Deck overview=overview.clone() live rows rows_lost />
+        <Attention overview=overview.clone() actions />
+        <Hero overview=overview.clone() live rows=rows actions />
+        <KpiRow overview=overview.clone() rows />
         <div class="quick">
             <GamingCard overview=overview.clone() actions />
             <KeepAwakeCard overview=overview.clone() actions />
         </div>
-        <Tiles overview=overview.clone() live />
-        <WeekCard week=overview.week.clone() />
+        <div class="wall">
+            <WeekCard week=overview.week.clone() />
+            <section class="card c3" aria-labelledby="events-heading">
+                <div class="card-head">
+                    <h2 id="events-heading">"Recent events"</h2>
+                </div>
+                {if events.is_empty() {
+                    view! { <p class="hint">"None yet."</p> }.into_any()
+                } else {
+                    view! {
+                        <ul class="events">
+                            {events
+                                .into_iter()
+                                .map(|e| {
+                                    view! {
+                                        <li>
+                                            <span class="time">{e.time}</span>
+                                            <span class=format!("ev-dot {}", event_class(e.kind))></span>
+                                            <span>
+                                                {event_label(e.kind)}
+                                                {e
+                                                    .detail
+                                                    .map(|d| {
+                                                        view! { <span class="hint">{format!(" · {d}")}</span> }
+                                                    })}
+                                            </span>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
+                    }
+                        .into_any()
+                }}
+            </section>
+            <SpeedByModel rows />
+        </div>
         {hardware}
-        <section class="card" aria-labelledby="events-heading">
-            <h2 id="events-heading">"Recent events"</h2>
-            {if events.is_empty() {
-                view! { <p class="hint">"None yet."</p> }.into_any()
-            } else {
+    }
+}
+
+/// One cell of the deck: a label with its light, a value, and a sub-line.
+#[component]
+fn DCell(
+    label: &'static str,
+    led: &'static str,
+    value: String,
+    unit: Option<&'static str>,
+    sub: String,
+) -> impl IntoView {
+    let led_class = if led.is_empty() {
+        "led".to_string()
+    } else {
+        format!("led {led}")
+    };
+    view! {
+        <div class="dcell">
+            <span class="dl">
+                <span class=led_class aria-hidden="true"></span>
+                {label}
+            </span>
+            <span class="dv">
+                {value}
+                {unit.map(|u| view! { <small>{u}</small> })}
+            </span>
+            <span class="ds">{sub}</span>
+        </div>
+    }
+}
+
+/// The deck band: the PC's state and Strata, the live speed, the power
+/// draw, the temperature, today's and the week's energy, and the newest
+/// request — eight facts in one violet band, the first thing the eye lands
+/// on. The speed and the live cells follow the request log, like the
+/// Requests page does.
+#[component]
+fn Deck(
+    overview: Overview,
+    live: Live,
+    rows: RwSignal<Vec<RequestRow>>,
+    rows_lost: RwSignal<bool>,
+) -> impl IntoView {
+    move || {
+        let now = live.now().unwrap_or(overview.now);
+        // The newest request, cloned out of the log so the once-a-second
+        // tick copies no more than this band needs.
+        let latest = rows.with(|r| r.first().cloned());
+        let finished = latest
+            .as_ref()
+            .filter(|r| r.state == RequestState::Finished);
+        let row_gen = finished.and_then(|r| r.generation_tok_s());
+        let row_prefill = finished.and_then(|r| r.prefill_tok_s());
+
+        // Power: the PC's state, and when it goes to sleep next.
+        let power_value = match overview.pc {
+            PcView::Unknown => "unknown",
+            PcView::Asleep => "asleep",
+            PcView::Waking => "waking",
+            PcView::Awake => "awake",
+            PcView::Gaming => "gaming",
+        };
+        let power_led = match overview.pc {
+            PcView::Awake | PcView::Gaming => "g",
+            PcView::Waking => "b",
+            PcView::Asleep => "a",
+            PcView::Unknown => "",
+        };
+        // Asleep, the deck dims: the design's off-duty state, no new colour.
+        let dim = matches!(overview.pc, PcView::Asleep);
+        let power_sub = match &overview.sleep {
+            SleepView::At(at) => {
+                let left = at.saturating_sub(now);
+                if left < 60 {
+                    "sleeps in under a minute".to_string()
+                } else {
+                    format!("sleeps in {} min", left / 60)
+                }
+            }
+            SleepView::Asleep => "wakes on request".to_string(),
+            SleepView::Waking => "waking …".to_string(),
+            SleepView::Gaming => "gaming mode keeps it awake".to_string(),
+            SleepView::KeptAwake { until } => format!("kept awake until {until}"),
+            SleepView::Busy => "working on requests".to_string(),
+            SleepView::Refused { reason, .. } => format!("sleep refused: {reason}"),
+            SleepView::NoAgent => "no PC service: sleeps never asked".to_string(),
+            SleepView::Unknown => "state unknown".to_string(),
+        };
+
+        // Speed: live while Strata works, else the newest finished request.
+        let (gen_speed, prefill, speed_led) = match &overview.strata {
+            StrataView::Busy { tokens_per_sec, .. } => (*tokens_per_sec, row_prefill, "b"),
+            _ => (row_gen, row_prefill, ""),
+        };
+        let gen_text = gen_speed
+            .map(|g| format!("{g:.1}"))
+            .unwrap_or_else(|| "—".into());
+        let prefill_text = prefill
+            .map(|p| format!("{p:.0}"))
+            .unwrap_or_else(|| "—".into());
+        let speed_sub = if gen_speed.is_some() || prefill.is_some() {
+            "gen · prefill (prompt)".to_string()
+        } else {
+            "no finished request yet".to_string()
+        };
+        let speed_led_class = if speed_led.is_empty() {
+            "led".to_string()
+        } else {
+            format!("led {speed_led}")
+        };
+
+        // Strata: its state as the badge names it, and what that means.
+        let (strata_value, _) = strata_badge(&overview);
+        let strata_led = match overview.strata {
+            StrataView::Unloaded | StrataView::Ready => "g",
+            StrataView::Busy { .. } => "b",
+            _ => "",
+        };
+        let strata_sub = strata_sentence(&overview.strata);
+
+        // The draw at the wall.
+        let (draw_value, draw_sub) = match &overview.power {
+            PowerView::Watts(w) => (format!("{w:.0} W"), "wall plug".to_string()),
+            PowerView::NotConfigured => ("—".to_string(), "no power plug".to_string()),
+            PowerView::Unreachable => ("—".to_string(), "plug not answering".to_string()),
+        };
+
+        // The GPU's temperature; the CPU reports none, so its load beside.
+        let (temp_value, temp_unit, temp_sub) = match &overview.hardware {
+            HardwareView::Values(hw) => match hw.gpu.as_ref().and_then(|g| g.temp_c) {
+                Some(t) => {
+                    let cpu = hw
+                        .cpu
+                        .load_pct
+                        .map(|l| format!(" · CPU load {:.0}%", l))
+                        .unwrap_or_default();
+                    (format!("{t:.0}"), Some("°C"), format!("GPU{cpu}"))
+                }
+                None => ("—".to_string(), None, "no GPU reading".to_string()),
+            },
+            HardwareView::Unavailable => ("—".to_string(), None, "no readings".to_string()),
+            HardwareView::Unsupported => ("—".to_string(), None, "PC service too old".into()),
+        };
+
+        // Today's energy, and what sleeping saved this week.
+        let price = overview.week.power.price_ct_per_kwh / 100.0;
+        let (today_value, today_sub) = match overview.week.days.last() {
+            Some(day) => (
+                format!("{:.1} kWh", day.energy.kwh),
+                format!("€{:.2} at €{price:.2}/kWh", day.energy.eur),
+            ),
+            None => ("—".to_string(), "no energy yet".to_string()),
+        };
+        let saved = overview.week.totals.energy;
+        let saved_value = format!("{:.1} kWh", saved.saved_kwh);
+        let saved_sub = format!("€{:.2} this week", saved.saved_eur);
+
+        // The newest request: who sent it, how long ago, how fast.
+        let (live_value, live_sub, live_led) = match &latest {
+            Some(row) => {
+                let ago = now.saturating_sub(row.at);
+                let ago_text = if ago < 60 {
+                    format!("{ago} s ago")
+                } else {
+                    format!("{} ago", idle_text(ago))
+                };
+                let speed = row
+                    .generation_tok_s()
+                    .map(|s| format!("{s:.1} tok/s"))
+                    .unwrap_or_else(|| "no speed yet".to_string());
+                (
+                    row.key.clone(),
+                    format!("{ago_text} · {speed}"),
+                    if row.state == RequestState::Running {
+                        "b"
+                    } else {
+                        ""
+                    },
+                )
+            }
+            None => (
+                "—".to_string(),
+                if rows_lost.get() {
+                    "stream lost".to_string()
+                } else {
+                    "no requests yet".to_string()
+                },
+                "",
+            ),
+        };
+
+        view! {
+            <section class="deck v-violet" class:v-dim=dim aria-label="At a glance">
+                <DCell
+                    label="Power"
+                    led=power_led
+                    value=power_value.to_string()
+                    unit=None
+                    sub=power_sub
+                />
+                <div class="dcell speed">
+                    <span class="dl">
+                        <span class=speed_led_class aria-hidden="true"></span>
+                        "Speed"
+                    </span>
+                    <span class="dv">
+                        {gen_text}
+                        <span class="sep">"gen"</span>
+                        <span class="pv">{prefill_text}</span>
+                        <small>"\u{a0}tok/s"</small>
+                    </span>
+                    <span class="ds">{speed_sub}</span>
+                </div>
+                <DCell
+                    label="Strata"
+                    led=strata_led
+                    value=strata_value.to_string()
+                    unit=None
+                    sub=strata_sub
+                />
+                <DCell label="Draw" led="" value=draw_value unit=None sub=draw_sub />
+                <DCell label="Temp" led="" value=temp_value unit=temp_unit sub=temp_sub />
+                <DCell label="Today" led="" value=today_value unit=None sub=today_sub />
+                <DCell label="Saved" led="g" value=saved_value unit=None sub=saved_sub />
+                <DCell label="Live" led=live_led value=live_value unit=None sub=live_sub />
+            </section>
+        }
+    }
+}
+
+/// The amber strip under the deck: what needs the user now. A failed update
+/// comes first; then the PC asleep — the design gives that state its own
+/// strip, with the Wake now button; then an update waiting. The door to the
+/// updates is the settings drawer's PC group.
+#[component]
+fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
+    let drawer = expect_context::<DrawerState>();
+    let wake = actions.wake;
+    let can_wake = overview.setup.mac_known && overview.setup.configured;
+    let service = overview.pc_service.as_ref();
+    let strip = attention(
+        overview.pc,
+        service.and_then(|s| s.update_error.as_deref()),
+        service.and_then(|s| s.available.as_deref()),
+        service.is_some_and(|s| s.update_available),
+        service.is_some_and(|s| s.changes.iter().any(|c| c.needs_step)),
+    );
+    view! {
+        {strip.map(|(title, detail, asleep)| view! {
+            <div class="attention" role="status">
+                <b>{title}</b>
+                <span class="grow">{detail}</span>
+                {asleep.then(|| view! {
+                    <button
+                        type="button"
+                        class="small"
+                        disabled=move || !can_wake || wake.pending().get()
+                        on:click=move |_| {
+                            wake.dispatch(Wake {});
+                        }
+                    >
+                        "Wake now"
+                    </button>
+                })}
+                {(!asleep).then(|| view! {
+                    <button
+                        type="button"
+                        class="secondary small"
+                        on:click=move |_| drawer.open(Group::Pc)
+                    >
+                        "See what's new"
+                    </button>
+                })}
+            </div>
+        })}
+    }
+}
+
+/// Which strip the attention slot shows, if anything: a failed update first,
+/// the PC asleep second — its strip brings the Wake now button, the trailing
+/// `true` — and an update waiting last. `None` when nothing needs the user.
+fn attention(
+    pc: PcView,
+    update_error: Option<&str>,
+    available: Option<&str>,
+    update_available: bool,
+    needs_step: bool,
+) -> Option<(String, String, bool)> {
+    if let Some(error) = update_error {
+        return Some((
+            "The PC service update failed.".to_string(),
+            error.to_string(),
+            false,
+        ));
+    }
+    if matches!(pc, PcView::Asleep) {
+        return Some((
+            "The PC is asleep.".to_string(),
+            "The next request wakes it automatically.".to_string(),
+            true,
+        ));
+    }
+    if update_available {
+        let version = available.unwrap_or("A new version");
+        let mut detail = "Install it to bring the PC up to date.".to_string();
+        if needs_step {
+            detail.push_str(" It needs a step on the PC.");
+        }
+        return Some((format!("PC service {version} is ready."), detail, false));
+    }
+    None
+}
+
+/// The four "today" tiles under the hero, the design's kpirow. Energy and
+/// savings come from the week the overview carries; the two request tiles
+/// from the rows the deck follows.
+#[component]
+fn KpiRow(overview: Overview, rows: RwSignal<Vec<RequestRow>>) -> impl IntoView {
+    let stats = Memo::new(move |_| TodayStats::from_rows(&rows.get()));
+    let days = overview.week.days.clone();
+    let saved = overview.week.totals.energy;
+    view! {
+        <div class="kpirow">
+            <EnergyToday days=days.clone() />
+            <SavedThisWeek days saved_kwh=saved.saved_kwh saved_eur=saved.saved_eur />
+            <RequestsToday stats />
+            <SpeedToday stats />
+        </div>
+    }
+}
+
+/// Energy today: the week's last day, the week's days on the line, and the
+/// change against the day before — more energy is worse, less is better.
+#[component]
+fn EnergyToday(days: Vec<HistoryDay>) -> impl IntoView {
+    let last = days.len().saturating_sub(1);
+    let x = |i: usize| i as f64 / last.max(1) as f64 * 100.0;
+    let points: Vec<(f64, f64)> = days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (x(i), d.energy.kwh))
+        .collect();
+    let value = days.get(last).map(|d| (d.energy.kwh, d.energy.eur));
+    let delta = if days.len() >= 2 {
+        Some(days[last].energy.kwh - days[last - 1].energy.kwh)
+    } else {
+        None
+    };
+    let sub: AnyView = match delta {
+        Some(d) if d > 0.05 => {
+            view! { <span class="delta bad">{format!("▲ {:.1} kWh", d)}</span> " vs yesterday" }
+                .into_any()
+        }
+        Some(d) if d < -0.05 => {
+            view! { <span class="delta good">{format!("▼ {:.1} kWh", -d)}</span> " vs yesterday" }
+                .into_any()
+        }
+        Some(_) => view! { <span class="delta flat">"even with yesterday"</span> }.into_any(),
+        None => view! { "no earlier day yet" }.into_any(),
+    };
+    view! {
+        <div class="ktile">
+            <span class="kl">"Energy today"</span>
+            {match value {
+                Some((kwh, eur)) => view! {
+                    <span class="kv2">
+                        {format!("{kwh:.1}")} <small>{format!("kWh · €{eur:.2}")}</small>
+                    </span>
+                }
+                    .into_any(),
+                None => view! { <span class="kv2">"—"</span> }.into_any(),
+            }}
+            <Spark points />
+            <span class="ks">{sub}</span>
+        </div>
+    }
+}
+
+/// Savings this week: what sleeping saved against keeping the PC awake,
+/// with the days' savings summed on the line. The week is the only span
+/// the data has, so there is no delta against a last week.
+#[component]
+fn SavedThisWeek(days: Vec<HistoryDay>, saved_kwh: f64, saved_eur: f64) -> impl IntoView {
+    let last = days.len().saturating_sub(1);
+    let mut total = 0.0;
+    let points: Vec<(f64, f64)> = days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            total += d.energy.saved_kwh;
+            (i as f64 / last.max(1) as f64 * 100.0, total)
+        })
+        .collect();
+    view! {
+        <div class="ktile">
+            <span class="kl">"Saved this week"</span>
+            <span class="kv2">
+                {format!("{saved_kwh:.1}")} <small>{format!("kWh · €{saved_eur:.2}")}</small>
+            </span>
+            <Spark points />
+            <span class="ks">"asleep instead of awake"</span>
+        </div>
+    }
+}
+
+/// Requests today: the count, the hours they fell into, and the part of the
+/// prompts Strata already held.
+#[component]
+fn RequestsToday(stats: Memo<TodayStats>) -> impl IntoView {
+    view! {
+        <div class="ktile">
+            <span class="kl">"Requests today"</span>
+            {move || {
+                let s = stats.get();
+                let sub = if s.count == 0 {
+                    "no requests yet".to_string()
+                } else {
+                    match s.cached_pct {
+                        Some(p) => format!("{p:.0}% cached prompt tokens"),
+                        None => "no prompt tokens yet".to_string(),
+                    }
+                };
+                let points: Vec<(f64, f64)> = s
+                    .hourly
+                    .iter()
+                    .enumerate()
+                    .map(|(h, &n)| (h as f64 / 23.0 * 100.0, n as f64))
+                    .collect();
                 view! {
-                    <ul class="events">
-                        {events
-                            .into_iter()
-                            .map(|e| {
-                                view! {
-                                    <li>
-                                        <span class="time">{e.time}</span>
-                                        <span class=format!("ev-dot {}", event_class(e.kind))></span>
-                                        <span>
-                                            {event_label(e.kind)}
-                                            {e
-                                                .detail
-                                                .map(|d| {
-                                                    view! { <span class="hint">{format!(" · {d}")}</span> }
-                                                })}
-                                        </span>
-                                    </li>
-                                }
-                            })
-                            .collect_view()}
-                    </ul>
+                    <span class="kv2">{s.count.to_string()}</span>
+                    <Spark points />
+                    <span class="ks">{sub}</span>
                 }
                     .into_any()
+            }}
+        </div>
+    }
+}
+
+/// Speed today: the mean generation speed over the finished rows, the
+/// prefill speed beside it, and the hours' speeds on the line.
+#[component]
+fn SpeedToday(stats: Memo<TodayStats>) -> impl IntoView {
+    view! {
+        <div class="ktile">
+            <span class="kl">"Speed today"</span>
+            {move || {
+                let s = stats.get();
+                let value = s.generation_tok_s;
+                let sub = match (value, s.prefill_tok_s) {
+                    (Some(_), Some(p)) => format!("prefill (prompt) {p:.0} tok/s"),
+                    (Some(_), None) => "no prefill numbers yet".to_string(),
+                    (None, _) => "no finished requests today yet".to_string(),
+                };
+                let points: Vec<(f64, f64)> = s
+                    .speed_hourly
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(h, v)| v.map(|v| (h as f64 / 23.0 * 100.0, v)))
+                    .collect();
+                view! {
+                    <span class="kv2">
+                        {value.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into())}
+                        <small>"tok/s gen"</small>
+                    </span>
+                    <Spark points />
+                    <span class="ks">{sub}</span>
+                }
+                    .into_any()
+            }}
+        </div>
+    }
+}
+
+/// A sparkline: the design's thin violet line with its soft area under it.
+/// `points` are (x from 0 to 100, value); none draws an empty line.
+#[component]
+fn Spark(points: Vec<(f64, f64)>) -> impl IntoView {
+    if points.is_empty() {
+        return view! { <svg class="spark" aria-hidden="true"></svg> }.into_any();
+    }
+    let max = points.iter().map(|&(_, v)| v).fold(0.0, f64::max);
+    let y = |v: f64| {
+        if max > 0.0 {
+            28.0 - (v / max) * 24.0
+        } else {
+            28.0
+        }
+    };
+    let line = points
+        .iter()
+        .map(|(x, v)| format!("{x:.1},{:.1}", y(*v)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let area = format!(
+        "{:.1},30 {line} {:.1},30",
+        points[0].0,
+        points[points.len() - 1].0
+    );
+    view! {
+        <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+            <polygon class="area" points={area} />
+            <polyline points={line} />
+        </svg>
+    }
+    .into_any()
+}
+
+/// The wall's speed card: today's finished rows by model, the busiest
+/// first, each a bar over the fastest model's generation speed.
+#[component]
+fn SpeedByModel(rows: RwSignal<Vec<RequestRow>>) -> impl IntoView {
+    let models = Memo::new(move |_| speed_by_model(&rows.get()));
+    view! {
+        <section class="card c6" aria-labelledby="speed-models-heading">
+            <div class="card-head">
+                <h2 id="speed-models-heading">"Speed by model"</h2>
+                <span class="muted small">"today · gen / prefill (prompt) tok/s"</span>
+            </div>
+            {move || match models.get().as_slice() {
+                [] => view! {
+                    <p class="hint">"No finished requests today yet."</p>
+                }
+                    .into_any(),
+                ms => {
+                    let max = ms
+                        .iter()
+                        .filter_map(|m| m.generation_tok_s)
+                        .fold(0.0, f64::max);
+                    view! {
+                        <div class="cbars">
+                            {ms
+                                .iter()
+                                .enumerate()
+                                .map(|(i, m)| {
+                                    let width = m
+                                        .generation_tok_s
+                                        .map(|g| if max > 0.0 { (g / max * 100.0).clamp(0.0, 100.0) } else { 0.0 })
+                                        .unwrap_or(0.0);
+                                    let fill = if i == 0 { "fill" } else { "fill soft" };
+                                    let num = match (m.generation_tok_s, m.prefill_tok_s) {
+                                        (Some(g), Some(p)) => view! {
+                                            <span class="num">
+                                                {format!("{g:.1}")} <small>{format!("/ {p:.0}")}</small>
+                                            </span>
+                                        }
+                                            .into_any(),
+                                        _ => view! { <span class="num">"—"</span> }.into_any(),
+                                    };
+                                    view! {
+                                        <div class="cbar">
+                                            <span>{m.model.clone()}</span>
+                                            <div class="track">
+                                                <div class=fill style=format!("width:{width:.1}%")></div>
+                                            </div>
+                                            {num}
+                                        </div>
+                                    }
+                                })
+                                .collect_view()}
+                        </div>
+                    }
+                        .into_any()
+                }
             }}
         </section>
     }
 }
 
-/// The PC's state, large, with the button that fits it.
+/// The PC's state, large, with the button that fits it, the ring that
+/// counts down to its next sleep, and the facts the design puts beside it.
 #[component]
-fn Hero(overview: Overview, actions: Actions) -> impl IntoView {
+fn Hero(
+    overview: Overview,
+    live: Live,
+    rows: RwSignal<Vec<RequestRow>>,
+    actions: Actions,
+) -> impl IntoView {
     let Actions {
         wake,
         sleep,
@@ -370,29 +976,118 @@ fn Hero(overview: Overview, actions: Actions) -> impl IntoView {
     } else {
         Icon::Monitor
     };
+    // The fields the ring and the facts read, taken out first: both memos
+    // are 'static, so they cannot borrow `overview`, whose parts the code
+    // above has already moved.
+    let sleep_view = overview.sleep.clone();
+    let idle_timeout_secs = overview.idle_timeout_secs;
+    let overview_now = overview.now;
+    let power = overview.power.clone();
+    // The ring counts down to the scheduled sleep, its arc the part of the
+    // idle window that is left; without one there is nothing to count.
+    let ring = Memo::new(move |_| {
+        let now = live.now().unwrap_or(overview_now);
+        match &sleep_view {
+            SleepView::At(at) if idle_timeout_secs > 0 => {
+                let left = at.saturating_sub(now);
+                let mins = left / 60;
+                let fraction = (left as f64 / idle_timeout_secs as f64).clamp(0.0, 1.0);
+                Some((
+                    if mins >= 1 {
+                        mins.to_string()
+                    } else {
+                        "<1".into()
+                    },
+                    207.3 * (1.0 - fraction),
+                ))
+            }
+            _ => None,
+        }
+    });
+    // The facts beside the state: the newest finished request's speeds and
+    // first token, and the draw at the wall.
+    let facts = Memo::new(move |_| {
+        let latest = rows.with(|r| r.first().cloned());
+        let finished = latest
+            .as_ref()
+            .filter(|r| r.state == RequestState::Finished);
+        (
+            finished.and_then(|r| r.generation_tok_s()),
+            finished.and_then(|r| r.prefill_tok_s()),
+            finished.and_then(|r| r.first_token_ms),
+            match power {
+                PowerView::Watts(w) => Some(w),
+                _ => None,
+            },
+        )
+    });
     view! {
         <section class="card hero" aria-label="PC">
-            <div class="hero-main">
-                <div class=format!("hero-icon {class}")>
-                    <Icon icon size=26 />
+            <div class="hero-info">
+                <div class="hero-main">
+                    <div class=format!("hero-icon {class}")>
+                        <Icon icon size=26 />
+                    </div>
+                    <div>
+                        <p class="eyebrow">"Your PC"</p>
+                        <p class="hero-state">{title}</p>
+                        <p class="muted">{sub}</p>
+                    </div>
                 </div>
-                <div>
-                    <p class="eyebrow">"Your PC"</p>
-                    <p class="hero-state">{title}</p>
-                    <p class="muted">{sub}</p>
+                <div class="hfacts">
+                    {move || {
+                        let (gen_speed, prefill, first, draw) = facts.get();
+                        let text = |value: Option<String>| value.unwrap_or_else(|| "—".into());
+                        let gen_text = text(gen_speed.map(|v| format!("{v:.1} tok/s")));
+                        let prefill_text = text(prefill.map(|v| format!("{v:.0} tok/s")));
+                        let first_text = text(
+                            first.map(|ms| format!("{:.1} s", ms as f64 / 1000.0)),
+                        );
+                        let draw_text = text(draw.map(|w| format!("{w:.0} W")));
+                        view! {
+                            <span class="hf">"GEN SPEED"<b>{gen_text}</b></span>
+                            <span class="hf">"PREFILL SPEED"<b>{prefill_text}</b></span>
+                            <span class="hf">"FIRST TOKEN"<b>{first_text}</b></span>
+                            <span class="hf">"DRAW"<b>{draw_text}</b></span>
+                        }
+                    }}
                 </div>
             </div>
-            <div>{button}</div>
-            {result_text(wake.value())}
-            <SleepResult
-                sleep
-                force_sleep
-                offer=pc == PcView::Awake && setup.agent_configured
-            />
-            <ForceSleepResult force_sleep asleep=pc == PcView::Asleep />
-            <RestartControls restart agent=setup.agent_configured plan_restart cancel_restart />
-            {matches!(planned, PlannedUpdateView::Planned { .. })
-                .then(|| view! { <p role="status">"PC service update planned"</p> })}
+            {move || ring.get().map(|(mins, offset)| view! {
+                <div class="ring">
+                    <svg width="78" height="78" aria-hidden="true">
+                        <circle cx="39" cy="39" r="33" fill="none" stroke="var(--line)" stroke-width="7" />
+                        <circle
+                            cx="39"
+                            cy="39"
+                            r="33"
+                            fill="none"
+                            stroke="var(--accent)"
+                            stroke-width="7"
+                            stroke-linecap="round"
+                            stroke-dasharray="207.3"
+                            stroke-dashoffset={format!("{offset:.1}")}
+                        />
+                    </svg>
+                    <div class="rv">
+                        <b>{mins}</b>
+                        <span>"min to sleep"</span>
+                    </div>
+                </div>
+            })}
+            <div class="hero-actions">
+                <div>{button}</div>
+                {result_text(wake.value())}
+                <SleepResult
+                    sleep
+                    force_sleep
+                    offer=pc == PcView::Awake && setup.agent_configured
+                />
+                <ForceSleepResult force_sleep asleep=pc == PcView::Asleep />
+                <RestartControls restart agent=setup.agent_configured plan_restart cancel_restart />
+                {matches!(planned, PlannedUpdateView::Planned { .. })
+                    .then(|| view! { <p role="status">"PC service update planned"</p> })}
+            </div>
         </section>
     }
 }
@@ -655,89 +1350,6 @@ fn KeepAwakeCard(overview: Overview, actions: Actions) -> impl IntoView {
     }
 }
 
-#[component]
-fn Tiles(overview: Overview, live: Live) -> impl IntoView {
-    let (strata_value, _) = strata_badge(&overview);
-    let strata_sub = strata_sentence(&overview.strata);
-    let (last_value, last_sub) = match overview.last_request.clone() {
-        Some(t) => (t, "Last API request"),
-        None => ("None yet".to_string(), "Since the proxy started"),
-    };
-    let service = overview.pc_service.clone();
-    view! {
-        <div class="tiles">
-            <Tile label="Strata" value=strata_value.to_string() sub=strata_sub>
-                <a class="small" href="/admin/strata/output">
-                    "Output"
-                </a>
-            </Tile>
-            <Tile label="Last request" value=last_value sub=last_sub.to_string() />
-            <section class="card tile">
-                <h2>"Sleep"</h2>
-                <p class="tile-value">
-                    <SleepText sleep=overview.sleep.clone() now=overview.now since=live.since />
-                </p>
-            </section>
-            <ServiceTile service agent=overview.setup.agent_configured />
-        </div>
-    }
-}
-
-#[component]
-fn Tile(
-    label: &'static str,
-    value: String,
-    sub: String,
-    #[prop(optional)] children: Option<Children>,
-) -> impl IntoView {
-    view! {
-        <section class="card tile">
-            <h2>{label}</h2>
-            <p class="tile-value">{value}</p>
-            <p class="muted small">{sub}</p>
-            {children.map(|c| view! { <div>{c()}</div> })}
-        </section>
-    }
-}
-
-#[component]
-fn ServiceTile(service: Option<PcServiceView>, agent: bool) -> impl IntoView {
-    let (value, sub, update) = match service {
-        Some(s) => {
-            let value = s
-                .version
-                .as_ref()
-                .map_or_else(|| "Old version".to_string(), |v| format!("Version {v}"));
-            let sub = if s.updating {
-                "Updating …".to_string()
-            } else if s.update_available {
-                s.available.as_ref().map_or_else(
-                    || "An update is available".to_string(),
-                    |v| format!("Version {v} is available"),
-                )
-            } else {
-                "Up to date".to_string()
-            };
-            (value, sub, s.update_available && !s.updating)
-        }
-        None if agent => (
-            "Not reached yet".to_string(),
-            "Reports once the PC is awake".to_string(),
-            false,
-        ),
-        None => (
-            "Not installed".to_string(),
-            "No gaming mode, no automatic sleep".to_string(),
-            false,
-        ),
-    };
-    view! {
-        <Tile label="PC service" value sub>
-            {update.then(|| view! { <a class="small" href="/admin/pc">"Update on PC page"</a> })}
-        </Tile>
-    }
-}
-
 /// What Strata does, as a sentence.
 pub(crate) fn strata_sentence(strata: &StrataView) -> String {
     match strata {
@@ -777,42 +1389,6 @@ fn idle_text(secs: u64) -> String {
         (0, m) => format!("{m} min"),
         (h, 0) => format!("{h} h"),
         (h, m) => format!("{h} h {m} min"),
-    }
-}
-
-/// `4:05` or `1:02:03`.
-fn duration_text(secs: i64) -> String {
-    let secs = secs.max(0);
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
-/// The countdown, counted down in the browser between two updates.
-#[component]
-fn SleepText(sleep: SleepView, now: u64, since: RwSignal<u64>) -> impl IntoView {
-    let left = move |at: u64| at as i64 - (now + since.get()) as i64;
-    move || match &sleep {
-        SleepView::At(at) => match left(*at) {
-            l if l > 0 => format!("In {}", duration_text(l)),
-            _ => "Now".to_string(),
-        },
-        SleepView::Asleep => "Asleep".into(),
-        SleepView::Waking => "Waking up".into(),
-        SleepView::Gaming => "Not while gaming".into(),
-        SleepView::KeptAwake { until } => format!("Kept awake until {until}"),
-        SleepView::Busy => "Request running".into(),
-        SleepView::Refused { reason, retry_at } => {
-            format!(
-                "Refused: {reason}, next try in {}",
-                duration_text(left(*retry_at))
-            )
-        }
-        SleepView::NoAgent => "Never (no PC service)".into(),
-        SleepView::Unknown => "PC state unknown".into(),
     }
 }
 
@@ -859,5 +1435,61 @@ mod client {
                 t.clear();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::attention;
+    use crate::api::PcView;
+
+    #[test]
+    fn a_failed_update_shows_its_strip_before_the_sleeping_pc() {
+        let (title, detail, wake) = attention(
+            PcView::Asleep,
+            Some("checksum mismatch"),
+            None,
+            false,
+            false,
+        )
+        .expect("a strip");
+        assert_eq!(title, "The PC service update failed.");
+        assert_eq!(detail, "checksum mismatch");
+        assert!(!wake);
+    }
+
+    #[test]
+    fn a_sleeping_pc_shows_its_strip_with_the_wake_button() {
+        let (title, detail, wake) =
+            attention(PcView::Asleep, None, None, false, false).expect("a strip");
+        assert_eq!(title, "The PC is asleep.");
+        assert!(!detail.is_empty());
+        assert!(wake);
+    }
+
+    #[test]
+    fn an_awake_pc_with_an_update_waiting_shows_the_version_and_its_step() {
+        let (title, detail, wake) =
+            attention(PcView::Awake, None, Some("0.3.1"), true, true).expect("a strip");
+        assert_eq!(title, "PC service 0.3.1 is ready.");
+        assert!(detail.contains("It needs a step on the PC."));
+        assert!(!wake);
+    }
+
+    #[test]
+    fn an_update_without_a_version_still_names_itself() {
+        let (title, _, wake) = attention(PcView::Gaming, None, None, true, false).expect("a strip");
+        assert_eq!(title, "PC service A new version is ready.");
+        assert!(!wake);
+    }
+
+    #[test]
+    fn a_pc_that_needs_nothing_shows_no_strip() {
+        assert!(attention(PcView::Awake, None, None, false, false).is_none());
+    }
+
+    #[test]
+    fn a_version_waiting_without_the_flag_stays_off_the_strip() {
+        assert!(attention(PcView::Unknown, None, Some("1.0"), false, false).is_none());
     }
 }

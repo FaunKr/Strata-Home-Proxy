@@ -1,6 +1,5 @@
-//! The history in the *PC* area: the hours the PC spent awake, in gaming mode,
-//! asleep or unobserved. The proxy works out the days; this page only draws
-//! what it says.
+//! The History page: the hours the PC spent awake, in gaming mode, asleep or
+//! unobserved. The proxy works out the days; this page only draws what it says.
 
 use leptos::prelude::*;
 
@@ -30,6 +29,9 @@ pub fn HistoryPage() -> impl IntoView {
         |range| async move { get_history(range).await },
     );
     view! {
+        <div class="page-head">
+            <h1>"History"</h1>
+        </div>
         <Transition fallback=|| view! { <p class="hint">"Loading …"</p> }>
             {move || Suspend::new(async move {
                 match history.await {
@@ -144,7 +146,8 @@ fn Picker(range: RwSignal<String>, from: String, to: String) -> impl IntoView {
     }
 }
 
-/// The last 7 days on the Overview, with the way to the whole history.
+/// The last 7 days on the Overview, with the way to the whole history. On
+/// the wall it takes the half-width `c3` slot.
 #[component]
 pub fn WeekCard(week: HistoryView) -> impl IntoView {
     let totals = week.totals;
@@ -155,10 +158,10 @@ pub fn WeekCard(week: HistoryView) -> impl IntoView {
         "Nothing recorded yet".to_string()
     };
     view! {
-        <section class="card week" aria-labelledby="week-heading">
+        <section class="card week c3" aria-labelledby="week-heading">
             <div class="card-head">
                 <h2 id="week-heading">"Last 7 days"</h2>
-                <a href="/admin/pc/history" class="button secondary">"History"</a>
+                <a href="/admin/history" class="button secondary">"History"</a>
             </div>
             <p class="week-summary">{summary}</p>
             {seen.then(|| view! { <Bars days=week.days.clone() /> })}

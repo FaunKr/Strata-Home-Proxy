@@ -75,7 +75,7 @@ the build's commit (`0.2.0+5e8b9f1`), which the proxy ignores. The same value
 is in the .exe as the text `strata-pc-agent-version:<version>`; this is how
 the proxy reads the version of the .exe in its image without running it. If
 that one is higher or `version` is missing (service from before the update
-button), the *PC* area shows "Update available".
+button), the *PC* settings show "Update available".
 
 `mac` is the MAC address of the network card the request came through (that
 is, the one that must receive the wake packet), or the value `mac` from the
@@ -260,8 +260,8 @@ the web UI then asks for a PC service update.
 
 ## `POST /strata/kill` (for the web UI)
 
-The forced restart of Strata behind *Force restart Strata* in the Strata area,
-with no request body. The service cancels a running Strata job and waits for it
+The forced restart of Strata behind *Force restart Strata* above the *Models*
+and *Connection* settings, with no request body. The service cancels a running Strata job and waits for it
 to end, at most `cancel_wait_secs` (a cancelled `activate`, `set_context` or
 `set_pictures` may restart Strata itself while rolling back; the kill comes
 after that). Then
@@ -319,7 +319,7 @@ waking from standby, gaming mode switched off).
   the old service starts the Strata it stopped again.
 
 The proxy sends this only while the PC is awake and never wakes it for it. A
-service without this endpoint answers 404; the *PC* area then says to set it
+service without this endpoint answers 404; the *PC* settings then say to set it
 up again once with the command from there.
 
 ## `POST /downloads` (for the web UI)
@@ -346,7 +346,7 @@ sleeping. Off: start Strata, allow sleeping. If stopping Strata on fails,
 off leaves the running Strata alone and starts no second one. The same
 holds for the fresh start after standby when the stop before it failed.
 
-## `GET /strata-log` (for the *Output* tab in the *Strata* area)
+## `GET /strata-log` (for the *Output* page)
 
 The Strata output as Server-Sent Events: what a Strata started by the service
 writes to its console. First come the remembered lines (at most 500,
@@ -362,7 +362,7 @@ keep up, the stream ends; on the next connect the remembered lines come
 again. The proxy opens the stream only while someone has the page open and
 the PC is awake anyway.
 
-## Managing Strata (for the *Strata* area)
+## Managing Strata (for the *Models* and *Connection* settings)
 
 The service sets up and manages Strata itself. Every job calls fixed
 programs with values from Strata's own tables; a request never contains

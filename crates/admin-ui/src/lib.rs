@@ -12,6 +12,7 @@ pub mod api;
 pub mod app;
 pub mod confirm;
 pub mod copy;
+pub mod drawer;
 pub mod energy;
 pub mod expert;
 pub mod hardware;
@@ -29,6 +30,7 @@ pub mod strata;
 pub mod strata_output;
 #[cfg(feature = "hydrate")]
 mod stream;
+pub mod today_stats;
 pub mod transport;
 
 pub use app::{App, shell};

@@ -64,10 +64,10 @@ The full walkthrough, from BIOS settings to the first app, is the
 3. Open `http://<NAS-IP>:8080/admin/`, log in with `admin` and set your own
    password. The checklist *Finish setup* on the Overview leads through the
    rest.
-4. In the *PC* area, create the install command and run it in a PowerShell on
+4. In the *PC* settings, create the install command and run it in a PowerShell on
    the PC. This installs the PC service.
-5. In the *Strata* area, press *Set up Strata*, then load a model.
-6. In the *Access* area, create an API key for each app and point the app at
+5. In the *Models* settings, press *Set up Strata*, then load a model.
+6. In the *Access* settings, create an API key for each app and point the app at
    `http://<NAS-IP>:8080`: [Connecting apps](docs/clients.md).
 
 ## Documentation
@@ -76,7 +76,7 @@ All pages are listed in [docs/README.md](docs/README.md). The most used ones:
 
 - [Setup guide](docs/setup.md): the whole setup, with checks and troubleshooting
 - [How it works](docs/how-it-works.md): waking, sleeping, API keys, gaming mode
-- [Web UI](docs/web-ui.md): what each area shows and does
+- [Web UI](docs/web-ui.md): what each page shows and does
 - [Connecting apps](docs/clients.md): opencode, Claude Code, Open WebUI
 - [PC service](docs/pc-service.md): installing, updating and removing it
 - [Automatic updates on TrueNAS](docs/nas-updates.md)

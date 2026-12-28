@@ -341,7 +341,9 @@ async function forced(page, errors) {
     await nav(page, base + '/admin/strata');
     await sees("DeepSeek's engine is not available for this computer yet. Nothing has been downloaded.");
     await page.waitForTimeout(1500);
-    await page.getByRole('button', { name: 'Close' }).click(wait);
+    // Scoped to the card: the drawer's close button, titled "Close settings",
+    // matches the name "Close" too while the drawer is open.
+    await page.locator('section.failed-job').getByRole('button', { name: 'Close' }).click(wait);
     await page.locator('section.failed-job').waitFor({ state: 'detached', ...wait });
     await fetch(`${process.env.FAKE_PC}/fake/last-job?state=done`, { method: 'POST' });
   });
@@ -747,7 +749,7 @@ async function judgePreset(page, errors, name) {
   return issue ? 1 : 0;
 }
 
-// Turns Hide model name on under Strata → Connection and saves it, then
+// Turns Hide model name on in the Connection settings and saves it, then
 // creates an API key that shows the model's real name and switches it to
 // Hide in the key list; all of it again as it was at the end.
 // Returns the number of findings.
@@ -798,7 +800,7 @@ async function publicName(page, errors, name) {
   return issue ? 1 : 0;
 }
 
-// Turns relay mode on under Strata → Connection, sees the switch and its
+// Turns relay mode on in the Connection settings, sees the switch and its
 // end as scripts/fake-pc.js reports them, turns it off again and sees it
 // disabled with its reason in gaming mode.
 // Returns the number of findings.

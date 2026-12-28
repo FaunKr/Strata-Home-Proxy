@@ -2,10 +2,10 @@
 
 The web UI is at `http://<NAS-IP>:8080/admin/`, on the same port as the API.
 Looking at it never wakes the PC and never keeps it awake; only buttons such as
-*Wake PC* do. It has five areas:
-*Overview*, *PC*, *Strata* (tabs *Models*, *Output*, *Version & benchmark*,
-*Connection*, *Requests*), *Access* and *System*. Two badges at the top show
-the state of the PC and of Strata live.
+*Wake PC* do. The sidebar holds the live pages *Overview*, *Requests*,
+*Output* and *History*; the settings sit in a drawer with the groups *Models*,
+*Access*, *PC*, *Connection*, *Transport* and *System*. Two badges at the top
+show the state of the PC and of Strata live.
 
 ## Login
 
@@ -31,7 +31,7 @@ history.
 
 As long as something is missing (Strata address, MAC address, PC service, API
 key, `DATA_DIR`), the checklist *Finish setup* is shown at the top, with links
-to the matching area.
+to the matching setting.
 
 While the web UI is open, the proxy asks the PC service, `/health` and
 Strata's metrics every 5 s. This does not wake the PC and does not keep it
@@ -66,7 +66,7 @@ Every button press ends up in the history as "from the web UI".
   (*Wake PC and update to ...* while the PC sleeps). If the update fails, the
   reason is shown there. The *Overview* only points to the update. Details:
   [PC service](pc-service.md).
-- **History:** how long the PC was awake, in gaming mode, asleep or
+- **History page:** how long the PC was awake, in gaming mode, asleep or
   unobserved, per day, week or month, with an energy estimate.
 
 ## Strata
@@ -76,7 +76,7 @@ Every button press ends up in the history as "from the web UI".
   recommendation for this PC preselected; *Load model* downloads one and
   starts Strata with it.
 - **Output:** what Strata prints.
-- **Version & benchmark:**
+- **Benchmarks** (in the *Connection* settings):
   - *Run benchmark* measures the active model, *Compare models* each
     installed one in turn (about 10 min each, requests wait that long) and
     then activates the previously active one again. The list shows decode and
@@ -114,8 +114,8 @@ Create one API key per app. A key is shown in full only right after creation
 and stored only as a hash in `/data/api-keys.json`. The list shows each key's
 beginning, creation and last use; a revoked key stops working immediately.
 
-Each key says whether its apps see the model's real name: as set in *Strata*,
-tab *Connection* (the default), *Hide* or *Show*. It is chosen when creating
+Each key says whether its apps see the model's real name: as set in the
+*Connection* settings (the default), *Hide* or *Show*. It is chosen when creating
 the key and can be changed in the list.
 
 ## System
@@ -127,7 +127,7 @@ the product version.
 ## Settings
 
 Every value from [deploy/env.example](../deploy/env.example) except
-`DATA_DIR`, `TZ` and `UI_PASSWORD` can be changed in its area and applies as soon as the section is
+`DATA_DIR`, `TZ` and `UI_PASSWORD` can be changed in its group and applies as soon as the section is
 saved; only the proxy's own address (`LISTEN_ADDR`) needs a restart.
 
 The value from the page applies, otherwise the environment variable,
@@ -137,5 +137,5 @@ service always applies. All settings with their defaults:
 [crates/nas-proxy/src/config.rs](../crates/nas-proxy/src/config.rs).
 
 Settings are stored in `/data/settings.json`. Without `DATA_DIR`, the *System*
-area and the checklist warn that changes are lost on restart. The PC
+settings and the checklist warn that changes are lost on restart. The PC
 service's token is never shown.

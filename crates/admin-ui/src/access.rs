@@ -1,5 +1,5 @@
-//! The area "Access": the clients' API keys, the admin password and signing
-//! out.
+//! The *Access* settings: the clients' API keys, the admin password and
+//! signing out.
 
 use leptos::{html::Input, prelude::*};
 
@@ -16,10 +16,7 @@ use crate::{
 #[component]
 pub fn AccessPage() -> impl IntoView {
     view! {
-        <div class="page-head">
-            <h1>"Access"</h1>
-            <p class="lead">"Who may use the proxy, and your admin password."</p>
-        </div>
+        <p class="lead">"Who may use the proxy, and your admin password."</p>
         <ApiKeys />
         <Password />
         <SignOut />
@@ -152,7 +149,7 @@ const MODEL_NAMES: [(KeyModelName, &str, &str); 3] = [
     (
         KeyModelName::Global,
         "global",
-        "Model name as in Strata → Connection",
+        "Model name as in the Connection settings",
     ),
     (KeyModelName::Hide, "hide", "Hide model name"),
     (KeyModelName::Show, "show", "Show model name"),

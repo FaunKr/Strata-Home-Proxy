@@ -29,7 +29,20 @@ pub enum Icon {
     Moon,
     Check,
     ChevronRight,
+    ChevronLeft,
+    ChevronDown,
     Copy,
+    Grid,
+    Activity,
+    Terminal,
+    History,
+    Server,
+    Wifi,
+    Shield,
+    Clock,
+    RotateCcw,
+    AlertTriangle,
+    Play,
 }
 
 /// The icon at `size` pixels; hidden from screen readers, so the text next to
@@ -79,11 +92,72 @@ pub fn Icon(icon: Icon, #[prop(default = 20)] size: u32) -> impl IntoView {
         Icon::Moon => view! { <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /> }.into_any(),
         Icon::Check => view! { <path d="M20 6 9 17l-5-5" /> }.into_any(),
         Icon::ChevronRight => view! { <path d="m9 18 6-6-6-6" /> }.into_any(),
+        Icon::ChevronLeft => view! { <path d="m15 18-6-6 6-6" /> }.into_any(),
+        Icon::ChevronDown => view! { <path d="m6 9 6 6 6-6" /> }.into_any(),
         Icon::Copy => view! {
             <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
             <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
         }
         .into_any(),
+        Icon::Grid => view! {
+            <rect width="7" height="7" x="3" y="3" rx="1" />
+            <rect width="7" height="7" x="14" y="3" rx="1" />
+            <rect width="7" height="7" x="14" y="14" rx="1" />
+            <rect width="7" height="7" x="3" y="14" rx="1" />
+        }
+        .into_any(),
+        Icon::Activity => view! {
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+        }
+        .into_any(),
+        Icon::Terminal => view! {
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" x2="20" y1="19" y2="19" />
+        }
+        .into_any(),
+        Icon::History => view! {
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M12 7v5l4 2" />
+        }
+        .into_any(),
+        Icon::Server => view! {
+            <rect width="20" height="8" x="2" y="2" rx="2" />
+            <rect width="20" height="8" x="2" y="14" rx="2" />
+            <line x1="6" x2="6.01" y1="6" y2="6" />
+            <line x1="6" x2="6.01" y1="18" y2="18" />
+        }
+        .into_any(),
+        Icon::Wifi => view! {
+            <path d="M12 20h.01" />
+            <path d="M2 8.82a15 15 0 0 1 20 0" />
+            <path d="M5 12.859a10 10 0 0 1 14 0" />
+            <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+        }
+        .into_any(),
+        Icon::Shield => view! {
+            <path
+                d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+            />
+        }
+        .into_any(),
+        Icon::Clock => view! {
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+        }
+        .into_any(),
+        Icon::RotateCcw => view! {
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+        }
+        .into_any(),
+        Icon::AlertTriangle => view! {
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+        }
+        .into_any(),
+        Icon::Play => view! { <polygon points="6 3 20 12 6 21 6 3" /> }.into_any(),
     };
     view! {
         <svg

@@ -1,4 +1,4 @@
-//! The tab "Output" of the Strata area: what Strata writes to its console on
+//! The Output page: what Strata writes to its console on
 //! the PC, live from the proxy. It follows the newest line until one
 //! scrolls up.
 
@@ -8,7 +8,7 @@ use leptos::{html::Pre, prelude::*};
 use crate::api::OutputMessage;
 use crate::api::OutputNotice;
 
-/// Lines the tab keeps, like `KEPT` of the PC service's Strata-Ausgabe.
+/// Lines the output page keeps, like `KEPT` of the PC service's Strata-Ausgabe.
 #[cfg(feature = "hydrate")]
 const KEPT: usize = 500;
 
@@ -49,6 +49,9 @@ pub fn OutputTab() -> impl IntoView {
         }
     };
     view! {
+        <div class="page-head">
+            <h1>"Output"</h1>
+        </div>
         <section class="card">
             <div class="card-head">
                 <h2>"Strata output"</h2>
@@ -122,7 +125,7 @@ fn notice_text(notice: OutputNotice) -> Option<&'static str> {
     Some(match notice {
         OutputNotice::Running => return None,
         OutputNotice::Asleep => {
-            "The PC is asleep. The output appears once it is awake; this tab does not wake it."
+            "The PC is asleep. The output appears once it is awake; this page does not wake it."
         }
         OutputNotice::NoAgent => "No PC service is set up, and the output comes through it.",
         OutputNotice::TooOld => {

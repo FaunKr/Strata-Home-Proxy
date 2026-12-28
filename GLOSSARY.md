@@ -57,11 +57,11 @@ The service on the NAS that all requests to Strata go through. In code and file 
 _Avoid_: NAS proxy (except `nas-proxy` in code and file names), gateway
 
 **Web UI**:
-The proxy's pages under `/admin`, split into the areas Overview, PC, Strata, Access and System, plus the login.
+The proxy's pages under `/admin`: the live pages Overview, Requests, Output and History in the sidebar, the settings in a drawer with the groups Models, Access, PC, Connection, Transport and System, plus the login.
 _Avoid_: admin UI, dashboard, Weboberfläche
 
 **Install command**:
-The PowerShell one-liner from the web UI's *PC* area that downloads the PC service from the NAS, installs it and registers it with the proxy.
+The PowerShell one-liner from the web UI's *PC* settings that downloads the PC service from the NAS, installs it and registers it with the proxy.
 _Avoid_: installer, setup link, setup command, Einrichtungsbefehl
 
 **One-time code**:
@@ -119,7 +119,7 @@ The Shelly plug the PC is plugged into. The proxy asks it only when it is set up
 _Avoid_: Shelly, smart plug, Messsteckdose
 
 **Power**:
-What the power plug reports as the PC's current power draw, in watts; the Overview shows it in the Hardware area as *Power*, also while the PC sleeps.
+What the power plug reports as the PC's current power draw, in watts; the Overview shows it in the Hardware card as *Power*, also while the PC sleeps.
 _Avoid_: power consumption, Leistung
 
 **Energy**:
@@ -131,7 +131,7 @@ The energy one finished request took, in Wh and € at today's price, from the p
 _Avoid_: power per request, cost per request
 
 **Energy per 1000 tokens**:
-A model's request energy ÷ its output tokens × 1000, over the last 30 days and over all time, in Wh and € at today's price; the *Models* tab shows it for each installed model. The proxy keeps one row per day and model for it, never trimmed, also for removed models; a request counts for the model the PC service's last report marks as active. The *Models* tab can show it per 1M tokens instead, a choice each browser keeps.
+A model's request energy ÷ its output tokens × 1000, over the last 30 days and over all time, in Wh and € at today's price; the *Models* settings show it for each installed model. The proxy keeps one row per day and model for it, never trimmed, also for removed models; a request counts for the model the PC service's last report marks as active. The *Models* settings can show it per 1M tokens instead, a choice each browser keeps.
 _Avoid_: power per token, efficiency
 
 **Energy estimate**:
@@ -165,11 +165,11 @@ Strata answers the PC service on the PC, but not the proxy: the network between 
 _Avoid_: unreachable (in UI text), Offline
 
 **Public model name**:
-The one model name apps of an API key that hides the model see instead of the model Strata runs (`PUBLIC_MODEL_NAME`, default `strata`): in the list of models, in every answer and while the PC sleeps. Switched with *Hide model name* in *Strata → Connection*; each API key follows the switch or overrides it with *Hide* or *Show*. The image model keeps its own name.
+The one model name apps of an API key that hides the model see instead of the model Strata runs (`PUBLIC_MODEL_NAME`, default `strata`): in the list of models, in every answer and while the PC sleeps. Switched with *Hide model name* in the *Connection* settings; each API key follows the switch or overrides it with *Hide* or *Show*. The image model keeps its own name.
 _Avoid_: alias (Strata's aliases are something else), fake model, model mask
 
 **Relay mode**:
-Strata listens only on the PC itself, and the PC service passes the proxy's requests on to it, adding the Strata key. Only for a Strata started from the Strata Terminal; there is no *Not reachable* in it. Switched in the web UI under *Strata → Connection* (*Relay through the PC service*).
+Strata listens only on the PC itself, and the PC service passes the proxy's requests on to it, adding the Strata key. Only for a Strata started from the Strata Terminal; there is no *Not reachable* in it. Switched in the web UI in the *Connection* settings (*Relay through the PC service*).
 _Avoid_: tunnel, agent relay
 
 **Saved conversations**:
@@ -185,7 +185,7 @@ The PC service's download of a model's files into Strata's data folder before it
 _Avoid_: fetch, pull, setup download (that is Strata's own)
 
 **Download connections**:
-The number of parallel connections a model download uses, 1 to 32, default 16, set under *Strata → Connection* in the section *Downloads*.
+The number of parallel connections a model download uses, 1 to 32, default 16, set in the *Connection* settings, in the section *Downloads*.
 _Avoid_: streams, threads
 
 **Event**:
@@ -197,11 +197,11 @@ What the proxy keeps of events and power plug readings over time; the web UI sho
 _Avoid_: log, Verlauf
 
 **Request log**:
-The proxy's list of the last 1000 requests through it that made the model work, or would have and were refused, with key, model, type, tokens, speeds, request energy and outcome, never their text; requests on their way show as *waking PC* or *running*; the web UI shows it live in the Strata area (tab *Requests*). Not an event, and not Strata's own request monitor.
+The proxy's list of the last 1000 requests through it that made the model work, or would have and were refused, with key, model, type, tokens, speeds, request energy and outcome, never their text; requests on their way show as *waking PC* or *running*; the web UI shows it live on the *Requests* page. Not an event, and not Strata's own request monitor.
 _Avoid_: access log, request history
 
 **Transport check**:
-The web UI's tab in the Strata area that lists the last 100 JSON request bodies that broke on their way to Strata, each with the side it broke on: on arrival at the proxy (which refuses it itself), on the network to the PC service's relay, or refused by Strata as invalid JSON. *Save broken bodies* (`SAVE_BROKEN_BODIES`, off by default) keeps the last 10 such bodies, prompts included; turning it off deletes them.
+The web UI's *Transport* settings that list the last 100 JSON request bodies that broke on their way to Strata, each with the side it broke on: on arrival at the proxy (which refuses it itself), on the network to the PC service's relay, or refused by Strata as invalid JSON. *Save broken bodies* (`SAVE_BROKEN_BODIES`, off by default) keeps the last 10 such bodies, prompts included; turning it off deletes them.
 _Avoid_: debug page, body check
 
 **Request totals**:
@@ -221,7 +221,7 @@ The key Strata asks of every request (`api_key` in the model configs). The PC se
 _Avoid_: Strata API key, STRATA_API_KEY (an older setting of the proxy), token (that is the shared secret of proxy and PC service)
 
 **Strata output**:
-What a Strata started by the PC service writes to its console; the PC service keeps the last 500 lines, the web UI shows them live in the Strata area (tab *Output*). Not an event.
+What a Strata started by the PC service writes to its console; the PC service keeps the last 500 lines, the web UI shows them live on the *Output* page. Not an event.
 _Avoid_: Strata log, log entry (except `strata-log` and `strata.log` in code and file names), Strata-Ausgabe
 
 **Optimization prompt**:
@@ -259,11 +259,11 @@ _Avoid_: run config (that is the model's config file), snapshot
 ## Code benchmark
 
 **Code benchmark**:
-The model solving fixed programming tasks with opencode in the code-bench container on the NAS, scored by hidden tests (Strata → Version & benchmark). The proxy keeps each model's last 20 runs, failed ones too, with their run settings. Not the benchmark, which measures speed.
+The model solving fixed programming tasks with opencode in the code-bench container on the NAS, scored by hidden tests (in the *Connection* settings). The proxy keeps each model's last 20 runs, failed ones too, with their run settings. Not the benchmark, which measures speed.
 _Avoid_: coding test, eval
 
 **Extended code benchmark**:
-The model solving heavier real-world tasks with opencode in the code-bench container, scored by hidden tests, on its own card next to the code benchmark (Strata → Version & benchmark). Each extended task gets the same time limit, 45 minutes by default. The proxy keeps each model's last 20 runs of it in its own results, apart from the code benchmark's.
+The model solving heavier real-world tasks with opencode in the code-bench container, scored by hidden tests, on its own card next to the code benchmark (in the *Connection* settings). Each extended task gets the same time limit, 45 minutes by default. The proxy keeps each model's last 20 runs of it in its own results, apart from the code benchmark's.
 _Avoid_: extended benchmark, second benchmark, hard benchmark
 
 **Repo task**:
@@ -282,7 +282,7 @@ The plain HTTP mirror in the code-bench container that an extended task's pip, n
 _Avoid_: package proxy, registry cache, mirror (alone)
 
 **Judge**:
-The OpenAI-compatible model set under Strata → Connection (`CODE_BENCH_JUDGE_URL`, `CODE_BENCH_JUDGE_KEY`, `CODE_BENCH_JUDGE_MODEL`; the "OpenCode Go" preset fills its base URL) that grades each task's change on a fixed rubric. After a task ends, the proxy asks it once, at temperature 0, with the brief, the reference (one possible solution, for orientation) and the change; the judge's key never reaches the runner. None set, a network or HTTP error or an unreadable answer leaves the task without a score and the run goes on.
+The OpenAI-compatible model set in the *Connection* settings (`CODE_BENCH_JUDGE_URL`, `CODE_BENCH_JUDGE_KEY`, `CODE_BENCH_JUDGE_MODEL`; the "OpenCode Go" preset fills its base URL) that grades each task's change on a fixed rubric. After a task ends, the proxy asks it once, at temperature 0, with the brief, the reference (one possible solution, for orientation) and the change; the judge's key never reaches the runner. None set, a network or HTTP error or an unreadable answer leaves the task without a score and the run goes on.
 _Avoid_: grader, critic
 
 **Quality score**:

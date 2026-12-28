@@ -1,10 +1,10 @@
 //! How request energy and energy per 1000 tokens read, and which token unit
-//! the *Models* tab shows them in. The texts are pure, so they are tested
+//! the *Models* settings show them in. The texts are pure, so they are tested
 //! without a browser; only the remembered choice touches the browser itself.
 
 use crate::api::{EnergyAverage, ModelEnergy, RequestRow};
 
-/// The token unit the *Models* tab shows a model's energy line in.
+/// The token unit the *Models* settings show a model's energy line in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TokenUnit {
     /// Per 1000 tokens, as the proxy's API counts; the default.
@@ -130,8 +130,8 @@ fn average_text(average: &EnergyAverage, unit: TokenUnit) -> String {
     )
 }
 
-/// The *Models* tab's line of an installed model; `None` for a model without
-/// figures or one that is not installed.
+/// The line the *Models* settings show for an installed model; `None` for a
+/// model without figures or one that is not installed.
 pub fn model_energy_line(energy: &ModelEnergy, unit: TokenUnit) -> Option<String> {
     if !energy.installed {
         return None;

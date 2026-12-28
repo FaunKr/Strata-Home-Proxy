@@ -1,11 +1,11 @@
-//! The area "Strata": Strata on the PC as its service reports it, in tabs
-//! for the models, the output, version and benchmark, and the connection.
-//! A job's progress comes live with the overview stream.
+//! The "Strata" settings: Strata on the PC as its service reports it, in the
+//! drawer's groups for the models, the version and benchmark, and the
+//! connection; the output lives on as its own page. A job's progress comes
+//! live with the overview stream.
 
 use std::collections::BTreeMap;
 
 use leptos::{html::Dialog, prelude::*};
-use leptos_router::components::{A, Outlet};
 use strata_pc_protocol::{
     BenchTool, ConversationCache, ExpertProfiles, MAX_SWITCHED_CONTEXT, Pictures, STANDARD_PROFILE,
     StrataFamily, StrataInstall,
@@ -396,7 +396,7 @@ impl Actions {
     }
 }
 
-/// What the tabs share: Strata as the PC service reported it, and the
+/// What the Strata settings share: Strata as the PC service reported it, and the
 /// actions that start and cancel jobs.
 #[derive(Clone, Copy)]
 struct Area {
@@ -430,10 +430,12 @@ impl Area {
     }
 }
 
-/// The frame of the area: heading, tabs, notes and a running job; the tab
-/// comes below.
+/// The Strata context a drawer group mounts on open: the page, the actions,
+/// the state card and a running job's progress. Only one group is open at a
+/// time, so only one provider is alive and `get_strata` runs only for the
+/// group on screen.
 #[component]
-pub fn StrataArea() -> impl IntoView {
+pub fn StrataProvider(children: Children) -> impl IntoView {
     let live = expect_context::<Live>();
     let actions = Actions {
         start: ServerAction::new(),
@@ -450,7 +452,7 @@ pub fn StrataArea() -> impl IntoView {
     let closed_job = RwSignal::new(None::<u64>);
     // Counts up every few seconds while Strata writes the update summary.
     let tick = RwSignal::new(0u32);
-    // Asked for again when a job ends, so the tabs show the result.
+    // Asked for again when a job ends, so the settings show the result.
     let job_ended = RwSignal::new(0u32);
     let running = Memo::new(move |_| {
         live.overview
@@ -516,51 +518,7 @@ pub fn StrataArea() -> impl IntoView {
         live,
     };
     provide_context(area);
-    let tabs = NodeRef::<leptos::html::Nav>::new();
-    #[cfg(feature = "hydrate")]
-    {
-        // On a narrow screen the tabs scroll; keep the current one in view.
-        let location = leptos_router::hooks::use_location();
-        Effect::new(move |_| {
-            location.pathname.track();
-            request_animation_frame(move || {
-                use wasm_bindgen::JsCast;
-                let Some(nav) = tabs.get_untracked() else {
-                    return;
-                };
-                if let Ok(Some(tab)) = nav.query_selector("[aria-current=page]")
-                    && let Ok(tab) = tab.dyn_into::<web_sys::HtmlElement>()
-                {
-                    nav.set_scroll_left(tab.offset_left() - nav.offset_left() - 16);
-                }
-            });
-        });
-    }
     view! {
-        <div class="page-head">
-            <h1>"Strata"</h1>
-            <p class="lead">"The engine on your PC that runs the models."</p>
-        </div>
-        <nav class="tabs" aria-label="Strata" node_ref=tabs>
-            <A href="/admin/strata" exact=true attr:class="tab">
-                "Models"
-            </A>
-            <A href="/admin/strata/output" attr:class="tab">
-                "Output"
-            </A>
-            <A href="/admin/strata/version" attr:class="tab">
-                "Version & benchmark"
-            </A>
-            <A href="/admin/strata/connection" attr:class="tab">
-                "Connection"
-            </A>
-            <A href="/admin/strata/requests" attr:class="tab">
-                "Requests"
-            </A>
-            <A href="/admin/strata/transport" attr:class="tab">
-                "Transport check"
-            </A>
-        </nav>
         <StrataState live />
         {action_error(actions.start.value())}
         {action_error(actions.cancel.value())}
@@ -623,7 +581,7 @@ pub fn StrataArea() -> impl IntoView {
                     })
             })}
         </Transition>
-        <Outlet />
+        {children()}
     }
 }
 
@@ -719,7 +677,7 @@ fn restart_text(forced: &ForcedRestart) -> String {
     text
 }
 
-/// A tab's content once Strata's state has arrived.
+/// A settings group's content once Strata's state has arrived.
 fn with_page<V: IntoView + 'static>(
     content: impl Fn(Area, StrataPage) -> V + Clone + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -841,7 +799,7 @@ fn not_installed() -> impl IntoView {
     view! {
         <p class="hint">
             "Strata is not set up on the PC yet. "
-            <a href="/admin/strata">"Set it up under Models."</a>
+            <a href="/admin#models">"Set it up under Models."</a>
         </p>
     }
 }
@@ -1455,7 +1413,7 @@ fn Models(
     .into_any()
 }
 
-/// The token units the *Models* tab can show its energy lines in.
+/// The token units the *Models* settings can show its energy lines in.
 const UNIT_CHOICES: &[TokenUnit] = &[TokenUnit::Thousand, TokenUnit::Million];
 
 /// One unit the page can press, remembered in this browser (energy.rs).

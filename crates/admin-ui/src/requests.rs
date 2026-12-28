@@ -1,4 +1,4 @@
-//! The tab "Requests" of the Strata area: the request log, live from the
+//! The Requests page: the request log, live from the
 //! proxy, newest first, with the averages per model and two speed charts
 //! above it. A key filter picks the rows all of them cover. On a narrow
 //! screen each row shows the essentials and opens on tap.
@@ -14,7 +14,7 @@ use crate::api::{
 use crate::energy::{request_energy_text, wh_text};
 use crate::request_stats::{ChartPoint, ModelAverages, filtered, keys, request_stats, ticks};
 
-/// Finished rows the tab keeps, like the proxy's `LIMIT`.
+/// Finished rows the page keeps, like the proxy's `LIMIT`.
 #[cfg(feature = "hydrate")]
 const KEPT: usize = 1000;
 
@@ -36,7 +36,7 @@ pub fn RequestsTab() -> impl IntoView {
         },
         lost,
     );
-    // The key whose rows the tab shows; all of them for `None`.
+    // The key whose rows the page shows; all of them for `None`.
     let key = RwSignal::new(None::<String>);
     let key_names = Memo::new(move |_| rows.with(|r| keys(r)));
     // The chosen key while it is in the log; once its last row is gone,
@@ -47,6 +47,9 @@ pub fn RequestsTab() -> impl IntoView {
     });
     let stats = Memo::new(move |_| chosen.with(|k| rows.with(|r| request_stats(r, k.as_deref()))));
     view! {
+        <div class="page-head">
+            <h1>"Requests"</h1>
+        </div>
         <section class="card">
             <div class="card-head">
                 <h2>"Speeds by model"</h2>
@@ -469,9 +472,10 @@ fn RequestLine(row: RequestRow, open: RwSignal<Vec<u64>>) -> impl IntoView {
     }
 }
 
-/// Takes a message of the stream into the rows, newest first.
+/// Takes a message of the stream into the rows, newest first. Shared with
+/// the overview's deck, which follows the same stream for its live cells.
 #[cfg(feature = "hydrate")]
-fn apply(rows: &mut Vec<RequestRow>, message: RequestLogMessage) {
+pub(crate) fn apply(rows: &mut Vec<RequestRow>, message: RequestLogMessage) {
     match message {
         RequestLogMessage::All { rows: all } => *rows = all,
         RequestLogMessage::Row { row } => {

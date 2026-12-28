@@ -8,6 +8,7 @@ use leptos_router::{
 };
 
 use crate::{
+    access::AccessPage,
     api::{ChangePassword, Login, Logout, Session, error_text, get_session},
     confirm::{Confirm, ConfirmDialog},
     drawer::{Drawer, DrawerState, Group},
@@ -15,8 +16,12 @@ use crate::{
     icons::Icon,
     labels::{pc_badge, strata_badge},
     overview::{Live, OverviewPage},
+    pc_setup::PcSetupTab,
     requests::RequestsTab,
+    settings::SystemPage,
+    strata::{ConnectionTab, ModelsTab, StrataProvider, VersionTab},
     strata_output::OutputTab,
+    transport::TransportTab,
 };
 
 /// The HTML page around the app.
@@ -80,20 +85,85 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("output") view=OutputTab />
                     <Route path=path!("history") view=HistoryPage />
                     // The old pages became drawer groups or live sidebar
-                    // pages; the addresses keep working.
-                    <Route path=path!("pc") view=|| view! { <Redirect path="/admin#pc" /> } />
+                    // pages; the addresses keep working. A settings address
+                    // carries its group's content in the main column, so a
+                    // bookmark and a fetch without JavaScript land on the
+                    // content, not on an empty shell; a live address
+                    // redirects to the page that lives on.
+                    <Route
+                        path=path!("pc")
+                        view=|| view! {
+                            <LegacyPage heading="PC">
+                                <PcSetupTab />
+                            </LegacyPage>
+                        }
+                    />
                     <Route
                         path=path!("pc/history")
                         view=|| view! { <Redirect path="/admin/history" /> }
                     />
-                    <Route path=path!("strata") view=|| view! { <Redirect path="/admin#models" /> } />
-                    <Route path=path!("strata/output") view=|| view! { <Redirect path="/admin/output" /> } />
-                    <Route path=path!("strata/version") view=|| view! { <Redirect path="/admin#connection" /> } />
-                    <Route path=path!("strata/connection") view=|| view! { <Redirect path="/admin#connection" /> } />
-                    <Route path=path!("strata/requests") view=|| view! { <Redirect path="/admin/requests" /> } />
-                    <Route path=path!("strata/transport") view=|| view! { <Redirect path="/admin#transport" /> } />
-                    <Route path=path!("access") view=|| view! { <Redirect path="/admin#access" /> } />
-                    <Route path=path!("system") view=|| view! { <Redirect path="/admin#system" /> } />
+                    <Route
+                        path=path!("strata")
+                        view=|| view! {
+                            <LegacyPage heading="Strata">
+                                <StrataProvider>
+                                    <ModelsTab />
+                                </StrataProvider>
+                            </LegacyPage>
+                        }
+                    />
+                    <Route
+                        path=path!("strata/output")
+                        view=|| view! { <Redirect path="/admin/output" /> }
+                    />
+                    <Route
+                        path=path!("strata/version")
+                        view=|| view! {
+                            <LegacyPage heading="Strata">
+                                <StrataProvider>
+                                    <VersionTab />
+                                </StrataProvider>
+                            </LegacyPage>
+                        }
+                    />
+                    <Route
+                        path=path!("strata/connection")
+                        view=|| view! {
+                            <LegacyPage heading="Strata">
+                                <StrataProvider>
+                                    <ConnectionTab />
+                                </StrataProvider>
+                            </LegacyPage>
+                        }
+                    />
+                    <Route
+                        path=path!("strata/requests")
+                        view=|| view! { <Redirect path="/admin/requests" /> }
+                    />
+                    <Route
+                        path=path!("strata/transport")
+                        view=|| view! {
+                            <LegacyPage heading="Strata">
+                                <TransportTab />
+                            </LegacyPage>
+                        }
+                    />
+                    <Route
+                        path=path!("access")
+                        view=|| view! {
+                            <LegacyPage heading="Access">
+                                <AccessPage />
+                            </LegacyPage>
+                        }
+                    />
+                    <Route
+                        path=path!("system")
+                        view=|| view! {
+                            <LegacyPage heading="System">
+                                <SystemPage />
+                            </LegacyPage>
+                        }
+                    />
                 </ParentRoute>
             </Routes>
         </Router>
@@ -269,6 +339,20 @@ fn NavItem(
             <Icon icon=icon size=17 />
             <span>{label}</span>
         </A>
+    }
+}
+
+/// An old settings address: the content its drawer group holds, in the main
+/// column under the heading the page used to carry. The drawer stays the one
+/// door from the sidebar; an address only spares a bookmark (and a fetch
+/// without JavaScript) the round trip through it.
+#[component]
+fn LegacyPage(heading: &'static str, children: Children) -> impl IntoView {
+    view! {
+        <div class="page-head">
+            <h1>{heading}</h1>
+        </div>
+        {children()}
     }
 }
 

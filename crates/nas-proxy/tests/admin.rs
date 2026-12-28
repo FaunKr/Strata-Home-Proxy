@@ -143,12 +143,14 @@ async fn every_area_shows_the_frame_with_the_state_badges() {
     let b = logged_in(&s.url).await;
     for (path, heading) in [
         ("/admin/", "Overview"),
+        ("/admin/requests", "Requests"),
+        ("/admin/output", "Output"),
+        ("/admin/history", "History"),
         ("/admin/pc", "PC"),
-        ("/admin/pc/history", "PC"),
         ("/admin/strata", "Strata"),
-        ("/admin/strata/output", "Strata"),
         ("/admin/strata/version", "Strata"),
         ("/admin/strata/connection", "Strata"),
+        ("/admin/strata/transport", "Strata"),
         ("/admin/access", "Access"),
         ("/admin/system", "System"),
     ] {

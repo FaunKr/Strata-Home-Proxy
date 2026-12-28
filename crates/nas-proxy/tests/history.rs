@@ -155,7 +155,7 @@ async fn an_unknown_range_gives_the_same_rows_as_seven_days() {
 async fn the_history_page_offers_the_csv_download() {
     let s = setup(true, |c| c.idle_check = Duration::from_secs(3600)).await;
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/pc/history").await;
+    let html = b.page("/admin/history").await;
     assert!(html.contains("Download CSV"), "{html}");
     assert!(
         html.contains(r#"href="/admin/history.csv?range=7d" download"#),
@@ -257,7 +257,7 @@ async fn a_fresh_install_explains_the_empty_history() {
     // The idle check never gets to run: the history stays empty.
     let s = setup(true, |c| c.idle_check = Duration::from_secs(3600)).await;
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/pc/history").await;
+    let html = b.page("/admin/history").await;
     assert!(html.contains("Awake and asleep"), "{html}");
     assert!(html.contains("Nothing to show yet"), "{html}");
     assert!(html.contains("Last 7 days"), "{html}");
@@ -271,7 +271,7 @@ async fn the_history_page_names_the_pc_service_it_needs() {
     })
     .await;
     let b = logged_in(&s.url).await;
-    let html = b.page("/admin/pc/history").await;
+    let html = b.page("/admin/history").await;
     assert!(html.contains("Without a PC service"), "{html}");
 }
 

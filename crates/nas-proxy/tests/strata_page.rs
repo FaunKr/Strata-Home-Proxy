@@ -524,13 +524,13 @@ async fn another_model_gets_no_strata_key_from_the_proxy() {
 }
 
 #[tokio::test]
-async fn each_tab_has_its_own_path() {
+async fn each_address_serves_its_own_content() {
     let s = setup(true, |_| {}).await;
     *s.pc.strata_info.lock().unwrap() = Some(strata_info(true));
     let b = logged_in(&s.url).await;
     for (path, content) in [
         ("/admin/strata", "Load another model"),
-        ("/admin/strata/output", "Strata output"),
+        ("/admin/output", "Strata output"),
         ("/admin/strata/version", "Run benchmark"),
         (
             "/admin/strata/connection",
@@ -539,7 +539,6 @@ async fn each_tab_has_its_own_path() {
     ] {
         let html = b.page(path).await;
         assert!(html.contains(content), "{path}: {html}");
-        assert!(html.contains("aria-current=\"page\""), "{path}: {html}");
     }
 }
 

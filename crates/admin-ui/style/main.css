@@ -260,13 +260,18 @@ a.badge { min-height: 32px; }
 .content {
   grid-area: main;
   width: 100%;
-  max-width: 1008px;
   padding: 16px 22px 64px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   overflow-y: auto;
 }
+
+/* The column's children keep their height. A flex column that scrolls
+   shrinks its items to fit what is left, and the hero — the one child with
+   overflow hidden, so no automatic minimum — was crushed to a sliver with
+   its buttons unclickable underneath the tiles below (#506). */
+.content > * { flex-shrink: 0; }
 
 /* --- The settings drawer: a scrim over the page, one accordion of groups --- */
 
@@ -277,7 +282,12 @@ a.badge { min-height: 32px; }
   top: 52px;
   right: 0;
   bottom: 0;
-  width: 560px;
+  /* Wide enough for the settings' widest table whole: the smallest
+     bench table's own width is 896 px, and the drawer's own chrome
+     (group padding and the card around the table) takes ~79 px of it,
+     so anything narrower cuts its columns at the panel edge (#506).
+     Capped by the viewport, so a phone still gets the full screen. */
+  width: min(1000px, 100vw);
   max-width: 100vw;
   background: var(--surface);
   border-left: 1px solid var(--line);

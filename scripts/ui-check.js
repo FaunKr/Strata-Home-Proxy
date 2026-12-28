@@ -1085,6 +1085,118 @@ async function codeBench(page, errors) {
   return findings;
 }
 
+// The page fits its own screen: the document gets no sideways scrollbar, the
+// content column reaches the shell's right edge instead of stopping at a
+// max-width that leaves dead space and a scrollbar of its own in the middle
+// of the screen, and the overview's hero card keeps its whole height — a
+// flex column that scrolls shrinks its items, and the hero, the one child
+// with overflow hidden, was crushed to a sliver with its buttons unclickable
+// underneath the tiles below (#506). Returns the number of findings.
+async function pageFits(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await nav(page, base + '/admin');
+    await page.waitForSelector('.hero', wait);
+    await page.waitForTimeout(800);
+    const facts = await page.evaluate(() => {
+      const doc = document.documentElement;
+      const shell = document.querySelector('.shell').getBoundingClientRect();
+      const content = document.querySelector('main.content').getBoundingClientRect();
+      const hero = document.querySelector('.hero');
+      const btn = hero.querySelector('.hero-btn');
+      btn.scrollIntoView({ block: 'center' });
+      const br = btn.getBoundingClientRect();
+      const top = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+      return {
+        docSideways: doc.scrollWidth - doc.clientWidth,
+        bodySideways: document.body.scrollWidth - document.body.clientWidth,
+        gapRight: Math.round(shell.right - content.right),
+        heroClipped: hero.scrollHeight - hero.clientHeight,
+        btnHit: !!top && (top === btn || btn.contains(top)),
+      };
+    });
+    if (facts.docSideways > 0) throw new Error(`the document scrolls sideways by ${facts.docSideways}px`);
+    if (facts.bodySideways > 0) throw new Error(`the body scrolls sideways by ${facts.bodySideways}px`);
+    if (facts.gapRight > 1) throw new Error(`the content column stops ${facts.gapRight}px short of the shell's edge`);
+    if (facts.heroClipped > 1) throw new Error(`the hero card clips ${facts.heroClipped}px of its own content`);
+    if (!facts.btnHit) throw new Error("the hero card's first button does not take the click");
+    if (process.env.SHOTS === '1') {
+      await page.screenshot({ path: `${process.env.OUT}/${name}_page-fits.jpg`, type: 'jpeg', quality: 60 });
+    }
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} page fits its screen${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
+// The settings drawer: opens from the sidebar's foot on its first group, and
+// is as wide as the viewport allows — wide enough that the settings' widest
+// table shows whole instead of cut at the panel edge (#506). One group is
+// open at a time: a head expands itself and collapses the others, and the
+// head of the open group closes the drawer again. Nothing of the open group
+// sits past the panel's edge outside a table's own scroll box. Returns the
+// number of findings.
+async function settingsDrawer(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  let opened = false;
+  try {
+    await nav(page, base + '/admin');
+    await page.locator('.sidetrigger').click(wait);
+    const drawer = page.locator('aside.drawer');
+    await drawer.waitFor(wait);
+    opened = true;
+    const vw = page.viewportSize().width;
+    const width = await drawer.evaluate(el => Math.round(el.getBoundingClientRect().width));
+    const want = Math.min(1000, vw);
+    if (Math.abs(width - want) > 1) throw new Error(`the drawer is ${width}px wide, not the ${want}px the widest table needs`);
+    const head = i => page.locator('.dghead').nth(i);
+    const expanded = i => head(i).getAttribute('aria-expanded');
+    if ((await expanded(0)) !== 'true') throw new Error('the first group is not open when the drawer opens');
+    if ((await page.locator('.dgroup.open').count()) !== 1) throw new Error('the drawer does not open on exactly one group');
+    if (process.env.SHOTS === '1') {
+      await page.screenshot({ path: `${process.env.OUT}/${name}_settings-drawer.jpg`, type: 'jpeg', quality: 60 });
+    }
+    for (let i = 1; i < 6; i++) {
+      await head(i).click(wait);
+      if ((await expanded(i)) !== 'true') throw new Error(`the ${i + 1}th group did not open`);
+      if ((await page.locator('.dgroup.open').count()) !== 1) throw new Error(`more than one group is open after opening the ${i + 1}th`);
+      for (let j = 0; j < 6; j++) {
+        if (j !== i && (await expanded(j)) !== 'false') throw new Error(`the ${j + 1}th group stayed open beside the ${i + 1}th`);
+      }
+      const past = await page.evaluate(() => {
+        const dr = document.querySelector('aside.drawer').getBoundingClientRect();
+        const body = document.querySelector('.dgroup.open .dgbody');
+        const out = [];
+        for (const el of body.querySelectorAll('*')) {
+          const r = el.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1) continue;
+          if (r.right > dr.right - 1 && !el.closest('.table-scroll')) out.push(el.tagName);
+        }
+        const dbody = document.querySelector('.dbody');
+        return { out: out.slice(0, 3), dbodySideways: dbody.scrollWidth - dbody.clientWidth };
+      });
+      if (past.dbodySideways > 1) throw new Error(`the drawer body scrolls sideways by ${past.dbodySideways}px`);
+      if (past.out.length) throw new Error(`content sits past the panel edge outside a table: ${past.out.join(', ')}`);
+    }
+    await page.locator('.dclose').click(wait);
+    await drawer.waitFor({ state: 'detached', timeout: 15000 });
+    opened = false;
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  } finally {
+    if (opened) await page.locator('.dclose').click({ timeout: 3000 }).catch(() => {});
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} settings drawer${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
 (async () => {
   const browser = await chromium.launch();
   let findings = 0;
@@ -1108,6 +1220,8 @@ async function codeBench(page, errors) {
     for (const area of areas) {
       findings += await check(page, errors, name, area, expected[area] ?? [], area.replace(/\//g, '_'));
     }
+    findings += await pageFits(page, errors, name);
+    findings += await settingsDrawer(page, errors, name);
     findings += await requestCharts(page, errors, name);
     if (name === 'phone') findings += await requestDetails(page, errors, name);
     findings += await optimizationPrompt(page, errors, name);

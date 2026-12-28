@@ -38,6 +38,7 @@ async fn admin_does_not_wake_the_pc() {
         "/admin/pc/history",
         "/admin/strata",
         "/admin/strata/output",
+        "/admin/strata/requests",
         "/admin/access",
         "/admin/system",
         "/admin/api/strata-output-stream",

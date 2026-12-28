@@ -12,7 +12,6 @@ use crate::{
         get_setup,
     },
     confirm::{Confirm, Question},
-    drawer::{DrawerState, Group},
     hardware::HardwareCard,
     history::WeekCard,
     icons::Icon,
@@ -150,9 +149,9 @@ fn SetupCard(setup: Setup) -> impl IntoView {
             "MAC address of the PC",
             setup.mac_known,
             "Set MAC",
-            "/admin#pc",
+            "/admin/pc",
         ),
-        ("PC service", setup.agent_configured, "Install", "/admin#pc"),
+        ("PC service", setup.agent_configured, "Install", "/admin/pc"),
         (
             "API key for your clients",
             setup.api_key_exists,
@@ -222,7 +221,7 @@ fn Body(
         view! {
             <p class="warning" role="status">
                 {format!("Strata job running: {}{percent}. ", strata_job_label(j.kind))}
-                <a href="/admin#models">"View"</a>
+                <a href="/admin/strata">"View"</a>
             </p>
         }
     });
@@ -518,10 +517,9 @@ fn Deck(
 /// The amber strip under the deck: what needs the user now. A failed update
 /// comes first; then the PC asleep — the design gives that state its own
 /// strip, with the Wake now button; then an update waiting. The door to the
-/// updates is the settings drawer's PC group.
+/// updates is the PC page.
 #[component]
 fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
-    let drawer = expect_context::<DrawerState>();
     let wake = actions.wake;
     let can_wake = overview.setup.mac_known && overview.setup.configured;
     let service = overview.pc_service.as_ref();
@@ -550,13 +548,7 @@ fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
                     </button>
                 })}
                 {(!asleep).then(|| view! {
-                    <button
-                        type="button"
-                        class="secondary small"
-                        on:click=move |_| drawer.open(Group::Pc)
-                    >
-                        "See what's new"
-                    </button>
+                    <a href="/admin/pc" class="button secondary small">"See what's new"</a>
                 })}
             </div>
         })}
@@ -1087,6 +1079,7 @@ fn Hero(
                 <RestartControls restart agent=setup.agent_configured plan_restart cancel_restart />
                 {matches!(planned, PlannedUpdateView::Planned { .. })
                     .then(|| view! { <p role="status">"PC service update planned"</p> })}
+                <a href="/admin/pc" class="hero-link">"PC service and updates"</a>
             </div>
         </section>
     }

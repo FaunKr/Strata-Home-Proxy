@@ -799,7 +799,7 @@ fn not_installed() -> impl IntoView {
     view! {
         <p class="hint">
             "Strata is not set up on the PC yet. "
-            <a href="/admin#models">"Set it up under Models."</a>
+            <a href="/admin/strata">"Set it up under Models."</a>
         </p>
     }
 }

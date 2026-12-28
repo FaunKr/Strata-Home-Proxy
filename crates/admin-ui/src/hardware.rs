@@ -23,7 +23,7 @@ pub fn HardwareCard(hardware: Option<HardwareView>, pc: PcView, power: PowerView
         HardwareView::Unsupported => view! {
             <p class="muted small">
                 "Update the PC service to see hardware values. "
-                <a href="/admin#pc">"Update on PC page"</a>
+                <a href="/admin/pc">"Update on PC page"</a>
             </p>
         }
         .into_any(),

@@ -1533,10 +1533,16 @@ impl CodeBenchSuite {
     }
 }
 
+/// The card's data for `suite`. `fresh` when the first render asks or a
+/// model job ended, when the installed models may have changed; a
+/// progress poll keeps the proxy's last model report.
 #[server(prefix = "/admin/api", endpoint = "code-bench")]
-pub async fn get_code_bench(suite: CodeBenchSuite) -> Result<CodeBenchPage, ServerFnError> {
+pub async fn get_code_bench(
+    suite: CodeBenchSuite,
+    fresh: bool,
+) -> Result<CodeBenchPage, ServerFnError> {
     require_login(false).await?;
-    Ok(backend()?.code_bench(suite).await)
+    Ok(backend()?.code_bench(suite, fresh).await)
 }
 
 /// Lets the active model solve the suite's tasks; the PC wakes with the

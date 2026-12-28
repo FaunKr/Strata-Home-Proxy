@@ -390,9 +390,9 @@ impl Backend for UiBackend {
         async move { crate::update_summary::generate(&state, BY_UI).await }.boxed()
     }
 
-    fn code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, CodeBenchPage> {
+    fn code_bench(&self, suite: CodeBenchSuite, fresh: bool) -> BoxFuture<'static, CodeBenchPage> {
         let state = Arc::clone(&self.0);
-        async move { crate::code_bench::page(&state, suite.into()).await }.boxed()
+        async move { crate::code_bench::page(&state, suite.into(), fresh).await }.boxed()
     }
 
     fn start_code_bench(&self, suite: CodeBenchSuite) -> BoxFuture<'static, Result<(), String>> {

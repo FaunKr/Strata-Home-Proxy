@@ -102,6 +102,10 @@ pub struct FakePc {
     /// status poll: a test that needs the PC service's model names (request
     /// energy, request totals, `strata_up`) reads the page after setting it.
     pub strata_info: Mutex<Option<StrataReport>>,
+    /// Reads of the PC service's `GET /strata`, counted once asked for and
+    /// awake: a progress poll of a code benchmark card keeps the report the
+    /// page took over instead of asking again.
+    pub strata_info_queries: AtomicUsize,
     /// The PC service's running or last Strata job.
     pub strata_job: Mutex<Option<StrataJob>>,
     /// The expert profile that learns on the active model, as `/status`
@@ -1058,6 +1062,7 @@ pub async fn agent_strata(State(pc): State<Pc>) -> Response {
     if !pc.up() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    pc.strata_info_queries.fetch_add(1, Ordering::SeqCst);
     pc.strata_info_asked.notify_waiters();
     let delay = *pc.strata_info_delay.lock().unwrap();
     tokio::time::sleep(delay).await;

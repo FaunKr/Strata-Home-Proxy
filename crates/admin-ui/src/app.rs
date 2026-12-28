@@ -205,7 +205,7 @@ fn Layout() -> impl IntoView {
     }
 }
 
-/// Header with the live state, the live-only sidebar, and the page. The
+/// Header with the live state, the sidebar, and the page. The
 /// overview stream is opened here once and shared with the pages. Settings
 /// live behind the trigger at the sidebar's foot, in the drawer.
 #[component]
@@ -244,9 +244,9 @@ fn Frame() -> impl IntoView {
     }
 }
 
-/// The live-only sidebar: the four live views under a "Live" band, and at
-/// the foot the door to settings, the versions, and the fold into the icon
-/// rail.
+/// The sidebar: the four live views under a "Live" band, the models page
+/// under a "Strata" band, and at the foot the door to settings, the versions,
+/// and the fold into the icon rail.
 #[component]
 fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
     let drawer = expect_context::<DrawerState>();
@@ -265,6 +265,8 @@ fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
                 <NavItem href="/admin/requests" icon=Icon::Activity label="Requests" />
                 <NavItem href="/admin/output" icon=Icon::Terminal label="Output" />
                 <NavItem href="/admin/history" icon=Icon::History label="History" />
+                <div class="band">"Strata"</div>
+                <NavItem href="/admin/strata" icon=Icon::Layers label="Models" exact=true />
             </div>
             <div class="sidefoot">
                 <button
@@ -342,6 +344,7 @@ fn NavItem(
             exact=exact
             attr:class="navbtn"
             attr:data-label=label
+            attr:aria-label=label
         >
             <Icon icon=icon size=17 />
             <span>{label}</span>

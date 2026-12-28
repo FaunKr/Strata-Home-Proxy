@@ -57,7 +57,7 @@ The service on the NAS that all requests to Strata go through. In code and file 
 _Avoid_: NAS proxy (except `nas-proxy` in code and file names), gateway
 
 **Web UI**:
-The proxy's pages under `/admin`: the live pages Overview, Requests, Output and History in the sidebar, the pages Models and PC, the settings in a drawer with the groups Access, Connection, Transport and System, plus the login.
+The proxy's pages under `/admin`: the live pages Overview, Requests, Output and History under the *Live* band in the sidebar, the models page under the *Strata* band, the PC page from the overview, the settings in a drawer with the groups Access, Connection, Transport and System, plus the login.
 _Avoid_: admin UI, dashboard, Weboberfläche
 
 **Install command**:
@@ -259,11 +259,11 @@ _Avoid_: run config (that is the model's config file), snapshot
 ## Code benchmark
 
 **Code benchmark**:
-The model solving fixed programming tasks with opencode in the code-bench container on the NAS, scored by hidden tests (in the *Connection* settings). The proxy keeps each model's last 20 runs, failed ones too, with their run settings. Not the benchmark, which measures speed.
+The model solving fixed programming tasks with opencode in the code-bench container on the NAS, scored by hidden tests (on the models page). The proxy keeps each model's last 20 runs, failed ones too, with their run settings. Not the benchmark, which measures speed.
 _Avoid_: coding test, eval
 
 **Extended code benchmark**:
-The model solving heavier real-world tasks with opencode in the code-bench container, scored by hidden tests, on its own card next to the code benchmark (in the *Connection* settings). Each extended task gets the same time limit, 45 minutes by default. The proxy keeps each model's last 20 runs of it in its own results, apart from the code benchmark's.
+The model solving heavier real-world tasks with opencode in the code-bench container, scored by hidden tests, on its own card next to the code benchmark (on the models page). Each extended task gets the same time limit, 45 minutes by default. The proxy keeps each model's last 20 runs of it in its own results, apart from the code benchmark's.
 _Avoid_: extended benchmark, second benchmark, hard benchmark
 
 **Repo task**:

@@ -16,20 +16,20 @@ const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/ad
 // hidden on a phone, so a text only it shows belongs in a check of its own.
 const expected = {
   '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh', 'PC service and updates'],
-  // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM.
-  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.'],
+  // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM. The
+  // benchmarks from scripts/fake-pc.js, the code benchmarks from
+  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
+  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load'],
   // The program and changelog from scripts/ui-check.sh.
   '/admin/pc': ['The PC service, and how the proxy wakes your PC and lets it sleep.', 'Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
-  // Benchmarks from scripts/fake-pc.js, the code benchmarks from
-  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
   // The requests sendRequests made through the proxy.
   '/admin/strata/requests': ['Request log', 'Chat app', 'prompt → tool call', 'Gen. tok/s', '40.0', 'embedding', 'Strata error 404',
     'Speeds by model', 'All keys', 'Qwen3-30B-A3B', '1600.0', 'Generation tok/s over time', 'Generation tok/s by prompt tokens'],
   // The cut body sendRequests sent, which the proxy refused.
   '/admin/strata/transport': ['Save broken bodies', 'prompts included', 'Broken request bodies', 'Arrival', 'byte 25 of 25', 'Chat app'],
   '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections', 'Code benchmark judge', 'OpenCode Go'],
-  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Remove old Strata folder'],
+  '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Remove old Strata folder'],
 };
 // After the areas, scripts/fake-pc.js moves upstream on and holds or refuses
 // the summary, so the Version tab shows the other two summary states.
@@ -617,7 +617,7 @@ async function benchHistory(page, errors, name) {
   errors.length = 0;
   let issue = null;
   try {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /^▸ IQ3_XXS/ }).click(wait);
     const earlier = page.locator('tr.bench-earlier');
@@ -1064,7 +1064,7 @@ async function codeBench(page, errors) {
   const extended = page.locator('section[data-bench=extended]');
 
   findings += await step('the extended card runs with the active model', 'extended', async () => {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     await page.waitForTimeout(2000);
     await extended.getByRole('button', { name: 'Run extended benchmark' }).click(wait);
     const dialog = page.locator('dialog.confirm');
@@ -1077,7 +1077,7 @@ async function codeBench(page, errors) {
   });
 
   findings += await step('the dialog and a run over all models', 'all', async () => {
-    await nav(page, base + '/admin/strata/version');
+    await nav(page, base + '/admin/strata');
     // The model count comes from the Strata answer the area visit above left;
     // give the card time to read it before opening the dialog.
     await page.waitForTimeout(2000);
@@ -1308,6 +1308,41 @@ async function movedPages(page, errors, name) {
   return issue ? 1 : 0;
 }
 
+// The left bar's second band (#517): the models page under a "Strata" band,
+// below the live views, one click from anywhere. The phone's bottom bar hides
+// the bands and keeps the buttons, so there only the item is checked.
+async function sidebarModels(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await nav(page, base + '/admin');
+    const bands = page.locator('.sidebar .band');
+    const shown = [];
+    for (let i = 0; i < await bands.count(); i++) {
+      if (await bands.nth(i).isVisible()) shown.push((await bands.nth(i).innerText()).trim().toUpperCase());
+    }
+    if (name === 'phone') {
+      if (shown.length) throw new Error(`the phone's bottom bar shows a band: ${shown.join(', ')}`);
+    } else if (shown.join(', ') !== 'LIVE, STRATA') {
+      throw new Error(`the sidebar's bands read: ${shown.join(', ')}`);
+    }
+    const item = page.locator('.sidebar a.navbtn[href="/admin/strata"]');
+    await item.waitFor(wait);
+    if (!(await item.isVisible())) throw new Error('the Models item is not visible');
+    const label = (await item.innerText()).trim();
+    if (label !== 'Models') throw new Error(`the Models item reads "${label}"`);
+    await item.click(wait);
+    await page.waitForURL('**/admin/strata', wait);
+    await page.locator('.page-head h1', { hasText: 'Models' }).waitFor(wait);
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} sidebar models${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
 (async () => {
   const browser = await chromium.launch();
   let findings = 0;
@@ -1334,6 +1369,7 @@ async function movedPages(page, errors, name) {
     findings += await pageFits(page, errors, name);
     findings += await settingsDrawer(page, errors, name);
     findings += await movedPages(page, errors, name);
+    findings += await sidebarModels(page, errors, name);
     // The wide views and the zoom case verify the layout only: the passes
     // below drive the product, and no width or zoom changes what they test.
     if (!layoutOnly) {

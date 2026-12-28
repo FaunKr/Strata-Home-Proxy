@@ -3,8 +3,9 @@
 The web UI is at `http://<NAS-IP>:8080/admin/`, on the same port as the API.
 Looking at it never wakes the PC and never keeps it awake; only buttons such as
 *Wake PC* do. The sidebar holds the live pages *Overview*, *Requests*,
-*Output* and *History*; the settings sit in a drawer with the groups *Models*,
-*Access*, *PC*, *Connection*, *Transport* and *System*. Two badges at the top
+*Output* and *History* under a *Live* band, and the *Models* page under a
+*Strata* band; the settings sit in a drawer with the groups *Access*,
+*Connection*, *Transport* and *System*. Two badges at the top
 show the state of the PC and of Strata live.
 
 ## Login
@@ -76,7 +77,7 @@ Every button press ends up in the history as "from the web UI".
   recommendation for this PC preselected; *Load model* downloads one and
   starts Strata with it.
 - **Output:** what Strata prints.
-- **Benchmarks** (in the *Connection* settings):
+- **Benchmarks** (on the *Models* page):
   - *Run benchmark* measures the active model, *Compare models* each
     installed one in turn (about 10 min each, requests wait that long) and
     then activates the previously active one again. The list shows decode and

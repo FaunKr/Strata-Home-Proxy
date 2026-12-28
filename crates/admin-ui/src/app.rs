@@ -11,7 +11,7 @@ use crate::{
     access::AccessPage,
     api::{ChangePassword, Login, Logout, Session, error_text, get_session},
     confirm::{Confirm, ConfirmDialog},
-    drawer::{Drawer, DrawerState, Group},
+    drawer::{Drawer, DrawerState},
     history::HistoryPage,
     icons::Icon,
     labels::{pc_badge, strata_badge},
@@ -84,18 +84,21 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("requests") view=RequestsTab />
                     <Route path=path!("output") view=OutputTab />
                     <Route path=path!("history") view=HistoryPage />
-                    // The old pages became drawer groups or live sidebar
-                    // pages; the addresses keep working. A settings address
-                    // carries its group's content in the main column, so a
-                    // bookmark and a fetch without JavaScript land on the
-                    // content, not on an empty shell; a live address
-                    // redirects to the page that lives on.
+                    // Models and the PC are pages of their own, not settings
+                    // of the proxy; the other old addresses became drawer
+                    // groups or live sidebar pages, and the addresses keep
+                    // working. A settings address carries its group's content
+                    // in the main column, so a bookmark and a fetch without
+                    // JavaScript land on the content, not on an empty shell;
+                    // a live address redirects to the page that lives on.
                     <Route
                         path=path!("pc")
                         view=|| view! {
-                            <LegacyPage heading="PC">
-                                <PcSetupTab />
-                            </LegacyPage>
+                            <div class="page-head">
+                                <h1>"PC"</h1>
+                                <p class="lead">"The PC service, and how the proxy wakes your PC and lets it sleep."</p>
+                            </div>
+                            <PcSetupTab />
                         }
                     />
                     <Route
@@ -105,11 +108,13 @@ pub fn App() -> impl IntoView {
                     <Route
                         path=path!("strata")
                         view=|| view! {
-                            <LegacyPage heading="Strata">
-                                <StrataProvider>
-                                    <ModelsTab />
-                                </StrataProvider>
-                            </LegacyPage>
+                            <div class="page-head">
+                                <h1>"Models"</h1>
+                                <p class="lead">"The engine on your PC that runs the models."</p>
+                            </div>
+                            <StrataProvider>
+                                <ModelsTab />
+                            </StrataProvider>
                         }
                     />
                     <Route
@@ -229,7 +234,9 @@ fn Frame() -> impl IntoView {
             </header>
             <Sidebar live collapsed />
             <main class="content">
-                <Outlet />
+                <div class="page">
+                    <Outlet />
+                </div>
             </main>
             <Drawer />
             <ConfirmDialog confirm />
@@ -265,7 +272,7 @@ fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
                     class="sidetrigger"
                     title="Open settings"
                     attr:data-label="Settings"
-                    on:click=move |_| drawer.open(Group::Models)
+                    on:click=move |_| drawer.show()
                 >
                     <Icon icon=Icon::Sliders size=17 />
                     <span>"Settings"</span>

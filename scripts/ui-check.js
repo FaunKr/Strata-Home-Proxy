@@ -15,11 +15,11 @@ const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/ad
 // Each text must show at both widths: a column with the class `wide` is
 // hidden on a phone, so a text only it shows belongs in a check of its own.
 const expected = {
-  '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh'],
+  '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh', 'PC service and updates'],
   // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM.
-  '/admin/strata': ['needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.'],
+  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.'],
   // The program and changelog from scripts/ui-check.sh.
-  '/admin/pc': ['Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
+  '/admin/pc': ['The PC service, and how the proxy wakes your PC and lets it sleep.', 'Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
   // Benchmarks from scripts/fake-pc.js, the code benchmarks from
   // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json.
@@ -1086,24 +1086,42 @@ async function codeBench(page, errors) {
 }
 
 // The page fits its own screen: the document gets no sideways scrollbar, the
-// content column reaches the shell's right edge instead of stopping at a
-// max-width that leaves dead space and a scrollbar of its own in the middle
-// of the screen, and the overview's hero card keeps its whole height — a
-// flex column that scrolls shrinks its items, and the hero, the one child
-// with overflow hidden, was crushed to a sliver with its buttons unclickable
-// underneath the tiles below (#506). Returns the number of findings.
+// centered page column keeps an equal empty gutter on each side on a wide
+// screen and never grows past the design's 1008px (#512), and the overview's
+// hero card keeps its whole height — a flex column that scrolls shrinks its
+// items, and the hero, the one child with overflow hidden, was crushed to a
+// sliver with its buttons unclickable underneath the tiles below (#506).
+// Returns the number of findings.
 async function pageFits(page, errors, name) {
   const wait = { timeout: 15000 };
   errors.length = 0;
   let issue = null;
+  // The column and the empty gutters beside it, inside the scroller's
+  // padding and past its scrollbar: what a centered column leaves.
+  const gutters = () => {
+    const content = document.querySelector('main.content');
+    const col = content.querySelector(':scope > .page');
+    if (!col) return { hasCol: false };
+    const cs = window.getComputedStyle(content);
+    const padL = parseFloat(cs.paddingLeft);
+    const padR = parseFloat(cs.paddingRight);
+    const cr = content.getBoundingClientRect();
+    const scrollW = content.offsetWidth - content.clientWidth;
+    const pr = col.getBoundingClientRect();
+    return {
+      hasCol: true,
+      colW: Math.round(pr.width),
+      gapLeft: Math.round(pr.left - cr.left - padL),
+      gapRight: Math.round(cr.right - scrollW - pr.right - padR),
+    };
+  };
   try {
     await nav(page, base + '/admin');
     await page.waitForSelector('.hero', wait);
     await page.waitForTimeout(800);
+    const vp = page.viewportSize();
     const facts = await page.evaluate(() => {
       const doc = document.documentElement;
-      const shell = document.querySelector('.shell').getBoundingClientRect();
-      const content = document.querySelector('main.content').getBoundingClientRect();
       const hero = document.querySelector('.hero');
       const btn = hero.querySelector('.hero-btn');
       btn.scrollIntoView({ block: 'center' });
@@ -1112,16 +1130,35 @@ async function pageFits(page, errors, name) {
       return {
         docSideways: doc.scrollWidth - doc.clientWidth,
         bodySideways: document.body.scrollWidth - document.body.clientWidth,
-        gapRight: Math.round(shell.right - content.right),
         heroClipped: hero.scrollHeight - hero.clientHeight,
         btnHit: !!top && (top === btn || btn.contains(top)),
       };
     });
     if (facts.docSideways > 0) throw new Error(`the document scrolls sideways by ${facts.docSideways}px`);
     if (facts.bodySideways > 0) throw new Error(`the body scrolls sideways by ${facts.bodySideways}px`);
-    if (facts.gapRight > 1) throw new Error(`the content column stops ${facts.gapRight}px short of the shell's edge`);
     if (facts.heroClipped > 1) throw new Error(`the hero card clips ${facts.heroClipped}px of its own content`);
     if (!facts.btnHit) throw new Error("the hero card's first button does not take the click");
+    // The column at this viewport: centered, never wider than the design.
+    const own = await page.evaluate(gutters);
+    if (!own.hasCol) throw new Error('the content column has no centered page of its own');
+    if (Math.abs(own.gapLeft - own.gapRight) > 1) {
+      throw new Error(`the page column is off-center: ${own.gapLeft}px left, ${own.gapRight}px right`);
+    }
+    // And on a wide screen: the empty columns exist and stay equal (#512).
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.waitForTimeout(400);
+    const wide = await page.evaluate(gutters);
+    await page.setViewportSize(vp);
+    if (!wide.hasCol) throw new Error('the content column has no centered page of its own');
+    if (wide.colW > 1009) {
+      throw new Error(`the page column grows to ${wide.colW}px on a wide screen, past the design's 1008px`);
+    }
+    if (wide.gapLeft < 1 || wide.gapRight < 1) {
+      throw new Error(`the page column fills the wide screen: ${wide.gapLeft}px left, ${wide.gapRight}px right`);
+    }
+    if (Math.abs(wide.gapLeft - wide.gapRight) > 1) {
+      throw new Error(`the page column is off-center on a wide screen: ${wide.gapLeft}px left, ${wide.gapRight}px right`);
+    }
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_page-fits.jpg`, type: 'jpeg', quality: 60 });
     }
@@ -1133,11 +1170,13 @@ async function pageFits(page, errors, name) {
   return issue ? 1 : 0;
 }
 
-// The settings drawer: opens from the sidebar's foot on its first group, and
-// is as wide as the viewport allows — wide enough that the settings' widest
-// table shows whole instead of cut at the panel edge (#506). One group is
-// open at a time: a head expands itself and collapses the others, and the
-// head of the open group closes the drawer again. Nothing of the open group
+// The settings drawer: opens from the sidebar's foot with every group folded,
+// and is as wide as the viewport allows — wide enough that the settings'
+// widest table shows whole instead of cut at the panel edge (#506). It holds
+// the proxy's own settings only — Access, Connection, Transport and System;
+// Models and the PC are pages of their own now (#511). One group unfolds at a
+// time: a head expands itself and folds the others, and the head of the open
+// group folds it again while the drawer stands. Nothing of the open group
 // sits past the panel's edge outside a table's own scroll box. Returns the
 // number of findings.
 async function settingsDrawer(page, errors, name) {
@@ -1155,18 +1194,24 @@ async function settingsDrawer(page, errors, name) {
     const width = await drawer.evaluate(el => Math.round(el.getBoundingClientRect().width));
     const want = Math.min(1000, vw);
     if (Math.abs(width - want) > 1) throw new Error(`the drawer is ${width}px wide, not the ${want}px the widest table needs`);
+    const groups = (await page.locator('.dghead b').allTextContents()).map(t => t.trim().toLowerCase());
+    const wantGroups = ['access', 'connection', 'transport', 'system'];
+    if (groups.join(',') !== wantGroups.join(',')) {
+      throw new Error(`the drawer's groups are ${groups.join(', ')}, not ${wantGroups.join(', ')}`);
+    }
     const head = i => page.locator('.dghead').nth(i);
     const expanded = i => head(i).getAttribute('aria-expanded');
-    if ((await expanded(0)) !== 'true') throw new Error('the first group is not open when the drawer opens');
-    if ((await page.locator('.dgroup.open').count()) !== 1) throw new Error('the drawer does not open on exactly one group');
+    for (let i = 0; i < wantGroups.length; i++) {
+      if ((await expanded(i)) !== 'false') throw new Error('a group is open when the drawer opens from the sidebar');
+    }
     if (process.env.SHOTS === '1') {
       await page.screenshot({ path: `${process.env.OUT}/${name}_settings-drawer.jpg`, type: 'jpeg', quality: 60 });
     }
-    for (let i = 1; i < 6; i++) {
+    for (let i = 0; i < wantGroups.length; i++) {
       await head(i).click(wait);
       if ((await expanded(i)) !== 'true') throw new Error(`the ${i + 1}th group did not open`);
       if ((await page.locator('.dgroup.open').count()) !== 1) throw new Error(`more than one group is open after opening the ${i + 1}th`);
-      for (let j = 0; j < 6; j++) {
+      for (let j = 0; j < wantGroups.length; j++) {
         if (j !== i && (await expanded(j)) !== 'false') throw new Error(`the ${j + 1}th group stayed open beside the ${i + 1}th`);
       }
       const past = await page.evaluate(() => {
@@ -1184,6 +1229,11 @@ async function settingsDrawer(page, errors, name) {
       if (past.dbodySideways > 1) throw new Error(`the drawer body scrolls sideways by ${past.dbodySideways}px`);
       if (past.out.length) throw new Error(`content sits past the panel edge outside a table: ${past.out.join(', ')}`);
     }
+    // The open group's own head folds it again; the drawer stands, folded.
+    await head(3).click(wait);
+    if ((await expanded(3)) !== 'false') throw new Error('the open group did not fold on its own head');
+    if ((await page.locator('.dgroup.open').count()) !== 0) throw new Error('a group stayed open after folding it');
+    await drawer.waitFor(wait);
     await page.locator('.dclose').click(wait);
     await drawer.waitFor({ state: 'detached', timeout: 15000 });
     opened = false;
@@ -1194,6 +1244,40 @@ async function settingsDrawer(page, errors, name) {
   }
   if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
   console.log(`${issue ? 'FAIL' : 'ok  '} ${name} settings drawer${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
+// The pages Models and the PC, out of the settings drawer (#511): no link on
+// the overview points at a fragment that moved out, the hero's quiet link
+// lands on the PC page, the deck's Strata cell always links to the models
+// page and leads there, and the models page answers on its own address —
+// each with its own heading and lead.
+async function movedPages(page, errors, name) {
+  const wait = { timeout: 15000 };
+  errors.length = 0;
+  let issue = null;
+  try {
+    await nav(page, base + '/admin');
+    const fragments = await page.evaluate(() =>
+      [...document.querySelectorAll('a[href*="#models"], a[href*="#pc"]')]
+        .map(a => a.getAttribute('href')));
+    if (fragments.length) throw new Error(`links still point at the moved fragments: ${fragments.join(', ')}`);
+    await page.locator('a.hero-link', { hasText: 'PC service and updates' }).click(wait);
+    await page.waitForURL('**/admin/pc', wait);
+    await page.locator('.page-head h1', { hasText: 'PC' }).waitFor(wait);
+    await page.locator('.page-head .lead', { hasText: 'The PC service' }).waitFor(wait);
+    // Back to the overview, then the deck's Strata cell — a link even when
+    // no Strata job runs — leads to the models page.
+    await nav(page, base + '/admin');
+    await page.locator('a.dcell[href="/admin/strata"]').click(wait);
+    await page.waitForURL('**/admin/strata', wait);
+    await page.locator('.page-head h1', { hasText: 'Models' }).waitFor(wait);
+    await page.locator('.page-head .lead', { hasText: 'runs the models' }).waitFor(wait);
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} moved pages${issue ? '\n     ' + issue : ''}`);
   return issue ? 1 : 0;
 }
 
@@ -1222,6 +1306,7 @@ async function settingsDrawer(page, errors, name) {
     }
     findings += await pageFits(page, errors, name);
     findings += await settingsDrawer(page, errors, name);
+    findings += await movedPages(page, errors, name);
     findings += await requestCharts(page, errors, name);
     if (name === 'phone') findings += await requestDetails(page, errors, name);
     findings += await optimizationPrompt(page, errors, name);

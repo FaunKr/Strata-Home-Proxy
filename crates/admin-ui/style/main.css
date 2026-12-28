@@ -263,15 +263,27 @@ a.badge { min-height: 32px; }
   padding: 16px 22px 64px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
   overflow-y: auto;
 }
 
-/* The column's children keep their height. A flex column that scrolls
+/* The page column: the design's width, centered in the main area with an
+   empty column on each side once the main area is wider than it (#512).
+   The scroller stays on .content, so the scrollbar stays at the window's
+   edge — the middle-of-screen scrollbar of #508 must not come back. */
+.page {
+  width: 100%;
+  max-width: 1008px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Both columns keep their children's height. A flex column that scrolls
    shrinks its items to fit what is left, and the hero — the one child with
    overflow hidden, so no automatic minimum — was crushed to a sliver with
    its buttons unclickable underneath the tiles below (#506). */
-.content > * { flex-shrink: 0; }
+.content > .page, .page > * { flex-shrink: 0; }
 
 /* --- The settings drawer: a scrim over the page, one accordion of groups --- */
 
@@ -567,6 +579,12 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 }
 .dcell .dv small { font-size: 0.66rem; font-weight: 600; color: #c9b6f2; }
 .dcell .ds { font-size: 0.66rem; color: #c9b6f2; white-space: nowrap; }
+/* The Strata cell is a link to the models page at all times: the deck's
+   violet takes the link's colour, a tint and an underlined label say it
+   clicks. */
+a.dcell { color: inherit; text-decoration: none; }
+a.dcell:hover { background: rgba(201, 182, 242, 0.09); }
+a.dcell:hover .dl { text-decoration: underline; }
 .dcell.speed .dv .sep { color: #8f7fc0; font-weight: 400; margin: 0 5px; }
 .dcell.speed .dv .pv { color: #e9d5ff; }
 .deck.v-dim .dcell { border-left-color: rgba(201, 182, 242, 0.1); }
@@ -612,6 +630,7 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 .hf { font-size: 0.76rem; color: var(--muted); }
 .hf b { display: block; font-size: 0.95rem; color: var(--text); font-family: var(--mono); font-weight: 700; }
 .hero-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.hero-link { display: inline-flex; align-items: center; min-height: 24px; font-size: 0.88rem; }
 .ring { position: relative; width: 78px; height: 78px; flex: 0 0 78px; }
 .ring svg { transform: rotate(-90deg); display: block; }
 .ring .rv { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }

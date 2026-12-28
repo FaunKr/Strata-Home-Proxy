@@ -12,7 +12,6 @@ use crate::{
         get_setup,
     },
     confirm::{Confirm, Question},
-    drawer::{DrawerState, Group},
     hardware::HardwareCard,
     history::WeekCard,
     icons::Icon,
@@ -150,9 +149,9 @@ fn SetupCard(setup: Setup) -> impl IntoView {
             "MAC address of the PC",
             setup.mac_known,
             "Set MAC",
-            "/admin#pc",
+            "/admin/pc",
         ),
-        ("PC service", setup.agent_configured, "Install", "/admin#pc"),
+        ("PC service", setup.agent_configured, "Install", "/admin/pc"),
         (
             "API key for your clients",
             setup.api_key_exists,
@@ -222,7 +221,7 @@ fn Body(
         view! {
             <p class="warning" role="status">
                 {format!("Strata job running: {}{percent}. ", strata_job_label(j.kind))}
-                <a href="/admin#models">"View"</a>
+                <a href="/admin/strata">"View"</a>
             </p>
         }
     });
@@ -403,6 +402,11 @@ fn Deck(
             StrataView::Busy { .. } => "b",
             _ => "",
         };
+        let strata_led_class = if strata_led.is_empty() {
+            "led".to_string()
+        } else {
+            format!("led {strata_led}")
+        };
         let strata_sub = strata_sentence(&overview.strata);
 
         // The draw at the wall.
@@ -498,13 +502,16 @@ fn Deck(
                     </span>
                     <span class="ds">{speed_sub}</span>
                 </div>
-                <DCell
-                    label="Strata"
-                    led=strata_led
-                    value=strata_value.to_string()
-                    unit=None
-                    sub=strata_sub
-                />
+                // Always a link: with no Strata job running this is the
+                // overview's way to the models page.
+                <a class="dcell" href="/admin/strata">
+                    <span class="dl">
+                        <span class=strata_led_class aria-hidden="true"></span>
+                        "Strata"
+                    </span>
+                    <span class="dv">{strata_value}</span>
+                    <span class="ds">{strata_sub}</span>
+                </a>
                 <DCell label="Draw" led="" value=draw_value unit=None sub=draw_sub />
                 <DCell label="Temp" led="" value=temp_value unit=temp_unit sub=temp_sub />
                 <DCell label="Today" led="" value=today_value unit=None sub=today_sub />
@@ -518,10 +525,9 @@ fn Deck(
 /// The amber strip under the deck: what needs the user now. A failed update
 /// comes first; then the PC asleep — the design gives that state its own
 /// strip, with the Wake now button; then an update waiting. The door to the
-/// updates is the settings drawer's PC group.
+/// updates is the PC page.
 #[component]
 fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
-    let drawer = expect_context::<DrawerState>();
     let wake = actions.wake;
     let can_wake = overview.setup.mac_known && overview.setup.configured;
     let service = overview.pc_service.as_ref();
@@ -550,13 +556,7 @@ fn Attention(overview: Overview, actions: Actions) -> impl IntoView {
                     </button>
                 })}
                 {(!asleep).then(|| view! {
-                    <button
-                        type="button"
-                        class="secondary small"
-                        on:click=move |_| drawer.open(Group::Pc)
-                    >
-                        "See what's new"
-                    </button>
+                    <a href="/admin/pc" class="button secondary small">"See what's new"</a>
                 })}
             </div>
         })}
@@ -1087,6 +1087,7 @@ fn Hero(
                 <RestartControls restart agent=setup.agent_configured plan_restart cancel_restart />
                 {matches!(planned, PlannedUpdateView::Planned { .. })
                     .then(|| view! { <p role="status">"PC service update planned"</p> })}
+                <a href="/admin/pc" class="hero-link">"PC service and updates"</a>
             </div>
         </section>
     }

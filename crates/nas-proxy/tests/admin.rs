@@ -148,7 +148,8 @@ async fn every_area_shows_the_frame_with_the_state_badges() {
         ("/admin/output", "Output"),
         ("/admin/history", "History"),
         ("/admin/pc", "PC"),
-        ("/admin/strata", "Strata"),
+        // Models is a page of its own now, not the drawer's Strata group.
+        ("/admin/strata", "Models"),
         ("/admin/strata/version", "Strata"),
         ("/admin/strata/connection", "Strata"),
         ("/admin/strata/transport", "Strata"),

@@ -1,4 +1,4 @@
-//! What the tab "Requests" shows above the list: the averages per model and
+//! What the Requests page shows above the list: the averages per model and
 //! the points of its two speed charts, for the rows the key filter lets
 //! through. Pure, so the numbers are tested without a browser.
 

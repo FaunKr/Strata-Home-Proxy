@@ -161,7 +161,7 @@ The PC service runs in the background on the PC. It reports the PC's state
 and MAC address, starts and watches Strata, switches gaming mode and puts the
 PC to sleep when the proxy asks and nobody is using it.
 
-1. In the web UI, open the *PC* area and press *Create install command*.
+1. In the web UI, open the *PC* settings and press *Create install command*.
 2. Paste the command into a PowerShell on the PC. Windows asks once for
    administrator rights.
 
@@ -174,27 +174,27 @@ The PC service runs in your Windows user account, not as a Windows service:
 only this way does it see mouse and keyboard. After a restart of the PC,
 someone has to log in, or Windows automatic login has to be set up.
 
-Check: the *PC* area shows the PC service and its version, and *Finish setup*
+Check: the *PC* settings show the PC service and its version, and *Finish setup*
 ticks off *PC service* and *MAC address of the PC*.
 
 ## 8. Set up Strata
 
-1. In the *Strata* area, press *Set up Strata*. It wakes the PC if needed and
+1. In the *Models* settings, press *Set up Strata*. It wakes the PC if needed and
    installs the Strata Terminal and the engine for the PC's GPU.
 2. The page offers the models of Strata's own list, with Strata's
    recommendation for this PC preselected. Press *Load model*: it downloads
    the model, starts Strata with it and hands the Strata key to the proxy.
-3. Optional: *Run benchmark* (tab *Version & benchmark*) measures the model's
-   speed in tokens/s.
+3. Optional: *Run benchmark* (in the *Connection* settings) measures the
+   model's speed in tokens/s.
 
 Check: the badge at the top shows Strata as ready.
 
-Strata already on the PC from an older setup? The *Strata* area offers to
+Strata already on the PC from an older setup? The *Connection* settings offer to
 switch it to the Strata Terminal: [PC service](pc-service.md#switching-to-the-strata-terminal).
 
 ## 9. Create an API key and connect an app
 
-1. In the *Access* area, create one API key per app. Copy it right away; it is
+1. In the *Access* settings, create one API key per app. Copy it right away; it is
    not shown again.
 2. Point the app at the proxy: [Connecting apps](clients.md) has opencode,
    Claude Code and Open WebUI.
@@ -215,7 +215,7 @@ Check: the *Overview* lists the sleep and the wake-up under the last events.
 - **Automatic updates on TrueNAS:** [nas-updates.md](nas-updates.md).
 - **Power plug:** with a power plug that measures power between the PC and
   the wall, the *Overview* and the history show the PC's power and energy.
-  Set its address in the *PC* area; its help text names the supported plugs.
+  Set its address in the *PC* settings; its help text names the supported plugs.
 - **Prometheus:** [metrics](metrics.md).
 - **Time zone:** set `TZ` (for example `Europe/Berlin`) so that times of day
   and keep awake "until 8 am" are right.
@@ -230,11 +230,11 @@ What each value means: [status header](how-it-works.md#status-header).
 | Value | Fix |
 | --- | --- |
 | `unauthorized` | Create a key under *Access* and set it in the app. |
-| `strata_unauthorized` | Check that the PC service runs and is up to date (*PC* area); it makes a new Strata key at every start of Strata. |
+| `strata_unauthorized` | Check that the PC service runs and is up to date (*PC* settings); it makes a new Strata key at every start of Strata. |
 | `gaming` | Turn gaming mode off on the *Overview* or with the desktop shortcut. |
 | `tuning` | Wait until the tune ends. |
-| `not_configured` | Set the Strata address in the *Strata* area, tab *Connection*. |
-| `no_mac` | Set the MAC address in the *PC* area, or wake the PC once by hand so the PC service reports it. |
+| `not_configured` | Set the Strata address in the *Connection* settings. |
+| `no_mac` | Set the MAC address in the *PC* settings, or wake the PC once by hand so the PC service reports it. |
 | `wake_timeout` | See [The PC does not wake](#the-pc-does-not-wake). |
 
 ### The PC does not wake
@@ -260,5 +260,5 @@ See [Web UI, Login](web-ui.md#login).
 
 ### Settings are lost after a restart
 
-The data directory is not mounted on `/data`. The *System* area warns about
+The data directory is not mounted on `/data`. The *System* settings warn about
 this. Mount a directory as in step 5.

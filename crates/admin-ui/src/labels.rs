@@ -160,7 +160,7 @@ pub fn label(key: &str) -> Label {
     }
 }
 
-/// A group of settings shown together in an area, saved with one button.
+/// A set of settings shown together in a group, saved with one button.
 pub struct SectionDef {
     pub id: &'static str,
     pub title: &'static str,

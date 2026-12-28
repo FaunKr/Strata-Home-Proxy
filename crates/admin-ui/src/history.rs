@@ -1,6 +1,5 @@
-//! The history in the *PC* area: the hours the PC spent awake, in gaming mode,
-//! asleep or unobserved. The proxy works out the days; this page only draws
-//! what it says.
+//! The History page: the hours the PC spent awake, in gaming mode, asleep or
+//! unobserved. The proxy works out the days; this page only draws what it says.
 
 use leptos::prelude::*;
 

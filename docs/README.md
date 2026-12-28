@@ -6,7 +6,7 @@
   troubleshooting.
 - [How it works](how-it-works.md): forwarding, waking, sleeping, API keys,
   gaming mode, the public model name and the status header.
-- [Web UI](web-ui.md): what each area shows and does.
+- [Web UI](web-ui.md): what each page shows and does.
 - [Connecting apps](clients.md): opencode, Claude Code, Open WebUI and others.
 - [PC service](pc-service.md): installing, updating and removing it, gaming
   mode and the forced buttons.

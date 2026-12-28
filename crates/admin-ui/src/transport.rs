@@ -1,4 +1,4 @@
-//! The tab "Transport check" of the Strata area: the request bodies that
+//! The *Transport* settings: the request bodies that
 //! broke on their way to Strata, newest first, with where they broke, and
 //! the switch that saves them.
 

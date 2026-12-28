@@ -1,6 +1,6 @@
-//! The area "PC": the PC service with its updates, the one-line install
+//! The *PC* settings: the PC service with its updates, the one-line install
 //! command, and the settings for reaching, waking and sleeping the PC; the
-//! other tab of the area is the history in `history`.
+//! History page is in the sidebar, in `history`.
 
 use leptos::prelude::*;
 

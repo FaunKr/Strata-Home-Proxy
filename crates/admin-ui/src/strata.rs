@@ -1412,7 +1412,7 @@ fn Models(
     .into_any()
 }
 
-/// The token units the *Models* tab can show its energy lines in.
+/// The token units the *Models* settings can show its energy lines in.
 const UNIT_CHOICES: &[TokenUnit] = &[TokenUnit::Thousand, TokenUnit::Million];
 
 /// One unit the page can press, remembered in this browser (energy.rs).

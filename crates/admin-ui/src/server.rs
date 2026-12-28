@@ -158,7 +158,7 @@ pub trait Backend: Send + Sync + 'static {
     /// How long the PC was awake, gaming, asleep and unobserved over `range`,
     /// as `api::get_history` takes it.
     fn history(&self, range: String) -> BoxFuture<'static, HistoryView>;
-    /// The tab *Transport check*.
+    /// The *Transport* settings.
     fn transport_check(&self) -> BoxFuture<'static, TransportCheckView>;
     /// The saved body of the Transport check's row `id`, as it was kept.
     fn broken_body(&self, id: u64) -> BoxFuture<'static, Option<Vec<u8>>>;

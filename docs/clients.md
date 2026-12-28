@@ -1,7 +1,7 @@
 # Connecting apps
 
 Every app talks to the proxy on the NAS, never to Strata on the PC directly.
-Each app gets its own API key from the web UI (*Access* area); copy it right
+Each app gets its own API key from the web UI (*Access* settings); copy it right
 away, it is not shown again. Without a valid key the proxy answers `401` and
 does not wake the PC.
 
@@ -38,7 +38,7 @@ compacts after Strata refuses a prompt that does not fit. Give it the limit in
 }
 ```
 
-- `limit.context`: the model's context (*Strata* area, tab *Models*). If the
+- `limit.context`: the model's context (*Models* settings). If the
   proxy switches models behind one name (*Hide model name*), the smallest
   context among them.
 - `limit.output`: a quarter of the context, at most 32000. opencode compacts

@@ -1,4 +1,4 @@
-//! The tab "Output" of the Strata area: what Strata writes to its console on
+//! The Output page: what Strata writes to its console on
 //! the PC, live from the proxy. It follows the newest line until one
 //! scrolls up.
 

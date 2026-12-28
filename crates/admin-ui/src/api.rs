@@ -171,7 +171,7 @@ pub async fn reset_setting(key: String) -> Result<(), ServerFnError> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyModelName {
-    /// As the switch in Strata → Connection says.
+    /// As the switch in the *Connection* settings says.
     #[default]
     Global,
     Hide,
@@ -735,7 +735,7 @@ pub enum EventKind {
     /// A forced Strata restart; detail: who, the job it cancelled and
     /// whether Strata started again.
     ForcedStrataRestart,
-    /// "Generate summary now" on the Version tab (detail: who).
+    /// "Generate summary now" in the *Connection* settings (detail: who).
     UpdateSummaryRequested,
     /// A learned expert profile reached its limit and stopped learning
     /// (detail: profile, model, tokens and time).
@@ -1087,7 +1087,7 @@ pub struct SpeedModelRuns {
     pub runs: Vec<SpeedRun>,
 }
 
-/// Relay mode on the *Connection* tab: Strata listens on the PC only, and
+/// Relay mode in the *Connection* settings: Strata listens on the PC only, and
 /// the PC service passes the proxy's requests on to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayView {
@@ -2078,7 +2078,7 @@ pub struct BrokenBodyRow {
     pub saved: bool,
 }
 
-/// The tab *Transport check*: the switch and the last broken requests.
+/// The *Transport* settings: the switch and the last broken requests.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TransportCheckView {
     /// `SAVE_BROKEN_BODIES` is on.

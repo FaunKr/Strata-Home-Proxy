@@ -1,4 +1,4 @@
-//! Settings as sections in their areas, and the area "System". A section's
+//! Settings as sections in their groups, and the *System* settings. A section's
 //! fields are edited in place and saved together; a value can be reset on
 //! its own.
 

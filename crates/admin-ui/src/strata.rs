@@ -1,6 +1,7 @@
-//! The area "Strata": Strata on the PC as its service reports it, in tabs
-//! for the models, the output, version and benchmark, and the connection.
-//! A job's progress comes live with the overview stream.
+//! The "Strata" settings: Strata on the PC as its service reports it, in the
+//! drawer's groups for the models, the version and benchmark, and the
+//! connection; the output lives on as its own page. A job's progress comes
+//! live with the overview stream.
 
 use std::collections::BTreeMap;
 
@@ -395,7 +396,7 @@ impl Actions {
     }
 }
 
-/// What the tabs share: Strata as the PC service reported it, and the
+/// What the Strata settings share: Strata as the PC service reported it, and the
 /// actions that start and cancel jobs.
 #[derive(Clone, Copy)]
 struct Area {
@@ -451,7 +452,7 @@ pub fn StrataProvider(children: Children) -> impl IntoView {
     let closed_job = RwSignal::new(None::<u64>);
     // Counts up every few seconds while Strata writes the update summary.
     let tick = RwSignal::new(0u32);
-    // Asked for again when a job ends, so the tabs show the result.
+    // Asked for again when a job ends, so the settings show the result.
     let job_ended = RwSignal::new(0u32);
     let running = Memo::new(move |_| {
         live.overview
@@ -676,7 +677,7 @@ fn restart_text(forced: &ForcedRestart) -> String {
     text
 }
 
-/// A tab's content once Strata's state has arrived.
+/// A settings group's content once Strata's state has arrived.
 fn with_page<V: IntoView + 'static>(
     content: impl Fn(Area, StrataPage) -> V + Clone + Send + Sync + 'static,
 ) -> impl IntoView {

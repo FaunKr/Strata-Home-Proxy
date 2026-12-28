@@ -8,7 +8,7 @@ use leptos::{html::Pre, prelude::*};
 use crate::api::OutputMessage;
 use crate::api::OutputNotice;
 
-/// Lines the tab keeps, like `KEPT` of the PC service's Strata-Ausgabe.
+/// Lines the output page keeps, like `KEPT` of the PC service's Strata-Ausgabe.
 #[cfg(feature = "hydrate")]
 const KEPT: usize = 500;
 
@@ -125,7 +125,7 @@ fn notice_text(notice: OutputNotice) -> Option<&'static str> {
     Some(match notice {
         OutputNotice::Running => return None,
         OutputNotice::Asleep => {
-            "The PC is asleep. The output appears once it is awake; this tab does not wake it."
+            "The PC is asleep. The output appears once it is awake; this page does not wake it."
         }
         OutputNotice::NoAgent => "No PC service is set up, and the output comes through it.",
         OutputNotice::TooOld => {

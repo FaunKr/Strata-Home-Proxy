@@ -267,10 +267,10 @@ fn DGroup(group: Group) -> impl IntoView {
     let state = expect_context::<DrawerState>();
     let open = move || state.is_open(group);
     view! {
-        <div class="dgroup" class:open>
+        <div class="dgroup" class:open=open>
             <button
                 class="dghead"
-                aria-expanded=open
+                aria-expanded=move || if open() { "true" } else { "false" }
                 on:click=move |_| state.toggle(group)
             >
                 <Icon icon=group.icon() size=16 />

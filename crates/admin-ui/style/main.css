@@ -279,6 +279,25 @@ a.badge { min-height: 32px; }
   gap: 16px;
 }
 
+/* A 4K or ultrawide monitor gets a wider column in steps, so the page stops
+   being a narrow island in a sea of background. The steps sit at the widths
+   of real monitors — 2560 (QHD) and 3440 (ultrawide, which also covers 4K) —
+   and the column still centres with equal gutters, exactly as at 1008px.
+   Nothing scales with the viewport: type stays at its size, so the 200 %
+   zoom case (a 4K panel showing a 1920 CSS-px viewport) renders as an ordinary
+   desktop does, and that is the case for reading text further away. */
+@media (min-width: 2560px) {
+  .page {
+    max-width: 1280px;
+  }
+}
+
+@media (min-width: 3440px) {
+  .page {
+    max-width: 1536px;
+  }
+}
+
 /* Both columns keep their children's height. A flex column that scrolls
    shrinks its items to fit what is left, and the hero — the one child with
    overflow hidden, so no automatic minimum — was crushed to a sliver with

@@ -1249,7 +1249,8 @@ async function settingsDrawer(page, errors, name) {
 
 // The pages Models and the PC, out of the settings drawer (#511): no link on
 // the overview points at a fragment that moved out, the hero's quiet link
-// lands on the PC page, and the models page answers on its own address —
+// lands on the PC page, the deck's Strata cell always links to the models
+// page and leads there, and the models page answers on its own address —
 // each with its own heading and lead.
 async function movedPages(page, errors, name) {
   const wait = { timeout: 15000 };
@@ -1265,7 +1266,11 @@ async function movedPages(page, errors, name) {
     await page.waitForURL('**/admin/pc', wait);
     await page.locator('.page-head h1', { hasText: 'PC' }).waitFor(wait);
     await page.locator('.page-head .lead', { hasText: 'The PC service' }).waitFor(wait);
-    await nav(page, base + '/admin/strata');
+    // Back to the overview, then the deck's Strata cell — a link even when
+    // no Strata job runs — leads to the models page.
+    await nav(page, base + '/admin');
+    await page.locator('a.dcell[href="/admin/strata"]').click(wait);
+    await page.waitForURL('**/admin/strata', wait);
     await page.locator('.page-head h1', { hasText: 'Models' }).waitFor(wait);
     await page.locator('.page-head .lead', { hasText: 'runs the models' }).waitFor(wait);
   } catch (e) {

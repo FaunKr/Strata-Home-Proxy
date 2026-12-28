@@ -402,6 +402,11 @@ fn Deck(
             StrataView::Busy { .. } => "b",
             _ => "",
         };
+        let strata_led_class = if strata_led.is_empty() {
+            "led".to_string()
+        } else {
+            format!("led {strata_led}")
+        };
         let strata_sub = strata_sentence(&overview.strata);
 
         // The draw at the wall.
@@ -497,13 +502,16 @@ fn Deck(
                     </span>
                     <span class="ds">{speed_sub}</span>
                 </div>
-                <DCell
-                    label="Strata"
-                    led=strata_led
-                    value=strata_value.to_string()
-                    unit=None
-                    sub=strata_sub
-                />
+                // Always a link: with no Strata job running this is the
+                // overview's way to the models page.
+                <a class="dcell" href="/admin/strata">
+                    <span class="dl">
+                        <span class=strata_led_class aria-hidden="true"></span>
+                        "Strata"
+                    </span>
+                    <span class="dv">{strata_value}</span>
+                    <span class="ds">{strata_sub}</span>
+                </a>
                 <DCell label="Draw" led="" value=draw_value unit=None sub=draw_sub />
                 <DCell label="Temp" led="" value=temp_value unit=temp_unit sub=temp_sub />
                 <DCell label="Today" led="" value=today_value unit=None sub=today_sub />

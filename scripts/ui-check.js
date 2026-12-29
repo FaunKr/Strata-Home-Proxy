@@ -1113,6 +1113,41 @@ const designWidth = w => (w >= 3440 ? 1536 : w >= 2560 ? 1280 : 1008);
 // child with overflow hidden, was crushed to a sliver with its buttons
 // unclickable underneath the tiles below (#506).
 // Returns the number of findings.
+// The overview deck at this viewport: every cell keeps its sub-line inside
+// its box — a nowrap sub-line once ran across the divider into the next
+// cell's text (#520) — and a divider sits only between cells that share a
+// row: the cell that starts a row, its left edge at the band's content
+// edge, carries no border-left. Returns 0 or 1.
+async function deckFits(page, errors, name) {
+  errors.length = 0;
+  let issue = null;
+  try {
+    await nav(page, base + '/admin');
+    await page.locator('.deck').waitFor({ timeout: 15000 });
+    const bad = await page.evaluate(() => {
+      const deck = document.querySelector('.deck');
+      const edge = deck.getBoundingClientRect().left + parseFloat(window.getComputedStyle(deck).paddingLeft);
+      const out = [];
+      for (const cell of deck.querySelectorAll('.dcell')) {
+        const label = (cell.querySelector('.dl')?.textContent || cell.className).trim();
+        const sub = cell.querySelector('.ds');
+        if (sub && sub.scrollWidth > sub.clientWidth + 1) out.push(`${label}: its sub-line overflows the cell`);
+        const startsRow = Math.abs(cell.getBoundingClientRect().left - edge) < 1.5;
+        const width = parseFloat(window.getComputedStyle(cell).borderLeftWidth);
+        if (startsRow && width !== 0) out.push(`${label}: a divider sits at the start of its row`);
+        if (!startsRow && width === 0) out.push(`${label}: no divider between it and the cell beside it`);
+      }
+      return out;
+    });
+    if (bad.length) issue = bad.join('; ');
+  } catch (e) {
+    issue = e.message.replace(/\x1b\[\d+m/g, '').trim().split('\n')[0];
+  }
+  if (!issue && errors.length) issue = `JS error: ${errors[0]}`;
+  console.log(`${issue ? 'FAIL' : 'ok  '} ${name} deck cells hold their lines and dividers${issue ? '\n     ' + issue : ''}`);
+  return issue ? 1 : 0;
+}
+
 async function pageFits(page, errors, name) {
   const wait = { timeout: 15000 };
   errors.length = 0;
@@ -1366,6 +1401,7 @@ async function sidebarModels(page, errors, name) {
     for (const area of areas) {
       findings += await check(page, errors, name, area, expected[area] ?? [], area.replace(/\//g, '_'));
     }
+    findings += await deckFits(page, errors, name);
     findings += await pageFits(page, errors, name);
     findings += await settingsDrawer(page, errors, name);
     findings += await movedPages(page, errors, name);

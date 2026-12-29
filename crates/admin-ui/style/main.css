@@ -597,7 +597,10 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
   white-space: nowrap;
 }
 .dcell .dv small { font-size: 0.66rem; font-weight: 600; color: #c9b6f2; }
-.dcell .ds { font-size: 0.66rem; color: #c9b6f2; white-space: nowrap; }
+/* The sub-line wraps inside its cell: on a narrow viewport a long one
+   ("no PC service: sleeps never asked") is wider than the cell, and a
+   nowrap line runs across the divider into the next cell's text. */
+.dcell .ds { font-size: 0.66rem; color: #c9b6f2; }
 /* The Strata cell is a link to the models page at all times: the deck's
    violet takes the link's colour, a tint and an underlined label say it
    clicks. */
@@ -614,6 +617,79 @@ a.dcell:hover .dl { text-decoration: underline; }
 .deck.v-dim .dcell.speed .dv .sep { color: #655a85; }
 .deck.v-dim .dcell.speed .dv .pv { color: #9d8fc0; }
 .deck.v-dim .led { box-shadow: none; }
+
+/* On a narrow viewport the band wraps into rows, and a wrapped row's first
+   cell must not carry a divider. A grid with a known column count per
+   breakpoint says which cell starts a row — flex-wrap cannot. Every step
+   spells out both rules for every cell at the same specificity — a divider
+   on the cells that do not start a row, none on the cells that do — so the
+   step listed last (the narrowest that applies) decides entirely and a
+   wider step's rules never leak into a narrower one.
+
+   The column counts mirror what the flex band packs at each width, so
+   nothing else about the layout changes: a cell carries a 118px basis
+   (border-box), and the band breaks lines inside the deck's content box —
+   its width minus the 4px side paddings — so it packs floor((D − 8)/118)
+   cells per row, D being the deck's client width. D is the viewport minus
+   the sidebar (W − 260) down to 760px, the bottom bar's layout (W − 28)
+   from 760px down, and capped by the content's max-width above 1280px.
+   The band is one row from 1212px up (D − 8 ≥ 944 = 8 × 118), where the
+   base rules are right; the ladder starts at 1211px and steps down as the
+   band packs fewer cells per row — and back up at 760px, where the sidebar
+   leaves and the band is wider than the step above it. */
+@media (max-width: 1211px) {
+  .deck { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .dcell { min-width: 0; }
+  .dcell:not(:nth-child(7n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(7n + 1) { border-left: 0; }
+}
+@media (max-width: 1093px) {
+  .deck { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(6n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(6n + 1) { border-left: 0; }
+}
+@media (max-width: 975px) {
+  .deck { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(5n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(5n + 1) { border-left: 0; }
+}
+@media (max-width: 857px) {
+  .deck { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(4n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(4n + 1) { border-left: 0; }
+}
+@media (max-width: 760px) {
+  /* The sidebar gives way to the bottom bar here: the deck is wider than
+     at the step above, and six cells fit per row again. */
+  .deck { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(6n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(6n + 1) { border-left: 0; }
+}
+@media (max-width: 743px) {
+  .deck { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(5n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(5n + 1) { border-left: 0; }
+}
+@media (max-width: 625px) {
+  .deck { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(4n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(4n + 1) { border-left: 0; }
+}
+@media (max-width: 507px) {
+  .deck { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(3n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(3n + 1) { border-left: 0; }
+}
+@media (max-width: 389px) {
+  .deck { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dcell:not(:nth-child(2n + 1)) { border-left: 1px solid rgba(201, 182, 242, 0.18); }
+  .dcell:nth-child(2n + 1) { border-left: 0; }
+}
+@media (max-width: 271px) {
+  .deck { grid-template-columns: 1fr; }
+  /* One column: every cell starts its own row, so none carries a divider. */
+  .dcell:nth-child(n) { border-left: 0; }
+}
 
 /* The lights: grey standing still, green good, blue live, amber off duty,
    red bad. */

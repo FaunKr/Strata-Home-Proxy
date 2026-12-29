@@ -17,13 +17,15 @@ const areas = ['/admin', '/admin/pc', '/admin/pc/history', '/admin/strata', '/ad
 const expected = {
   '/admin': ['87 W', 'Awake', '11.8 / 16.0 GB', '0 rpm', '64 W', 'Last 7 days', 'kWh', 'PC service and updates'],
   // The catalog from scripts/fake-pc.js: Gyro's memory is RAM + VRAM. The
-  // speed benchmarks from scripts/ui-check-speed-benchmarks.json show on the
-  // benchmarks page (#519), the code benchmarks from
-  // scripts/ui-check-code-bench.json and scripts/ui-check-extended-code-bench.json
-  // on the models page.
-  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load', 'Benchmarks page'],
-  // The benchmarks page: the speed table, its comparison and the run action.
-  '/admin/benchmarks': ['Each model\'s latest benchmark result', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', 'Run benchmark', 'No result'],
+  // speed benchmarks from scripts/ui-check-speed-benchmarks.json and the code
+  // benchmarks from scripts/ui-check-code-bench.json and
+  // scripts/ui-check-extended-code-bench.json show on the benchmarks page
+  // (#519, then the code cards join them); the models page keeps the run
+  // action and the link to it.
+  '/admin/strata': ['The engine on your PC that runs the models.', 'needs 62 GB RAM (recommended)', 'needs 28 GB RAM + VRAM', 'needs 35 GB RAM + VRAM (not enough RAM + VRAM)', 'DeepSeek-V4.1-Flash UD-Q8_K_XL · 508.4 GB download · needs 306 GB RAM + VRAM (experimental) (does not fit)', '3.5-bit i-quant, the best quality (matches the full model), the slowest. On this PC: fits.', 'Benchmarks page'],
+  // The benchmarks page: the speed table, its comparison, the run action, and
+  // the two code benchmark cards with their runs.
+  '/admin/benchmarks': ['Each model\'s latest benchmark result', 'Fastest', '52.3 tok/s', 'Not installed', 'BENCH.bat, not comparable', 'Compare models', 'Run benchmark', 'No result', '24/33', 'Time limit', 'Last run failed', 'Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', '7/10', 'Benchmark all models', 'No result: model did not load'],
   // The program and changelog from scripts/ui-check.sh.
   '/admin/pc': ['The PC service, and how the proxy wakes your PC and lets it sleep.', 'Needs a step on the PC', 'Show older changes', 'Reports the PC\'s fan speed', 'Update to 0.3.1'],
   '/admin/pc/history': ['Awake and asleep', 'Last 7 days', 'Last 12 months', 'From', 'Energy', 'Saved', "today's price"],
@@ -34,6 +36,12 @@ const expected = {
   '/admin/strata/transport': ['Save broken bodies', 'prompts included', 'Broken request bodies', 'Arrival', 'byte 25 of 25', 'Chat app'],
   '/admin/strata/connection': ['Relay through the PC service', 'Off: the proxy reaches Strata directly over the network.', 'Hide model name', 'Public model name', 'Download connections', 'Code benchmark judge', 'OpenCode Go'],
   '/admin/strata/version': ['Update available', 'Summary by Strata (Qwen3-30B-A3B)', 'Run setup again', 'Show 3 changes', 'Compare on GitHub', 'Remove old Strata folder'],
+};
+// Texts an area must not show: the code benchmark cards live on the
+// benchmarks page now; the models page keeps the run action and the link to
+// the benchmarks page, nothing of the cards.
+const forbidden = {
+  '/admin/strata': ['Run code benchmark', 'Extended code benchmark', 'Run extended benchmark', 'Benchmark all models', 'Time limit', 'Last run failed', '24/33', '7/10', 'No result: model did not load'],
 };
 // After the areas, scripts/fake-pc.js moves upstream on and holds or refuses
 // the summary, so the Version tab shows the other two summary states.
@@ -244,6 +252,9 @@ async function check(page, errors, name, area, texts, shot) {
   const issues = [];
   for (const text of texts) {
     if (!r.text.includes(text)) issues.push(`missing "${text}"`);
+  }
+  for (const text of forbidden[area] ?? []) {
+    if (r.text.includes(text)) issues.push(`does not belong here: "${text}"`);
   }
   if (r.signedOut) issues.push('shows the sign-in form, so nothing behind it was checked');
   if (r.overflow > 0) issues.push(`scrolls sideways by ${r.overflow}px`);
@@ -614,9 +625,9 @@ async function optimizationPrompt(page, errors, name) {
 }
 
 // Opens a model's earlier speed benchmark runs and the settings of one on the
-// benchmarks page, then a code benchmark run's tasks and a model's earlier code
-// benchmark runs on the models page, and asks to delete a run and a removed
-// model's runs. Returns the number of findings.
+// benchmarks page, then — below the speed table — a code benchmark run's
+// tasks and a model's earlier code benchmark runs on the two code cards, and
+// asks to delete a run and a removed model's runs. Returns the number of findings.
 async function benchHistory(page, errors, name) {
   const wait = { timeout: 15000 };
   errors.length = 0;
@@ -648,9 +659,8 @@ async function benchHistory(page, errors, name) {
     await dialog.getByText('Delete all runs of gyro-Gyro-S?').waitFor(wait);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await dialog.waitFor({ state: 'detached', ...wait });
-    // The code table lives on the models page: a model's details show its tasks.
-    await nav(page, base + '/admin/strata');
-    await page.waitForTimeout(1500);
+    // The code cards sit below the speed table on the same page: a model's
+    // details show its tasks.
     const code = page.locator('tr.bench-head').filter({ hasText: '24/33' });
     await code.getByRole('button', { name: 'Details' }).click(wait);
     await page.getByText('Broken: 1 earlier test fails now').waitFor(wait);
@@ -1072,7 +1082,7 @@ async function codeBench(page, errors) {
   const extended = page.locator('section[data-bench=extended]');
 
   findings += await step('the extended card runs with the active model', 'extended', async () => {
-    await nav(page, base + '/admin/strata');
+    await nav(page, base + '/admin/benchmarks');
     await page.waitForTimeout(2000);
     await extended.getByRole('button', { name: 'Run extended benchmark' }).click(wait);
     const dialog = page.locator('dialog.confirm');
@@ -1085,9 +1095,9 @@ async function codeBench(page, errors) {
   });
 
   findings += await step('the dialog and a run over all models', 'all', async () => {
-    await nav(page, base + '/admin/strata');
-    // The model count comes from the Strata answer the area visit above left;
-    // give the card time to read it before opening the dialog.
+    await nav(page, base + '/admin/benchmarks');
+    // The model count comes from the Strata answer the benchmarks-page visit
+    // above left; give the card time to read it before opening the dialog.
     await page.waitForTimeout(2000);
     await code.getByRole('button', { name: 'Benchmark all models' }).click(wait);
     const dialog = page.locator('dialog.confirm');

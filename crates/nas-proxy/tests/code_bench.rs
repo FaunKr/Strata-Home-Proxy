@@ -608,7 +608,7 @@ async fn a_runner_that_does_not_answer_is_a_problem() {
 async fn a_progress_poll_reuses_the_last_model_report() {
     let (s, _runner) = with_runner().await;
     let mut b = logged_in(&s.url).await;
-    // The page takes the report over when it reads the page.
+    // The strata server function takes the report over when the page reads it.
     assert_eq!(b.call("strata", &[]).await.status(), 200);
     assert_eq!(
         s.pc.strata_info_queries.load(Ordering::SeqCst),
@@ -2172,7 +2172,7 @@ async fn runs_of_a_model_no_longer_installed_stay() {
     let (s, _runner, dir) =
         with_models_kept_from(&ids, "code-bench-uninstalled", Some(&json!(kept))).await;
     let mut b = logged_in(&s.url).await;
-    // The Strata page reads which models are installed.
+    // The benchmarks page reads which models are installed.
     b.page("/admin/benchmarks").await;
     let v = page(&mut b).await;
     let installed = |model: &str| {
@@ -2232,8 +2232,8 @@ async fn all_code_runs_of_a_model_no_longer_installed_can_be_deleted_while_the_p
     let (s, _runner, dir) =
         with_models_kept_from(&ids, "code-bench-delete-all", Some(&json!(kept))).await;
     let mut b = logged_in(&s.url).await;
-    // The Strata page reads which models are installed; the code card of
-    // that same page may come before it.
+    // The benchmarks page reads which models are installed; the code card of
+    // that page may come before it.
     b.page("/admin/benchmarks").await;
     let html = b.page("/admin/benchmarks").await;
     assert_eq!(html.matches("Delete all runs").count(), 1, "{html}");

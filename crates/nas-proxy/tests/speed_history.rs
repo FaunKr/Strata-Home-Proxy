@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 use common::*;
 use serde_json::Value;
 
-/// The speed history on the Strata page.
+/// The speed history the Benchmarks page shows.
 async fn history(b: &mut Browser) -> Value {
     let resp = b.call("strata", &[]).await;
     assert_eq!(resp.status(), 200);
@@ -86,7 +86,7 @@ async fn runs_from_before_the_history_have_no_settings_and_new_ones_do() {
     assert_eq!(runs[1]["settings"], Value::Null, "{h}");
 
     // The model's row shows the newest result; the older run waits under it.
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("43 tok/s"), "{html}");
     assert!(!html.contains("38.5 tok/s"), "{html}");
     assert!(html.contains("aria-expanded"), "{html}");
@@ -120,7 +120,7 @@ async fn a_failed_run_is_a_run_of_its_own() {
     assert_eq!(runs[1]["record"]["error"], Value::Null, "{h}");
 
     // The row keeps the good result; the failure is under it.
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("38.5 tok/s"), "{html}");
     assert!(!html.contains("No result"), "{html}");
     assert!(html.contains("Last run failed"), "{html}");
@@ -137,7 +137,7 @@ async fn a_model_that_only_failed_shows_its_error() {
     let h = history(&mut b).await;
     assert_eq!(h[0]["runs"].as_array().unwrap().len(), 1, "{h}");
     assert_eq!(h[0]["runs"][0]["at"], 1_760_000_000u64, "{h}");
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert_eq!(
         html.matches("No result: out of memory").count(),
         1,
@@ -160,7 +160,7 @@ async fn runs_of_a_model_no_longer_installed_stay() {
     let h = history(&mut b).await;
     assert_eq!(h[0]["model"], "coder-IQ1_M", "{h}");
     assert_eq!(h[0]["installed"], false, "{h}");
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("Not installed"), "{html}");
     assert!(!html.contains("Make active"), "{html}");
     // The fastest is a model one can switch to.
@@ -185,7 +185,7 @@ async fn the_history_is_kept_over_a_restart_and_shown_while_the_pc_sleeps() {
     let mut b = logged_in_again(&serve_proxy(restarted(&s)).await).await;
     let after = history(&mut b).await;
     assert_eq!(after, before);
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("43 tok/s"), "{html}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(s.pc.wol_packets.load(Ordering::SeqCst), 0);
@@ -297,7 +297,7 @@ async fn a_deleted_run_does_not_come_back_while_the_pc_reports_it() {
     );
     let h = history(&mut b).await;
     assert_eq!(decodes(&h), [38.5], "{h}");
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("38.5 tok/s"), "{html}");
     assert!(!html.contains("43 tok/s"), "{html}");
 
@@ -369,7 +369,7 @@ async fn deleting_the_last_run_of_a_model_removes_its_row() {
         200
     );
     assert_eq!(history(&mut b).await, serde_json::json!([]));
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert!(html.contains("No benchmark has run yet."), "{html}");
     // A run deleted already is refused with a reason.
     assert_eq!(
@@ -387,7 +387,7 @@ async fn all_runs_of_a_model_no_longer_installed_can_be_deleted() {
     ]));
     let mut b = logged_in(&s.url).await;
     history(&mut b).await;
-    let html = b.page("/admin/strata").await;
+    let html = b.page("/admin/benchmarks").await;
     assert_eq!(html.matches("Delete all runs").count(), 1, "{html}");
 
     assert_eq!(delete_model(&mut b, "speed", "coder-IQ1_M").await, 200);

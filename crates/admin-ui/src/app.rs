@@ -19,7 +19,7 @@ use crate::{
     pc_setup::PcSetupTab,
     requests::RequestsTab,
     settings::SystemPage,
-    strata::{ConnectionTab, ModelsTab, StrataProvider, VersionTab},
+    strata::{BenchmarksTab, ConnectionTab, ModelsTab, StrataProvider, VersionTab},
     strata_output::OutputTab,
     transport::TransportTab,
 };
@@ -84,13 +84,14 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("requests") view=RequestsTab />
                     <Route path=path!("output") view=OutputTab />
                     <Route path=path!("history") view=HistoryPage />
-                    // Models and the PC are pages of their own, not settings
-                    // of the proxy; the other old addresses became drawer
-                    // groups or live sidebar pages, and the addresses keep
-                    // working. A settings address carries its group's content
-                    // in the main column, so a bookmark and a fetch without
-                    // JavaScript land on the content, not on an empty shell;
-                    // a live address redirects to the page that lives on.
+                    // Models, Benchmarks, the PC and Access are pages of
+                    // their own, not settings of the proxy; the other old
+                    // addresses became drawer groups or live sidebar pages,
+                    // and the addresses keep working. A settings address
+                    // carries its group's content in the main column, so a
+                    // bookmark and a fetch without JavaScript land on the
+                    // content, not on an empty shell; a live address
+                    // redirects to the page that lives on.
                     <Route
                         path=path!("pc")
                         view=|| view! {
@@ -114,6 +115,18 @@ pub fn App() -> impl IntoView {
                             </div>
                             <StrataProvider>
                                 <ModelsTab />
+                            </StrataProvider>
+                        }
+                    />
+                    <Route
+                        path=path!("benchmarks")
+                        view=|| view! {
+                            <div class="page-head">
+                                <h1>"Benchmarks"</h1>
+                                <p class="lead">"Each model's latest benchmark result, its earlier runs, and the comparison of them all."</p>
+                            </div>
+                            <StrataProvider>
+                                <BenchmarksTab />
                             </StrataProvider>
                         }
                     />
@@ -156,9 +169,10 @@ pub fn App() -> impl IntoView {
                     <Route
                         path=path!("access")
                         view=|| view! {
-                            <LegacyPage heading="Access">
-                                <AccessPage />
-                            </LegacyPage>
+                            <div class="page-head">
+                                <h1>"Access"</h1>
+                            </div>
+                            <AccessPage />
                         }
                     />
                     <Route
@@ -244,9 +258,9 @@ fn Frame() -> impl IntoView {
     }
 }
 
-/// The sidebar: the four live views under a "Live" band, the models page
-/// under a "Strata" band, and at the foot the door to settings, the versions,
-/// and the fold into the icon rail.
+/// The sidebar: every page of the proxy but the settings, under two bands —
+/// the live views and the management ones — and at the foot the door to
+/// settings, the versions, and the fold into the icon rail.
 #[component]
 fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
     let drawer = expect_context::<DrawerState>();
@@ -263,10 +277,13 @@ fn Sidebar(live: Live, collapsed: RwSignal<bool>) -> impl IntoView {
                 <div class="band">"Live"</div>
                 <NavItem href="/admin" icon=Icon::Grid label="Overview" exact=true />
                 <NavItem href="/admin/requests" icon=Icon::Activity label="Requests" />
+                <NavItem href="/admin/strata" icon=Icon::Layers label="Models" exact=true />
+                <NavItem href="/admin/benchmarks" icon=Icon::Gauge label="Benchmarks" />
                 <NavItem href="/admin/output" icon=Icon::Terminal label="Output" />
                 <NavItem href="/admin/history" icon=Icon::History label="History" />
-                <div class="band">"Strata"</div>
-                <NavItem href="/admin/strata" icon=Icon::Layers label="Models" exact=true />
+                <div class="band">"Management"</div>
+                <NavItem href="/admin/pc" icon=Icon::Server label="PC" exact=true />
+                <NavItem href="/admin/access" icon=Icon::KeyRound label="Access" />
             </div>
             <div class="sidefoot">
                 <button

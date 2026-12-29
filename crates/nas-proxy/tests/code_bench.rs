@@ -2322,8 +2322,14 @@ async fn code_benchmark_requests_count_toward_the_average() {
     let resp = post_json_to(&s.url, &key, "/v1/chat/completions", body).await;
     assert_eq!(resp.status(), 200);
     resp.text().await.unwrap();
+    // The row appears once the request is logged and the plug-sampling
+    // loop has taken its two readings. The harness samples every 20 ms, so
+    // this takes milliseconds; on a loaded CI runner the whole chain can be
+    // starved for seconds (see #226), so the window is wide — the request
+    // phase takes about a second, and nextest calls a test slow at 30 s and
+    // kills it at 60 s.
     let mut averages = Vec::new();
-    for _ in 0..100 {
+    for _ in 0..400 {
         averages = s.state.request_energy.averages(30.0, None).await;
         if !averages.is_empty() {
             break;

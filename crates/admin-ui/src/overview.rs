@@ -156,7 +156,7 @@ fn SetupCard(setup: Setup) -> impl IntoView {
             "API key for your clients",
             setup.api_key_exists,
             "Create key",
-            "/admin#access",
+            "/admin/access",
         ),
         (
             "Keep changes across restarts (DATA_DIR)",

@@ -57,7 +57,7 @@ The service on the NAS that all requests to Strata go through. In code and file 
 _Avoid_: NAS proxy (except `nas-proxy` in code and file names), gateway
 
 **Web UI**:
-The proxy's pages under `/admin`: the live pages Overview, Requests, Output and History under the *Live* band in the sidebar, the models page under the *Strata* band, the PC page from the overview, the settings in a drawer with the groups Access, Connection, Transport and System, plus the login.
+The proxy's pages under `/admin`: the live pages Overview, Requests, Models, Benchmarks, Output and History under the *Live* band in the sidebar, the PC and Access pages under the *Management* band, the settings in a drawer with the groups Connection, Transport and System, plus the login.
 _Avoid_: admin UI, dashboard, Weboberfläche
 
 **Install command**:

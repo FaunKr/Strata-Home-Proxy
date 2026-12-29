@@ -393,6 +393,8 @@ a.badge { min-height: 32px; }
 .eyebrow { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .hint, .muted { color: var(--muted); }
 .hint, .small { font-size: 0.88rem; }
+/* A link inside a card's prose keeps the height of a button, so it stays a touch target. */
+.card p a { display: inline-block; min-height: 24px; line-height: 24px; }
 .error { color: var(--bad); font-weight: 500; }
 .warning, .notice { background: var(--warn-soft); color: var(--text); border-radius: 12px; padding: 12px 16px; }
 .saved { color: var(--ok); font-weight: 600; font-size: 0.88rem; }
@@ -1006,9 +1008,9 @@ input[type="date"] {
   }
   .topbar { padding: 0 12px; gap: 10px; }
   .brand-name { display: none; }
-  /* The sidebar becomes a bar pinned to the bottom of the screen: the four
-     live views, and the door to settings beside them — always in reach,
-     never a scroll away. */
+  /* The sidebar becomes a bar pinned to the bottom of the screen: the eight
+     pages in two rows, and the door to settings beside them — always in
+     reach, never a scroll away. */
   .sidebar {
     position: fixed;
     left: 0;
@@ -1023,7 +1025,12 @@ input[type="date"] {
     gap: 0;
     overflow: visible;
   }
-  .sidebar .nav { display: flex; flex: 1; gap: 0; }
+  .sidebar .nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    flex: 1;
+    gap: 0;
+  }
   .band { display: none; }
   .navbtn {
     flex: 1;
@@ -1053,7 +1060,7 @@ input[type="date"] {
   .shell.r5-collapsed .navbtn { flex-direction: column; justify-content: center; padding: 6px 2px; position: static; }
   .shell.r5-collapsed .navbtn span { display: inline; }
   .shell.r5-collapsed .sidetrigger { width: 48px; height: 48px; padding: 0; }
-  .content { padding: 16px 14px 84px; }
+  .content { padding: 16px 14px 132px; }
   .drawer { width: 100vw; }
   h1 { font-size: 1.4rem; }
   .hero { grid-template-columns: minmax(0, 1fr); padding: 20px; }

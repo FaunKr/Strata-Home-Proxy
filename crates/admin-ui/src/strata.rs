@@ -1,7 +1,7 @@
-//! The "Strata" settings: Strata on the PC as its service reports it, in the
-//! drawer's groups for the models, the version and benchmark, and the
-//! connection; the output lives on as its own page. A job's progress comes
-//! live with the overview stream.
+//! Strata on the PC as its service reports it: the Models page, the Benchmarks
+//! page with the speed and the two code benchmark cards, and the drawer's
+//! groups for the version and the connection; the output lives on as its own
+//! page. A job's progress comes live with the overview stream.
 
 use std::collections::BTreeMap;
 
@@ -707,8 +707,47 @@ fn with_page<V: IntoView + 'static>(
 
 #[component]
 pub fn ModelsTab() -> impl IntoView {
-    // The code benchmark loads on its own, outside the page's Suspend: a
-    // resource created inside it does not hydrate.
+    with_page(|area, page| {
+        let blocked = area.blocked(&page);
+        let actions = area.actions;
+        match page.info {
+            None => ().into_any(),
+            Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
+            Some(info) => {
+                let energy = page.energy;
+                let counts = page.expert_counts;
+                let saved = info.conversation_cache.clone().map(|cache| {
+                    let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
+                    let active = info.models.iter().any(|m| m.active);
+                    view! {
+                        <SavedConversations
+                            cache
+                            installed
+                            active
+                            action=actions.conversations
+                            blocked
+                        />
+                    }
+                });
+                view! {
+                    <Models info=info.clone() energy counts actions blocked />
+                    {saved}
+                    <BenchmarkRun actions blocked />
+                }
+                .into_any()
+            }
+        }
+    })
+}
+
+/// The Benchmarks page (`/admin/benchmarks`): the single home of the
+/// benchmarks — the speed benchmark's table with the buttons that run one or
+/// compare them all, and the two code benchmark cards below it. The Models
+/// page keeps a run action for the active model, whose results land here.
+#[component]
+pub fn BenchmarksTab() -> impl IntoView {
+    // The code benchmark cards load on their own, outside the page's
+    // Suspend: a resource created inside them does not hydrate.
     view! {
         {with_page(|area, page| {
             let blocked = area.blocked(&page);
@@ -717,51 +756,13 @@ pub fn ModelsTab() -> impl IntoView {
                 None => ().into_any(),
                 Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
                 Some(info) => {
-                    let energy = page.energy;
-                    let counts = page.expert_counts;
-                    let saved = info.conversation_cache.clone().map(|cache| {
-                        let installed: Vec<String> = info.models.iter().map(|m| m.id.clone()).collect();
-                        let active = info.models.iter().any(|m| m.active);
-                        view! {
-                            <SavedConversations
-                                cache
-                                installed
-                                active
-                                action=actions.conversations
-                                blocked
-                            />
-                        }
-                    });
-                    view! {
-                        <Models info=info.clone() energy counts actions blocked />
-                        {saved}
-                        <BenchmarkRun actions blocked />
-                    }
-                    .into_any()
+                    view! { <Benchmarks info history=page.benchmarks actions blocked /> }.into_any()
                 }
             }
         })}
         <CodeBenchCard suite=CodeBenchSuite::Code />
         <CodeBenchCard suite=CodeBenchSuite::Extended />
     }
-}
-
-/// The Benchmarks page (`/admin/benchmarks`): the speed benchmark's table
-/// with the buttons that run one or compare them all. The Models page keeps
-/// the run action, whose results land here.
-#[component]
-pub fn BenchmarksTab() -> impl IntoView {
-    with_page(|area, page| {
-        let blocked = area.blocked(&page);
-        let actions = area.actions;
-        match page.info {
-            None => ().into_any(),
-            Some(info) if !info.installed => view! { <Install info actions blocked /> }.into_any(),
-            Some(info) => {
-                view! { <Benchmarks info history=page.benchmarks actions blocked /> }.into_any()
-            }
-        }
-    })
 }
 
 /// The Models page's own benchmark action: it measures the active model.

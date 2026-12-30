@@ -1131,9 +1131,11 @@ const designWidth = w => (w >= 3440 ? 1536 : w >= 2560 ? 1280 : 1008);
 // child with overflow hidden, was crushed to a sliver with its buttons
 // unclickable underneath the tiles below (#506).
 // Returns the number of findings.
-// The overview deck at this viewport: every cell keeps its sub-line inside
-// its box — a nowrap sub-line once ran across the divider into the next
-// cell's text (#520) — and a divider sits only between cells that share a
+// The overview deck at this viewport: every cell keeps its value and its
+// sub-line inside its box — a nowrap sub-line once ran across the divider
+// into the next cell's text, and the speed cell's single nowrap value line
+// ran over the divider whenever its numbers were wide (#520, #520 review) —
+// and a divider sits only between cells that share a
 // row: the cell that starts a row, its left edge at the band's content
 // edge, carries no border-left. Returns 0 or 1.
 async function deckFits(page, errors, name) {
@@ -1148,7 +1150,9 @@ async function deckFits(page, errors, name) {
       const out = [];
       for (const cell of deck.querySelectorAll('.dcell')) {
         const label = (cell.querySelector('.dl')?.textContent || cell.className).trim();
+        const dv = cell.querySelector('.dv');
         const sub = cell.querySelector('.ds');
+        if (dv && dv.scrollWidth > dv.clientWidth + 1) out.push(`${label}: its value line overflows the cell`);
         if (sub && sub.scrollWidth > sub.clientWidth + 1) out.push(`${label}: its sub-line overflows the cell`);
         const startsRow = Math.abs(cell.getBoundingClientRect().left - edge) < 1.5;
         const width = parseFloat(window.getComputedStyle(cell).borderLeftWidth);
@@ -1202,17 +1206,33 @@ async function pageFits(page, errors, name) {
       btn.scrollIntoView({ block: 'center' });
       const br = btn.getBoundingClientRect();
       const top = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+      // The sleep ring's label sits wholly inside the ring's hole, so the
+      // stroke never covers the words and the words never cover the ring:
+      // at the old 78px the label's ends sat on the arc (#520 review).
+      const ring = document.querySelector('.ring');
+      let ringFits = true;
+      if (ring) {
+        const circle = ring.querySelector('circle');
+        const r = +circle.getAttribute('r');
+        const half = +circle.getAttribute('stroke-width') / 2;
+        const box = ring.getBoundingClientRect();
+        const center = box.left + box.width / 2;
+        const label = ring.querySelector('.rv span').getBoundingClientRect();
+        ringFits = label.left >= center - (r - half) && label.right <= center + (r - half);
+      }
       return {
         docSideways: doc.scrollWidth - doc.clientWidth,
         bodySideways: document.body.scrollWidth - document.body.clientWidth,
         heroClipped: hero.scrollHeight - hero.clientHeight,
         btnHit: !!top && (top === btn || btn.contains(top)),
+        ringFits,
       };
     });
     if (facts.docSideways > 0) throw new Error(`the document scrolls sideways by ${facts.docSideways}px`);
     if (facts.bodySideways > 0) throw new Error(`the body scrolls sideways by ${facts.bodySideways}px`);
     if (facts.heroClipped > 1) throw new Error(`the hero card clips ${facts.heroClipped}px of its own content`);
     if (!facts.btnHit) throw new Error("the hero card's first button does not take the click");
+    if (!facts.ringFits) throw new Error("the sleep ring's label sits on its own stroke");
     // The column at this viewport: centered, and exactly the design's width
     // wherever the main area can hold it — the 1008px design or a wider step
     // on a very wide monitor.

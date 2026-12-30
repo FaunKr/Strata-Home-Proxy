@@ -609,15 +609,15 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 a.dcell { color: inherit; text-decoration: none; }
 a.dcell:hover { background: rgba(201, 182, 242, 0.09); }
 a.dcell:hover .dl { text-decoration: underline; }
-.dcell.speed .dv .sep { color: #8f7fc0; font-weight: 400; margin: 0 5px; }
-.dcell.speed .dv .pv { color: #e9d5ff; }
+/* The speed cell's value is one measurement plus its unit, and the unit may
+   drop to a second line rather than run past the cell: a nowrap line wider
+   than the cell spilled over the divider into the next cell (#520 review). */
+.dcell.speed .dv { white-space: normal; }
 .deck.v-dim .dcell { border-left-color: rgba(201, 182, 242, 0.1); }
 .deck.v-dim .dcell .dl { color: #8f83ad; }
 .deck.v-dim .dcell .dv { color: #c9c0dd; }
 .deck.v-dim .dcell .dv small,
 .deck.v-dim .dcell .ds { color: #8f83ad; }
-.deck.v-dim .dcell.speed .dv .sep { color: #655a85; }
-.deck.v-dim .dcell.speed .dv .pv { color: #9d8fc0; }
 .deck.v-dim .led { box-shadow: none; }
 
 /* On a narrow viewport the band wraps into rows, and a wrapped row's first
@@ -728,7 +728,7 @@ a.dcell:hover .dl { text-decoration: underline; }
 .hf b { display: block; font-size: 0.95rem; color: var(--text); font-family: var(--mono); font-weight: 700; }
 .hero-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .hero-link { display: inline-flex; align-items: center; min-height: 24px; font-size: 0.88rem; }
-.ring { position: relative; width: 78px; height: 78px; flex: 0 0 78px; }
+.ring { position: relative; width: 96px; height: 96px; flex: 0 0 96px; }
 .ring svg { transform: rotate(-90deg); display: block; }
 .ring .rv { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
 .ring .rv b { font-size: 0.98rem; font-family: var(--mono); }

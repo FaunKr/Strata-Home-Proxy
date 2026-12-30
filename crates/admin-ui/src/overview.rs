@@ -381,13 +381,14 @@ fn Deck(
         let gen_text = gen_speed
             .map(|g| format!("{g:.1}"))
             .unwrap_or_else(|| "—".into());
-        let prefill_text = prefill
-            .map(|p| format!("{p:.0}"))
-            .unwrap_or_else(|| "—".into());
-        let speed_sub = if gen_speed.is_some() || prefill.is_some() {
-            "gen · prefill (prompt)".to_string()
-        } else {
-            "no finished request yet".to_string()
+        // The value line carries the generation speed and the sub-line the
+        // prefill one: both speeds on a single nowrap line ran across the
+        // divider into the next cell whenever the numbers were wide (#520
+        // review), and a line that has to wrap is a line the cell can hold.
+        let speed_sub = match (gen_speed, prefill) {
+            (Some(_), Some(p)) => format!("prefill {p:.0} tok/s"),
+            (Some(_), None) => "prefill — tok/s".to_string(),
+            (None, _) => "no finished request yet".to_string(),
         };
         let speed_led_class = if speed_led.is_empty() {
             "led".to_string()
@@ -496,9 +497,9 @@ fn Deck(
                     </span>
                     <span class="dv">
                         {gen_text}
-                        <span class="sep">"gen"</span>
-                        <span class="pv">{prefill_text}</span>
-                        <small>"\u{a0}tok/s"</small>
+                        {gen_speed
+                            .is_some()
+                            .then(|| view! { <small>"\u{20}tok/s"</small> })}
                     </span>
                     <span class="ds">{speed_sub}</span>
                 </div>
@@ -984,7 +985,9 @@ fn Hero(
     let overview_now = overview.now;
     let power = overview.power.clone();
     // The ring counts down to the scheduled sleep, its arc the part of the
-    // idle window that is left; without one there is nothing to count.
+    // idle window that is left; without one there is nothing to count. The
+    // circle is 96px so the label inside it stays clear of the stroke: at
+    // 78px the label's ends sat on the arc (#520 review).
     let ring = Memo::new(move |_| {
         let now = live.now().unwrap_or(overview_now);
         match &sleep_view {
@@ -998,7 +1001,7 @@ fn Hero(
                     } else {
                         "<1".into()
                     },
-                    207.3 * (1.0 - fraction),
+                    279.6 * (1.0 - fraction),
                 ))
             }
             _ => None,
@@ -1055,17 +1058,17 @@ fn Hero(
             </div>
             {move || ring.get().map(|(mins, offset)| view! {
                 <div class="ring">
-                    <svg width="78" height="78" aria-hidden="true">
-                        <circle cx="39" cy="39" r="33" fill="none" stroke="var(--line)" stroke-width="7" />
+                    <svg width="96" height="96" aria-hidden="true">
+                        <circle cx="48" cy="48" r="44.5" fill="none" stroke="var(--line)" stroke-width="7" />
                         <circle
-                            cx="39"
-                            cy="39"
-                            r="33"
+                            cx="48"
+                            cy="48"
+                            r="44.5"
                             fill="none"
                             stroke="var(--accent)"
                             stroke-width="7"
                             stroke-linecap="round"
-                            stroke-dasharray="207.3"
+                            stroke-dasharray="279.6"
                             stroke-dashoffset={format!("{offset:.1}")}
                         />
                     </svg>
